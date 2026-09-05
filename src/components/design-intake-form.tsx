@@ -12,18 +12,19 @@ type Uploaded = { url: string; pathname: string };
 
 import { HALLOWEEN_DESIGNS, withHalloweenContext, type HalloweenConcept } from "@/lib/halloween-designs";
 import { CHRISTMAS_DESIGNS, withChristmasContext, type ChristmasConcept } from "@/lib/christmas-designs";
+import { KICKBALL_BRIEF, withKickballContext } from "@/lib/lead-inquiries";
 
-export function DesignIntakeForm({ initialSport = "", halloweenConcept, christmasConcept }: { initialSport?: string; halloweenConcept?: HalloweenConcept; christmasConcept?: ChristmasConcept }) {
+export function DesignIntakeForm({ initialSport = "", halloweenConcept, christmasConcept, kickball = false }: { initialSport?: string; halloweenConcept?: HalloweenConcept; christmasConcept?: ChristmasConcept; kickball?: boolean }) {
   const [teamName, setTeamName] = useState("");
   const [sport, setSport] = useState(initialSport);
   const [contactName, setContactName] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [contactPhone, setContactPhone] = useState("");
-  const [productTypes, setProductTypes] = useState<string[]>(halloweenConcept || christmasConcept ? ["Jersey / Shirt"] : []);
+  const [productTypes, setProductTypes] = useState<string[]>(halloweenConcept || christmasConcept || kickball ? ["Jersey / Shirt"] : []);
   const [estimatedPieces, setEstimatedPieces] = useState("");
   const [jerseyStyle, setJerseyStyle] = useState("");
   const [otherProduct, setOtherProduct] = useState("");
-  const [vision, setVision] = useState(halloweenConcept ? HALLOWEEN_DESIGNS[halloweenConcept].brief : christmasConcept ? CHRISTMAS_DESIGNS[christmasConcept].brief : "");
+  const [vision, setVision] = useState(halloweenConcept ? HALLOWEEN_DESIGNS[halloweenConcept].brief : christmasConcept ? CHRISTMAS_DESIGNS[christmasConcept].brief : kickball ? KICKBALL_BRIEF : "");
   const [colors, setColors] = useState("");
   const [colorHexes, setColorHexes] = useState<string[]>([]);
   const [pickerColor, setPickerColor] = useState("#B8A36C");
@@ -120,7 +121,7 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
           contactPhone,
           productTypes: sendProducts,
           jerseyStyle: wantsJersey && jerseyStyle ? jerseyStyle : undefined,
-          vision: withChristmasContext(christmasConcept, withHalloweenContext(halloweenConcept, vision)),
+          vision: withKickballContext(kickball, withChristmasContext(christmasConcept, withHalloweenContext(halloweenConcept, vision))),
           colors,
           colorHexes,
           inspirationImages: images.map((i) => i.url),
@@ -186,6 +187,7 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
     >
       {halloweenConcept && <aside className="border border-brand/50 bg-brand/10 p-5"><p className="display text-xl text-brand">Halloween design · {HALLOWEEN_DESIGNS[halloweenConcept].title}</p><p className="mt-2 text-sm text-muted">Your selected starting point is attached to your design brief. Choose your sport and jersey style below, and edit the description to make it yours.</p></aside>}
       {christmasConcept && <aside className="border border-brand/50 bg-brand/10 p-5"><p className="display text-xl text-brand">Christmas design · {CHRISTMAS_DESIGNS[christmasConcept].title}</p><p className="mt-2 text-sm text-muted">Your selected starting point is attached to your design brief. Choose your sport and jersey style below, and edit the description to make it yours. Long sleeves are quoted separately.</p></aside>}
+      {kickball && <aside className="border border-brand/50 bg-brand/10 p-5"><p className="display text-xl text-brand">Your kickball team design</p><p className="mt-2 text-sm text-muted">Kickball and jerseys are selected to get you started. Add your team details below; you can still change the sport, products, and style.</p></aside>}
       {/* Team + contact */}
       <fieldset className="grid gap-4 border-0 p-0 sm:grid-cols-2">
         <legend className="display mb-1 text-xl text-foreground">1. Team and contact</legend>

@@ -12,6 +12,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     "/privacy", "/terms",
     "/custom-sublimated-jerseys", "/custom-practice-jerseys", "/design", "/custom-jersey-maker", "/team-stores",
     "/squadlocker-alternative", "/halloween-jerseys", "/christmas-jerseys",
+    "/custom-kickball-jerseys", "/league-uniform-packages", "/jersey-samples",
     ...SPORT_PAGES.map((p) => `/${p.slug}`),
     ...SERVICE_AREAS.map((a) => `/custom-uniforms/${a.slug}`),
   ];

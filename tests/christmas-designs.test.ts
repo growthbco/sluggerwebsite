@@ -33,5 +33,5 @@ test("seasonal pages share actual order starting prices and expose Christmas dis
   }
   assert.ok(readFileSync("src/app/sitemap.ts", "utf8").includes('"/christmas-jerseys"'));
   assert.ok(readFileSync("src/app/page.tsx", "utf8").includes('href="/christmas-jerseys"'));
-  assert.ok(readFileSync("src/components/design-intake-form.tsx", "utf8").includes("vision: withChristmasContext(christmasConcept, withHalloweenContext(halloweenConcept, vision))"));
+  assert.ok(readFileSync("src/components/design-intake-form.tsx", "utf8").includes("withChristmasContext(christmasConcept, withHalloweenContext(halloweenConcept, vision))"));
 });

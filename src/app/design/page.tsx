@@ -3,6 +3,7 @@ import Link from "next/link";
 import { DesignIntakeForm } from "@/components/design-intake-form";
 import { resolveHalloweenConcept } from "@/lib/halloween-designs";
 import { resolveChristmasConcept } from "@/lib/christmas-designs";
+import { isKickballCampaign } from "@/lib/lead-inquiries";
 
 export const metadata: Metadata = {
   title: "Start a Design - Custom Jersey & Uniform Design",
@@ -15,7 +16,8 @@ export default async function DesignPage({ searchParams }: { searchParams: Promi
   const params = await searchParams;
   const concept = resolveHalloweenConcept(params.campaign, params.concept);
   const christmasConcept = resolveChristmasConcept(params.campaign, params.concept);
-  const initialSport = typeof params.sport === "string" ? params.sport.trim().slice(0, 80) : "";
+  const kickball = isKickballCampaign(params.campaign);
+  const initialSport = (typeof params.sport === "string" ? params.sport.trim().slice(0, 80) : "") || (kickball ? "Kickball" : "");
   return (
     <div className="mx-auto max-w-3xl px-4 sm:px-6 py-14">
       <header className="max-w-2xl">
@@ -55,7 +57,7 @@ export default async function DesignPage({ searchParams }: { searchParams: Promi
       </ol>
 
       <div className="mt-10">
-        <DesignIntakeForm key={`${concept ? `halloween:${concept}` : christmasConcept ? `christmas:${christmasConcept}` : "general"}:${initialSport}`} initialSport={initialSport} halloweenConcept={concept} christmasConcept={christmasConcept} />
+        <DesignIntakeForm key={`${concept ? `halloween:${concept}` : christmasConcept ? `christmas:${christmasConcept}` : kickball ? "kickball" : "general"}:${initialSport}`} initialSport={initialSport} halloweenConcept={concept} christmasConcept={christmasConcept} kickball={kickball} />
       </div>
     </div>
   );

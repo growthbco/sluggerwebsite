@@ -19,6 +19,9 @@ const cols = [
     links: [
       { href: "/team-order", label: "Start a Team Order" },
       { href: "/team-stores", label: "Team Stores" },
+      { href: "/custom-kickball-jerseys", label: "Kickball Jerseys" },
+      { href: "/league-uniform-packages", label: "League Uniform Packages" },
+      { href: "/jersey-samples", label: "Request a Jersey Sample" },
       { href: "/size-guide", label: "Size Guide" },
     ],
   },

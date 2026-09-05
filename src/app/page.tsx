@@ -4,6 +4,7 @@ import { categories } from "@/lib/sample-data";
 import { heroPhoto } from "@/lib/gallery";
 import { SystemSection, Reviews, AboutBand, FaqTeaser } from "@/components/home-extras";
 import { RecentDesigns } from "@/components/recent-designs";
+import { LeadPageLinks } from "@/components/lead-page-parts";
 
 export const metadata = {
   description:
@@ -117,6 +118,7 @@ export default function Home() {
         </Link>
       </section>
       <RecentDesigns />
+      <LeadPageLinks />
 
       {/* The automated ordering system - the "why us" pitch for new customers */}
       <SystemSection />
