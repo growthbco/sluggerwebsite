@@ -43,6 +43,10 @@ const nextConfig: NextConfig = {
   },
   images: {
     remotePatterns: [
+      ...[
+        "/design-studio/DR-NBK9QV-2026-09-04T21-54-59-992Z-mLHOV4l3ZhovUQVxIQDpWNPrCZ18Vv.png",
+        "/team-orders/nick-etsey/2026-08-27T17-58-49-238Z-big-kick-energy-mockup-p6OU56TfGRIYEvHPrTi2mOEnMzl1NH.png",
+      ].map((pathname) => ({ protocol: "https" as const, hostname: "wnbdipjkyfozqxrj.public.blob.vercel-storage.com", pathname, search: "" })),
       // Placeholder images for the design preview. Replace with real product CDN later.
       { protocol: "https", hostname: "placehold.co" },
       {

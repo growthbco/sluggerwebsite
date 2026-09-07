@@ -35,6 +35,12 @@ assert.ok(["localhost", "127.0.0.1"].includes(new URL(base).hostname));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         assert.equal(await page.locator("h1").count(), 1);
         assert.equal(await page.locator('link[rel="canonical"]').getAttribute("href"), `https://sluggerathletics.com/${slug}`);
+        if (slug === "custom-kickball-jerseys") {
+          assert.equal(await page.getByAltText("Kickmatized custom kickball jersey artwork").count(), 1);
+          assert.equal(await page.getByAltText("Big Kick Energy custom kickball jersey mockup").count(), 1);
+          assert.equal(await page.locator('main img[src*="crew.jpg"]').count(), 0);
+          assert.match(await page.locator('meta[property="og:image"]').getAttribute("content"), /DR-NBK9QV/);
+        }
         if (process.env.SCREENSHOT_DIR && [390, 1440].includes(width)) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/${slug}-${width}.png`, fullPage: true });
         console.log(`PASS ${slug}: ${width}px, images, text, controls, canonical`);
       }
