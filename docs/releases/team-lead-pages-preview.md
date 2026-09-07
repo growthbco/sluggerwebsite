@@ -1,12 +1,12 @@
 # Team lead pages — first batch, local review
 
 Branch: codex/team-lead-pages, based on production 1d573c4.
-Not approved for deployment. Do not push or publish without Gary's approval.
+Approved by Gary for publication on September 7, 2026.
 
 ## Included
 
 - /custom-kickball-jerseys: $28 crewneck starting price from order pricing,
-  existing crewneck style example explicitly labeled as another team's artwork,
+  actual Kickmatized and Big Kick Energy artwork (Crushers image still needed),
   sport/product-prefilled existing design intake, source retained in the brief.
 - /league-uniform-packages: jersey/polo/hat starting prices from order pricing,
   multi-team coordination and combined-shipment conditions, focused quote form.
