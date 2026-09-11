@@ -8,6 +8,7 @@ import { designRequests } from "@/db/schema";
 import { decryptCleanUrl } from "@/lib/design-lab";
 import { extractAsset, SHEET_LABELS, SHEET_PROMPTS } from "@/lib/design-lab-assets";
 import { PRODUCTS, type ProductType } from "@/lib/product-mockups";
+import { conceptDecision, AI_CONCEPT_PREP } from "@/lib/ai-concept-handoff";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -55,6 +56,9 @@ export async function POST(req: Request) {
     cleanToken?: string; // encrypted URL of the clean master saved at generation time
     logo?: string;
     reference?: string;
+    decision?: string;
+    consentVersion?: string;
+    changeNotes?: string;
   } = {};
   try { body = await req.json(); } catch {}
 
@@ -64,6 +68,10 @@ export async function POST(req: Request) {
   }
   if (!body.contactName?.trim() || !body.contactEmail?.trim() || !body.teamName?.trim()) {
     return NextResponse.json({ error: "Name, email, and team name are required." }, { status: 400 });
+  }
+  let choice: ReturnType<typeof conceptDecision>;
+  try { choice = conceptDecision(body); } catch (error) {
+    return NextResponse.json({ error: (error as Error).message }, { status: 400 });
   }
   const product: ProductType = PRODUCTS.some((p) => p.id === body.product)
     ? body.product as ProductType
@@ -81,6 +89,7 @@ export async function POST(req: Request) {
   }
   const concept = body.concept?.match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/);
   if (!concept && !cleanConcept) return NextResponse.json({ error: "No concept image attached." }, { status: 400 });
+  if (choice.approved && !cleanUrl) return NextResponse.json({ error: "This saved design could not be verified. Generate or refine the design again before approving it, or send it for review." }, { status: 400 });
 
   // Upload the customer's chosen assets so the designer gets real files.
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -116,8 +125,9 @@ export async function POST(req: Request) {
   const vision = [
     specLine,
     "AI DESIGN LAB CONCEPT - the customer designed this in our AI lab and wants THIS design produced.",
-    "The FIRST inspiration image is their chosen concept (front and back views) - recreate it faithfully as the production design.",
-    "If production constraints force any deviation from the concept (fonts, spacing, pattern scale), call out those changes when sending the proof so the client is not surprised.",
+    choice.approved ? AI_CONCEPT_PREP : "NOT APPROVED — prepare a proof for customer review before proceeding.",
+    "The FIRST inspiration image is the chosen appearance reference (front and back views). Preserve it faithfully.",
+    choice.changes ? `CUSTOMER REQUESTED CHANGES: ${choice.changes}` : "",
     logoUrl ? "Their actual team logo file is attached as a separate image - use the real file, not the AI's rendering of it." : "",
     "Production asset sheets (pattern swatch, wordmark on white) are being extracted and will be posted to this thread within a few minutes.",
     referenceUrl ? "They also supplied a reference jersey (style inspiration) - attached." : "",
@@ -144,6 +154,7 @@ export async function POST(req: Request) {
       productTypes: [designProductLabel(product, body.style)],
       jerseyStyle: (body.style ?? "").trim().slice(0, 30) || undefined,
       inspirationImages: [conceptUrl, logoUrl, referenceUrl].filter(Boolean),
+      aiConcept: { cleanToken: body.cleanToken, decision: body.decision, consentVersion: body.consentVersion, changeNotes: body.changeNotes },
       estimatedPieces: (body.estimatedPieces ?? "").trim().slice(0, 20) || undefined,
     }),
   });
@@ -182,7 +193,7 @@ export async function POST(req: Request) {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 username: "Slugger AI Design Lab",
-                content: `📦 **Production asset sheets - ${body.teamName?.trim()}${body.sport ? ` (${body.sport}${body.style ? `, ${body.style}` : ""})` : ""} - ${reference}**\n` + found.map((f) => `${f.label}: ${f.url}`).join("\n"),
+                content: `📦 **Production asset sheets - ${body.teamName?.trim()}${body.sport ? ` (${body.sport}${body.style ? `, ${body.style}` : ""})` : ""} - ${reference}**\n` + (choice.approved ? "Appearance approved — apply official SA logo/jock tags and prepare print files. These extracted assets still need QA; this is NOT print authorization.\n" : "Not approved — customer proof review is still required.\n") + found.map((f) => `${f.label}: ${f.url}`).join("\n"),
                 embeds: found.slice(0, 4).map((f) => ({ image: { url: f.url } })),
               }),
             }).catch((e) => console.error("asset thread post failed:", e));

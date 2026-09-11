@@ -10,6 +10,8 @@ import { postDesignRequestToDiscord } from "@/lib/discord";
 import { emailDesignRequestToDesigner, emailDesignRequestConfirmation } from "@/lib/email";
 import { refCodeFromCookie } from "@/lib/referral-cookie";
 import { attributionFromCookie } from "@/lib/attribution";
+import { decryptCleanUrl } from "@/lib/design-lab";
+import { conceptDecision } from "@/lib/ai-concept-handoff";
 
 export const runtime = "nodejs";
 
@@ -38,6 +40,7 @@ export async function POST(req: Request) {
     neededBy?: string;
     estimatedPieces?: string;
     delaysAck?: boolean;
+    aiConcept?: { cleanToken?: string; decision?: string; consentVersion?: string; changeNotes?: string };
   };
   try {
     body = await req.json();
@@ -47,6 +50,21 @@ export async function POST(req: Request) {
 
   if (!body.teamName || !body.contactName || !body.contactEmail) {
     return NextResponse.json({ error: "Team name, your name, and email are required." }, { status: 400 });
+  }
+  let approvedConceptUrl: string | undefined;
+  let conceptChanges: string | undefined;
+  if (body.aiConcept) {
+    try {
+      const choice = conceptDecision(body.aiConcept);
+      if (choice.approved) {
+        const verifiedUrl = body.aiConcept.cleanToken ? decryptCleanUrl(body.aiConcept.cleanToken) : null;
+        if (!verifiedUrl || verifiedUrl !== body.inspirationImages?.[0]) throw new Error("The approved design reference could not be verified.");
+        approvedConceptUrl = verifiedUrl;
+      }
+      conceptChanges = choice.changes || undefined;
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+    }
   }
   const productTypes = (body.productTypes ?? []).map((p) => String(p).trim()).filter(Boolean).slice(0, 12);
   if (productTypes.length === 0) {
@@ -96,6 +114,8 @@ export async function POST(req: Request) {
       delaysAck: Boolean(body.delaysAck),
       feeWaivedReason,
       feeWaivedRef,
+      approvedConceptUrl,
+      conceptChanges,
     });
 
     // Active SMS opt-in from the form: stamped so order updates can be texted.
@@ -151,12 +171,20 @@ export async function POST(req: Request) {
         rush,
         estimatedPieces: body.estimatedPieces,
         source,
+        appearanceApproved: Boolean(approvedConceptUrl),
       });
       if (discordResult.threadId) {
         try { await setDiscordThreadId(requestId, discordResult.threadId); } catch (e) { console.error("setDiscordThreadId failed:", e); }
+        if (approvedConceptUrl) {
+          const { getDb } = await import("@/db");
+          const { teamOrders } = await import("@/db/schema");
+          const { eq } = await import("drizzle-orm");
+          await getDb().update(teamOrders).set({ discordThreadId: discordResult.threadId }).where(eq(teamOrders.designRequestId, requestId));
+        }
       }
       await Promise.allSettled([
         emailDesignRequestToDesigner({
+          appearanceApproved: Boolean(approvedConceptUrl),
           reference,
           teamName: body.teamName,
           sport: body.sport,
@@ -176,6 +204,8 @@ export async function POST(req: Request) {
           teamName: body.teamName,
           reference,
           statusUrl,
+          appearanceApproved: Boolean(approvedConceptUrl),
+          changesRequested: Boolean(conceptChanges),
         }),
       ]);
       return NextResponse.json({
@@ -185,6 +215,7 @@ export async function POST(req: Request) {
         waived: true,
         waivedReason: feeWaivedReason,
         priorRef,
+        appearanceApproved: Boolean(approvedConceptUrl),
       });
     }
   } catch (e) {

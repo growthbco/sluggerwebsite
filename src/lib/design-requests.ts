@@ -3,6 +3,7 @@ import { eq, ne, and, or, asc, desc, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { designRequests, teamOrders, designLabVisitors, designLabRenders } from "@/db/schema";
 import { UNRESPONSIVE_ARCHIVE_NOTE, isUnresponsiveArchiveNote } from "@/lib/proof-follow-up-policy";
+import { AI_CONCEPT_CONSENT, AI_CONCEPT_CONSENT_VERSION } from "@/lib/ai-concept-handoff";
 
 /** Human-readable "what to mock up" line: "Jersey (Two-button), Shorts, Hat".
  *  The jersey cut rides along on the jersey/shirt entry. */
@@ -13,6 +14,9 @@ export function formatProducts(productTypes?: string[] | null, jerseyStyle?: str
 }
 
 export type NewDesignRequest = {
+  /** Server-verified AI appearance approval, never inferred from intake text. */
+  approvedConceptUrl?: string;
+  conceptChanges?: string;
   teamName: string;
   sport?: string;
   contactName: string;
@@ -178,7 +182,16 @@ export async function createDesignRequest(input: NewDesignRequest) {
     .insert(designRequests)
     .values({
       reference,
-      status: "submitted",
+      status: input.approvedConceptUrl ? "approved" : input.conceptChanges ? "changes_requested" : "submitted",
+      ...(input.conceptChanges ? { changeRequests: [{ at: new Date().toISOString(), generalNote: input.conceptChanges }] } : {}),
+      ...(input.approvedConceptUrl ? {
+        approvedAt: new Date(),
+        approvedDesignUrl: input.approvedConceptUrl,
+        approvedDesignUrls: [input.approvedConceptUrl],
+        proofImages: [input.approvedConceptUrl],
+        proofReviewUrls: [input.approvedConceptUrl],
+        messages: [{ at: new Date().toISOString(), from: "client" as const, name: input.contactName, text: `[${AI_CONCEPT_CONSENT_VERSION}] ${AI_CONCEPT_CONSENT}\nApproved reference: ${input.approvedConceptUrl}` }],
+      } : {}),
       teamName: input.teamName,
       sport: input.sport,
       contactName: input.contactName,
@@ -204,6 +217,14 @@ export async function createDesignRequest(input: NewDesignRequest) {
     })
     .returning();
 
+  if (input.approvedConceptUrl) {
+    const { provisionTeamOrderForApprovedDesign } = await import("@/lib/team-orders");
+    // Appearance approval opens sizing only; it does not select Rush, confirm
+    // specifications, record payment, or authorize printing.
+    const order = await provisionTeamOrderForApprovedDesign({ ...row, rush: false });
+    if (!order) throw new Error("Could not open order details for the approved concept");
+    await db.update(teamOrders).set({ approvedDesignUrl: input.approvedConceptUrl, updatedAt: new Date() }).where(eq(teamOrders.id, order.id));
+  }
   return { id: row.id, reference, statusToken, manageToken, rush, neededBy: row.neededBy, waived };
 }
 

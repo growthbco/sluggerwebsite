@@ -430,6 +430,7 @@ export async function postTeamOrderToDiscord(
 }
 
 type DesignRequestPayload = {
+  appearanceApproved?: boolean;
   reference: string;
   teamName: string;
   sport?: string;
@@ -493,7 +494,8 @@ export async function postDesignRequestToDiscord(req: DesignRequestPayload): Pro
       inline: true,
     });
   }
-  if (req.products) fields.push({ name: "🎨 Mock up", value: req.products.slice(0, 1024), inline: false });
+  if (req.appearanceApproved) fields.push({ name: "Design selected — production prep", value: "Customer approved this appearance. Verify official SA logo and jock-tag artwork where applicable and prepare print files; preserve the selected look. No duplicate mockup unless changes are requested or a material visual correction is needed. NOT cleared to print: final order details, payment and print-file checks are still required.", inline: false });
+  if (req.products) fields.push({ name: req.appearanceApproved ? "Prepare print files" : "🎨 Mock up", value: req.products.slice(0, 1024), inline: false });
   if (req.colors) fields.push({ name: "Colors", value: req.colors.slice(0, 200), inline: false });
   if (req.vision) fields.push({ name: "Vision", value: req.vision.slice(0, 1024), inline: false });
   if (req.inspirationImages?.length) {

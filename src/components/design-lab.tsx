@@ -5,6 +5,7 @@ import Image from "next/image";
 import { DropZone, firstImageFile } from "@/components/drop-zone";
 import { SmsConsentNote } from "@/components/sms-consent";
 import { hatReferenceAsset, SPORT_MENU } from "@/lib/product-mockups";
+import { AI_CONCEPT_CONSENT, AI_CONCEPT_CONSENT_VERSION } from "@/lib/ai-concept-handoff";
 
 /** Private AI jersey designer preview. Each generation ~13 cents; the API
  *  enforces a daily cap and requires the test key or an admin session. */
@@ -40,7 +41,10 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
   const [contactPhone, setContactPhone] = useState("");
   const [estimatedPieces, setEstimatedPieces] = useState("10-14");
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState<{ reference: string; statusUrl?: string; checkoutUrl?: string } | null>(null);
+  const [decision, setDecision] = useState<"approve" | "changes">("approve");
+  const [approvedImage, setApprovedImage] = useState<string | null>(null);
+  const [changeNotes, setChangeNotes] = useState("");
+  const [submitted, setSubmitted] = useState<{ reference: string; statusUrl?: string; checkoutUrl?: string; appearanceApproved?: boolean } | null>(null);
   const [email, setEmail] = useState("");
   const [leadFirst, setLeadFirst] = useState("");
   const [leadLast, setLeadLast] = useState("");
@@ -358,8 +362,8 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
             </div>
             {submitted && (
               <div className="border border-green-600/60 bg-green-600/10 p-4 rounded space-y-1">
-                <p className="display text-foreground">🎉 Sent to our designer - {submitted.reference}</p>
-                <p className="text-sm text-muted">Your concept, logo, and colors are in the designer&apos;s hands. You&apos;ll get a real proof to approve.</p>
+                <p className="display text-foreground">{submitted.appearanceApproved ? "Design approved — production prep next" : "Changes sent to our designer"} - {submitted.reference}</p>
+                <p className="text-sm text-muted">{submitted.appearanceApproved ? "We’ll apply official branding and prepare print files while preserving your selected look. Continue to your sizes and order details. Printing waits for the completed order, required payment, and print-file checks." : "Our designer will review your request and send a revised proof for approval."}</p>
                 {submitted.statusUrl ? (
                   <a href={submitted.statusUrl} className="text-sm text-brand underline">Track your design here</a>
                 ) : null}
@@ -367,8 +371,14 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
             )}
             {proceedOpen && !submitted && (
               <div className="border border-brand/50 bg-brand/10 p-4 rounded space-y-3">
-                <p className="display text-foreground">Send this concept to our designer</p>
-                <p className="text-sm text-muted">We attach this exact design, your logo file, reference, and colors. Our designer turns it into a production-ready proof for your approval - free revisions before anything is made.</p>
+                <p className="display text-foreground">Ready to use this design?</p>
+                <p className="text-sm text-muted">Approve this look to move to production preparation. We correct the SA logo and jock tags using official artwork—not another design round. Any material visual changes come back to you for approval.</p>
+                <fieldset className="space-y-3">
+                  <legend className="sr-only">Design decision</legend>
+                  <label className="flex gap-3 items-start"><input type="radio" name="concept-decision" checked={decision === "approve"} onChange={() => { setDecision("approve"); setApprovedImage(null); }} />Approve this look</label>
+                  <label className="flex gap-3 items-start"><input type="radio" name="concept-decision" checked={decision === "changes"} onChange={() => { setDecision("changes"); setApprovedImage(null); }} />I want changes first</label>
+                  {decision === "changes" ? <textarea aria-label="Requested design changes" value={changeNotes} onChange={(e) => setChangeNotes(e.target.value)} maxLength={1000} className={input} placeholder="What would you like changed?" /> : <label className="flex gap-3 items-start text-sm"><input type="checkbox" checked={approvedImage === image} onChange={(e) => setApprovedImage(e.target.checked ? image : null)} className="mt-1 shrink-0" />{AI_CONCEPT_CONSENT}</label>}
+                </fieldset>
                 <div className="grid sm:grid-cols-2 gap-3">
                   <input value={contactName} onChange={(e) => setContactName(e.target.value)} placeholder="Your name" className={input} maxLength={60} />
                   <input value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} type="email" placeholder="Email" className={input} maxLength={100} />
@@ -380,7 +390,7 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
                 <SmsConsentNote onChange={setSmsOptIn} />
                 <button
                   type="button"
-                  disabled={submitting || !contactName.trim() || !contactEmail.includes("@") || !teamName.trim()}
+                  disabled={submitting || !contactName.trim() || !contactEmail.includes("@") || !teamName.trim() || (decision === "approve" ? approvedImage !== image : !changeNotes.trim())}
                   onClick={async () => {
                     setSubmitting(true);
                     setError(null);
@@ -390,6 +400,8 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({
                           key: testKey, contactName, contactEmail, contactPhone, smsConsent: smsOptIn,
+                          decision, consentVersion: decision === "approve" ? AI_CONCEPT_CONSENT_VERSION : undefined,
+                          changeNotes: decision === "changes" ? changeNotes : undefined,
                           teamName, product, sport, style, backNumber, idea, estimatedPieces,
                           colorHexes: [primaryColor, secondaryColor, ...extraColors],
                           concept: image, cleanToken, logo: logo ?? undefined, reference: reference ?? undefined,
@@ -397,7 +409,7 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
                       });
                       const d = await r.json();
                       if (!r.ok || !d.reference) { setError(d.error ?? "Could not send - try again"); return; }
-                      setSubmitted({ reference: d.reference, statusUrl: d.statusUrl, checkoutUrl: d.checkoutUrl });
+                      setSubmitted({ reference: d.reference, statusUrl: d.statusUrl, checkoutUrl: d.checkoutUrl, appearanceApproved: d.appearanceApproved });
                       setProceedOpen(false);
                     } catch {
                       setError("Could not send - try again");
@@ -407,7 +419,7 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
                   }}
                   className="w-full clip-slant bg-brand hover:bg-brand-dark text-on-brand display py-3 disabled:opacity-60"
                 >
-                  {submitting ? "Sending to designer…" : "Send to Our Designer - Free Proof"}
+                  {submitting ? "Saving…" : decision === "approve" ? "Approve This Design & Continue" : "Send Requested Changes"}
                 </button>
                 {!teamName.trim() && <p className="text-xs text-red-400">Add your team name above first.</p>}
               </div>

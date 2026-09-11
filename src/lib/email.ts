@@ -129,6 +129,7 @@ export async function emailOrderTimelineConfirmation(args: OrderTimelineEmailCon
 
 /** Email the designer/business that a new design request came in. */
 export async function emailDesignRequestToDesigner(req: {
+  appearanceApproved?: boolean;
   reference: string;
   teamName: string;
   sport?: string;
@@ -157,7 +158,8 @@ export async function emailDesignRequestToDesigner(req: {
     <p style="margin:0 0 10px;"><strong>Team:</strong> ${esc(req.teamName)} ${req.sport ? `(${esc(req.sport)})` : ""}</p>
     ${neededByStr ? `<p style="margin:0 0 10px;"><strong>Needed by:</strong> ${neededByStr}</p>` : ""}
     <p style="margin:0 0 10px;"><strong>Contact:</strong> ${esc(req.contactName)} · ${esc(req.contactEmail)}${req.contactPhone ? ` · ${esc(req.contactPhone)}` : ""}</p>
-    ${req.products ? `<p style="margin:0 0 10px;"><strong>🎨 Mock up:</strong> ${esc(req.products)}</p>` : ""}
+    ${req.appearanceApproved ? `<p><strong>Design selected — apply official branding and prepare print files.</strong> No duplicate mockup unless changes are requested or materially necessary. This is not clearance to print.</p>` : ""}
+    ${req.products ? `<p style="margin:0 0 10px;"><strong>${req.appearanceApproved ? "Production prep" : "🎨 Mock up"}:</strong> ${esc(req.products)}</p>` : ""}
     ${req.colors ? `<p style="margin:0 0 10px;"><strong>Colors:</strong> ${esc(req.colors)}</p>` : ""}
     ${req.vision ? `<p style="margin:14px 0 6px;"><strong>Vision:</strong></p><p style="margin:0;">${esc(req.vision).replace(/\n/g, "<br>")}</p>` : ""}
     ${imgs ? `<p style="margin:14px 0 6px;"><strong>Inspiration:</strong></p><ul style="margin:0;padding-left:18px;">${imgs}</ul>` : ""}
@@ -183,6 +185,8 @@ export async function emailDesignRequestConfirmation(args: {
   teamName: string;
   reference: string;
   statusUrl: string;
+  appearanceApproved?: boolean;
+  changesRequested?: boolean;
 }): Promise<boolean> {
   return sendEmail({
     to: args.to,
@@ -192,12 +196,11 @@ export async function emailDesignRequestConfirmation(args: {
       heading: `We got it, ${esc(args.teamName)}!`,
       intro: `Reference: <strong>${esc(args.reference)}</strong>`,
       bodyHtml: `
-        <p style="margin:0 0 12px;">Our in-house designer is starting work on your <strong>free mockup</strong>. We'll send you another email the moment it's ready to review.</p>
-        <p style="margin:0;">Bookmark your tracking link below so you can check in anytime - it's also where you'll approve the design when it's ready.</p>
+        ${args.appearanceApproved ? `<p style="margin:0 0 12px;"><strong>Your selected design appearance is approved.</strong> We’ll apply the official SA logo and jock-tag artwork where applicable and prepare the print files, preserving your chosen look. We’ll ask for approval again only if you request changes or a material visual change is necessary.</p><p>Continue below to your sizes and order details. Printing still requires the completed order, required payment, and print-file checks.</p>` : `<p style="margin:0 0 12px;">${args.changesRequested ? "We received your requested changes. Our designer will prepare a revised proof for your approval." : "Our in-house designer is starting work on your free mockup. We'll email you when it's ready to review."}</p><p>Bookmark your tracking link below to review and approve your proof when it is ready.</p>`}
         ${welcomeHtml}
         ${portalLinkHtml}
       `,
-      ctaText: "Track your design",
+      ctaText: args.appearanceApproved ? "Continue to sizes & order details" : "Track your design",
       ctaUrl: args.statusUrl,
       footerNote: "Free design proofs · Order early for fall · Rush: $100 for 1–49 pieces; $150 for 50+ pieces",
     }),
