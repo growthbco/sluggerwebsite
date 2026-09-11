@@ -6,8 +6,9 @@ import { eq, sql } from "drizzle-orm";
 import { getDb, dbEnabled } from "@/db";
 import { designLabVisitors } from "@/db/schema";
 import { getOrCreateVisitor, tierFor, LAB_COOKIE, encryptCleanUrl, FREE_GENS } from "@/lib/design-lab";
-import { watermarkImage, generateJerseyImage, type ImagePart } from "@/lib/jersey-image";
-import { buildProductPrompt, hatReferenceAsset, productNoun, productAspect, PRODUCTS, JERSEY_BRANDING, type ProductType } from "@/lib/product-mockups";
+import { watermarkImage, type ImagePart } from "@/lib/jersey-image";
+import { generateStudioImage } from "@/lib/studio-image";
+import { buildProductPrompt, hatReferenceAsset, productNoun, PRODUCTS, JERSEY_BRANDING, type ProductType } from "@/lib/product-mockups";
 import { reserveDesignLabGeneration } from "@/lib/ai-usage";
 
 export const runtime = "nodejs";
@@ -197,12 +198,8 @@ export async function POST(req: Request) {
   }
 
   try {
-    // GPT Image 2 at medium quality: the public maker is high-volume and
-    // visitors are exploring; the staff studio keeps high quality for proofs.
-    const result = await generateJerseyImage(parts, productAspect(product), {
-      quality: "medium",
-      operation: refinement ? "design_lab_refinement" : "design_lab_generation",
-    });
+    const result = await generateStudioImage(parts, product,
+      refinement ? "design_lab_refinement" : "design_lab_generation");
     if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
     const payload: { data: string; mimeType: string } = { data: result.data, mimeType: result.mime };
     // Save the CLEAN master first - the designer handoff uses this; the

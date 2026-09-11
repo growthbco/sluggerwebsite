@@ -4,18 +4,12 @@ import { put } from "@vercel/blob";
 import { dbEnabled, getDb } from "@/db";
 import { designRequests } from "@/db/schema";
 import { getByManageToken } from "@/lib/design-requests";
-import { generateJerseyImage, parseDataUrl, watermarkImage, type ImagePart } from "@/lib/jersey-image";
-import { buildProductPrompt, buildRefinePrompt, buildReferencePrompt, hatReferenceAsset, productAspect, colorName, PRODUCTS, type ProductType } from "@/lib/product-mockups";
+import { parseDataUrl, watermarkImage, type ImagePart } from "@/lib/jersey-image";
+import { generateStudioImage } from "@/lib/studio-image";
+import { buildProductPrompt, buildRefinePrompt, buildReferencePrompt, hatReferenceAsset, colorName, PRODUCTS, type ProductType } from "@/lib/product-mockups";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
-
-// Standard Slugger branding baked into every jersey mockup (matches the real
-// garment): the size-tag strip (front hem) and the SA script (top back).
-const BRAND_TAG_STRIP_URL =
-  "https://wnbdipjkyfozqxrj.public.blob.vercel-storage.com/branding/sa-size-tag-strip-2F0JyKbHLiQ9CIDTH1Jtc2bZxm44IT.png";
-const BRAND_SA_SCRIPT_URL =
-  "https://wnbdipjkyfozqxrj.public.blob.vercel-storage.com/branding/sa-script-logo-vSeKOsS5bPnSqEk6n0QFFBuPAjLFqQ.png";
 
 // Staff-only AI design studio for a specific design request. "generate" starts
 // a fresh mockup from the brief; "refine" edits the current version with a
@@ -164,33 +158,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       for (const s of seeds.slice(0, 3)) parts.push({ inline_data: s });
     }
 
-    // Standard Slugger branding on every jersey mockup: the size-tag strip at
-    // the bottom-center front hem, and the SA script at the top-center back
-    // above the player name (matches what production actually prints).
-    if (product === "jersey") {
-      const [tagStrip, saScript] = await Promise.all([
-        fetchImage(BRAND_TAG_STRIP_URL),
-        fetchImage(BRAND_SA_SCRIPT_URL),
-      ]);
-      if (tagStrip && saScript) {
-        parts.push({
-          text:
-            "BRANDING (both marks are REQUIRED and appear on every real Slugger jersey - do not omit either one): the next two images are brand marks to reproduce exactly. " +
-            "Mark 1 (white size-tag strip with barcode): place SMALL at the bottom-center of the FRONT, just above the hem, subtle like a real garment tag. " +
-            "Mark 2 ('SA' script logo): this MUST appear on the BACK of the jersey, centered in the upper-back yoke area just below the collar - above the player name AND/OR number (place it there even when there is only a number and no name). Prominent and clearly readable, roughly half the height of the back number. Never leave the upper back blank. " +
-            "The SA mark may be recolored to match the design's palette so it blends with the overall style.",
-        });
-        parts.push({ inline_data: tagStrip });
-        parts.push({ inline_data: saScript });
-      }
-    }
   }
 
-  // High quality here - staff studio output goes to clients as proofs.
-  const result = await generateJerseyImage(parts, productAspect(product), {
-    quality: "high",
-    operation: action === "generate" ? "staff_design_generation" : "staff_design_refinement",
-  });
+  const result = await generateStudioImage(parts, product,
+    action === "generate" ? "staff_design_generation" : "staff_design_refinement");
   if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");

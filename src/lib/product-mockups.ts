@@ -15,7 +15,7 @@ export type ProductType = "jersey" | "polo" | "hat" | "hype-chain" | "hoodie" | 
 // output is always ONE image (front + back) with our logo placement - never two
 // separate images and never a random AI-invented brand mark.
 export const JERSEY_BRANDING =
-  "LAYOUT (critical): the FRONT (left) and BACK (right) of the SAME jersey MUST appear together in ONE single landscape image - never output two separate images. BRANDING: place a small Slugger Athletics 'SA' logo centered at the TOP of the BACK just below the collar, and a small woven SA size/jock tag at the FRONT bottom-right hem. Do NOT add any other brand mark, swoosh, or invented team-manufacturer logo.";
+  "LAYOUT (critical): the FRONT (left) and BACK (right) of the SAME jersey MUST appear together in ONE single landscape image - never output two separate images. BRANDING: use the supplied official SA script centered at the TOP of the BACK just below the collar, above the player name and/or number, clearly readable and roughly half the height of the back number. Place the supplied official size/jock-tag strip SMALL at the bottom-center FRONT, just above the hem. Both marks are required. Do NOT invent or redraw different branding, add swooshes, or add any other manufacturer logo.";
 
 export type StudioItem = { product: ProductType; label: string; sport?: string; styles: string[] };
 export type StudioSport = { key: string; label: string; items: StudioItem[] };
