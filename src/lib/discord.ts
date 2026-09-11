@@ -1,3 +1,4 @@
+import type { ContactAttachment } from "@/lib/contact-attachments";
 // Posts new orders to Discord via an incoming webhook (no bot to host).
 // Used for paid Shop/Buy-In orders (#orders) and custom projects in the
 // Design Requests forum.
@@ -544,6 +545,7 @@ type ContactPayload = {
   phone?: string;
   subject?: string;
   message: string;
+  attachments?: ContactAttachment[];
 };
 
 /** Post a contact-form message to the #contact channel. Returns true on success. */
@@ -561,6 +563,11 @@ export async function postContactToDiscord(msg: ContactPayload): Promise<boolean
     { name: "Subject", value: msg.subject || "General", inline: false },
     { name: "Message", value: msg.message.slice(0, 1024) || "-", inline: false },
   ];
+  for (const [index, attachment] of (msg.attachments ?? []).slice(0, 5).entries()) {
+    const name = attachment.name.replace(/[\r\n]+/g, " ").slice(0, 80).replace(/[\\`*_{}\[\]()<>#+\-.!|~]/g, "\\$&");
+    const attachmentUrl = attachment.url.replace(/[<>\s\\]/g, (character) => encodeURIComponent(character));
+    fields.push({ name: `Attachment ${index + 1}`, value: `[Download ${name}](<${attachmentUrl}>)`, inline: false });
+  }
 
   const body = {
     username: "Slugger Contact",

@@ -1,3 +1,4 @@
+import type { ContactAttachment } from "@/lib/contact-attachments";
 // Sends transactional email via Brevo (https://brevo.com).
 // Used for contact-form submissions, design-request confirmations, and
 // designer notifications. The higher-level helpers below stay provider-agnostic.
@@ -778,7 +779,13 @@ export async function emailContactSubmission(msg: {
   phone?: string;
   subject?: string;
   message: string;
+  attachments?: ContactAttachment[];
 }): Promise<boolean> {
+  const escapeAttachmentHtml = (value: string) => esc(value).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const attachments = (msg.attachments ?? []).slice(0, 5);
+  const attachmentLinks = attachments
+    .map((attachment) => `<li style="margin:0 0 8px;"><a href="${escapeAttachmentHtml(attachment.url)}">Download ${escapeAttachmentHtml(attachment.name)}</a></li>`)
+    .join("");
   const bodyHtml = `
     <p style="margin:0 0 8px;"><strong>Name:</strong> ${esc(msg.name)}</p>
     <p style="margin:0 0 8px;"><strong>Email:</strong> ${esc(msg.email)}</p>
@@ -786,6 +793,7 @@ export async function emailContactSubmission(msg: {
     <p style="margin:0 0 8px;"><strong>Subject:</strong> ${esc(msg.subject || "General")}</p>
     <p style="margin:14px 0 6px;"><strong>Message:</strong></p>
     <p style="margin:0;background:#f6f4ee;padding:12px 14px;border-left:3px solid #b8a36c;">${esc(msg.message).replace(/\n/g, "<br>")}</p>
+    ${attachmentLinks ? `<p style="margin:18px 0 8px;"><strong>Attachments (${attachments.length}):</strong></p><ul style="margin:0;padding-left:20px;">${attachmentLinks}</ul>` : ""}
   `;
   return sendEmail({
     to: CONTACT_INBOX,
