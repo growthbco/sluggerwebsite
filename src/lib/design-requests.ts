@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { eq, ne, and, or, asc, desc, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { designRequests, teamOrders, designLabVisitors, designLabRenders } from "@/db/schema";
@@ -172,6 +173,10 @@ export async function findActiveDesignByEmail(email: string) {
 
 /** Client submits the intake form -> create a request, mint tokens. */
 export async function createDesignRequest(input: NewDesignRequest) {
+  if (input.approvedConceptUrl) {
+    const issue = garmentPriceIssue({ items: input.productTypes, jerseyStyle: input.jerseyStyle }, false);
+    if (issue) throw new Error(issue);
+  }
   const db = getDb();
   const reference = makeRef();
   const statusToken = token();
@@ -571,11 +576,13 @@ export async function removeProofImage(id: string, url: string) {
  *  single-URL surfaces; all of them go in approvedDesignUrls. */
 export async function approveDesign(id: string, approvedUrls?: string | string[]) {
   const db = getDb();
-  await reactivateUnresponsiveDesignRequest(id);
   const now = new Date();
   const requested = (Array.isArray(approvedUrls) ? approvedUrls : approvedUrls ? [approvedUrls] : []).filter(Boolean);
   const [existing] = await db.select().from(designRequests).where(eq(designRequests.id, id)).limit(1);
   if (!existing) return null;
+  const issue = garmentPriceIssue({ items: existing.productTypes, jerseyStyle: existing.jerseyStyle }, false);
+  if (issue) throw new Error(issue);
+  await reactivateUnresponsiveDesignRequest(id);
   // A later product proof can reopen a review while other pieces remain
   // approved. Customer approval of the new piece adds to that set; it never
   // silently unapproves the already-final jersey or hat.

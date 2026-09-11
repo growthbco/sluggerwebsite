@@ -7,6 +7,7 @@
 // payment links don't).
 
 import { eq } from "drizzle-orm";
+import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { getDb } from "@/db";
 import { teamOrders } from "@/db/schema";
 import { getRoster, invoiceRosterEntries, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
@@ -59,6 +60,8 @@ export async function sendTeamOrderInvoice(opts: {
   const db = getDb();
   const [order] = await db.select().from(teamOrders).where(eq(teamOrders.id, opts.teamOrderId)).limit(1);
   if (!order) return { ok: false as const, error: "Team order not found", status: 404 };
+  const garmentIssue = garmentPriceIssue(order);
+  if (garmentIssue) return { ok: false as const, error: garmentIssue, status: 409 };
   const supersededUrls = stage === "deposit"
     ? [order.invoiceUrl, order.fullInvoiceUrl]
     : [order.balanceInvoiceUrl];

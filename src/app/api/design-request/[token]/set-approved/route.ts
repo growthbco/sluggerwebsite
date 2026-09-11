@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { waitUntil } from "@vercel/functions";
 import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
@@ -29,6 +30,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   const url = body.url ?? "";
   const approved = body.approved !== false;
+  const garmentIssue = garmentPriceIssue({ items: request.productTypes, jerseyStyle: request.jerseyStyle }, false);
+  if (approved && garmentIssue) return NextResponse.json({ error: garmentIssue, code: "GARMENT_REVIEW_REQUIRED" }, { status: 409 });
   const knownProofs = new Set([
     ...(request.proofImages ?? []),
     ...(request.proofReviewUrls ?? []),

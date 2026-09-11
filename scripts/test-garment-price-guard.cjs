@@ -1,0 +1,27 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const ts = require('typescript');
+const source = fs.readFileSync('src/lib/garment-price-guard.ts', 'utf8');
+const moduleObject = { exports: {} };
+vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: moduleObject.exports });
+const { garmentPriceIssue: issue } = moduleObject.exports;
+assert.ok(issue({jerseyStyle: null, jerseyMaterial: 'microfiber'})); // Fourplay
+assert.ok(issue({jerseyStyle: '', jerseyMaterial: 'mesh'}));
+assert.ok(issue({jerseyStyle: 'unknown', jerseyMaterial: 'mesh'}));
+assert.ok(issue({jerseyStyle: 'Standard Crew Neck', jerseyMaterial: 'microfiber'}));
+assert.ok(issue({jerseyStyle: 'Quarter-Zip', jerseyMaterial: 'mesh'}));
+assert.ok(issue({jerseyStyle: 'Bowling Shirt (Camp Collar)', jerseyMaterial: 'mesh'}));
+assert.equal(issue({jerseyStyle: 'Bowling Shirt (Camp Collar)', jerseyMaterial: 'microfiber'}), null);
+assert.equal(issue({jerseyStyle: 'Full Button', jerseyMaterial: 'microfiber'}), null);
+for (const jerseyStyle of ['Full Button', 'Two Button', 'Quarter-Zip']) assert.equal(issue({jerseyStyle, jerseyMaterial: 'polyester'}), null);
+for (const jerseyStyle of ['Standard Crew Neck', 'crew neck', 'V-Neck']) for (const jerseyMaterial of ['mesh', 'dry-fit']) assert.equal(issue({jerseyStyle, jerseyMaterial}), null);
+assert.equal(issue({items: ['socks', 'fitted_hat']}), null);
+assert.equal(issue({items: ['Hockey Jersey']}), null);
+assert.ok(issue({items: ['Jersey / Shirt']}, false));
+assert.ok(issue({items: ['jersey', 'socks']}, false));
+assert.equal(issue({items: ['Jersey / Shirt'], jerseyStyle: 'Quarter-Zip'}, false), null);
+const paid = {jerseyStyle: null, jerseyMaterial: 'microfiber', quotedTotalCents: 14000, depositCents: 7000};
+const original = JSON.stringify(paid); issue(paid); assert.equal(JSON.stringify(paid), original);
+for (const file of ['src/lib/team-order-invoicing.ts', 'src/app/api/team-order/[token]/submit/route.ts', 'src/app/api/design-request/[token]/approve/route.ts', 'src/lib/design-requests.ts', 'src/app/admin/team-order/[id]/page.tsx']) assert.match(fs.readFileSync(file, 'utf8'), /garmentPriceIssue/);
+console.log('Garment guard regression tests passed');

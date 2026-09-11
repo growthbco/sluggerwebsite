@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { waitUntil } from "@vercel/functions";
 import { dbEnabled } from "@/db";
 import { getByStatusToken, approveDesign } from "@/lib/design-requests";
@@ -15,6 +16,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   const request = await getByStatusToken(token);
   if (!request) return NextResponse.json({ error: "Link not found" }, { status: 404 });
+  const garmentIssue = garmentPriceIssue({ items: request.productTypes, jerseyStyle: request.jerseyStyle }, false);
+  if (garmentIssue) return NextResponse.json({ error: garmentIssue, code: "GARMENT_REVIEW_REQUIRED" }, { status: 409 });
   const reviewProofs = request.proofReviewUrls?.length ? request.proofReviewUrls : request.proofImages ?? [];
   if (!reviewProofs.length) {
     return NextResponse.json({ error: "There's no proof to approve yet." }, { status: 400 });

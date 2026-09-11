@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { dbEnabled } from "@/db";
 import {
   createDesignRequest,
@@ -71,6 +72,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Pick at least one product you'd like us to mock up." }, { status: 400 });
   }
   const jerseyStyle = body.jerseyStyle?.trim() || undefined;
+  const garmentIssue = garmentPriceIssue({ items: productTypes, jerseyStyle }, false);
+  if (garmentIssue) return NextResponse.json({ error: garmentIssue, code: "GARMENT_REVIEW_REQUIRED" }, { status: 400 });
   // Human-readable "what to mock up" line for the designer (Discord + email).
   const products = formatProducts(productTypes, jerseyStyle);
 

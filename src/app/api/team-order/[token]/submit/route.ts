@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { waitUntil } from "@vercel/functions";
 import { autoInvoiceOnSubmit } from "@/lib/team-order-invoicing";
 import { dbEnabled, getDb } from "@/db";
@@ -50,6 +51,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   const order = await getByManageToken(token);
   if (!order) return NextResponse.json({ error: "Link not found" }, { status: 404 });
+  const garmentIssue = garmentPriceIssue(order);
+  if (garmentIssue) return NextResponse.json({ error: garmentIssue, code: "GARMENT_REVIEW_REQUIRED" }, { status: 409 });
   if (!["draft", "collecting"].includes(order.status) || order.depositPaidAt || order.invoicePaidAt || order.invoiceUrl || order.fullInvoiceUrl) {
     return NextResponse.json({ error: "Already submitted." }, { status: 409 });
   }

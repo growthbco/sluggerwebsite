@@ -8,6 +8,7 @@ import { teamOrders, designRequests, teamOrderAddons } from "@/db/schema";
 import { getAdminSession, canAccess, canAccessApi } from "@/lib/admin-auth";
 import { getRoster, getPrintableJerseys, getSiblingPrintOrders, findRelatedOrdersByContact } from "@/lib/team-orders";
 import { computeTeamOrderQuote, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
+import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { getTeamOrderPaymentSummary } from "@/lib/team-order-payment-state";
 import { itemLabel, sizeBreakdown, formatSize } from "@/lib/order-items";
 import { quoteShippingCents } from "@/lib/ship-quote";
@@ -214,6 +215,11 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
 
   return (
     <div className="mx-auto max-w-4xl px-4 sm:px-6 py-10 space-y-6">
+      {garmentPriceIssue(o) && <section role="alert" className="border border-amber-400 rounded-xl p-4 text-amber-200">
+        <h2 className="font-bold">Garment pricing needs review</h2>
+        <p>{garmentPriceIssue(o)}</p>
+        <p>Check the approved proof and confirm the cut with the customer. Do not change an accepted price without their agreement.</p>
+      </section>}
       {/* Header */}
       <header>
         <Link href="/admin" className="text-sm text-brand hover:underline">← Back to dashboard</Link>

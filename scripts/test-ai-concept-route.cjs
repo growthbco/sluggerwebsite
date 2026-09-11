@@ -14,6 +14,7 @@ function compile(file, mocks) {
   return module.exports;
 }
 const policy = compile('src/lib/ai-concept-handoff.ts', {});
+const garmentGuard = compile('src/lib/garment-price-guard.ts', {});
 assert.throws(() => policy.conceptDecision({ decision: 'approve', consentVersion: 'old' }), /confirm approval/);
 assert.throws(() => policy.conceptDecision({ decision: 'approve', consentVersion: policy.AI_CONCEPT_CONSENT_VERSION, changeNotes: 'Change colors' }), /instead of approving/);
 assert.match(policy.AI_CONCEPT_PREP, /NOT authorization to print/);
@@ -32,10 +33,11 @@ const route = compile('src/app/api/design-request/create/route.ts', {
   '@/lib/attribution': { attributionFromCookie: async () => null },
   '@/lib/design-lab': { decryptCleanUrl: (token) => token === 'verified-token' ? 'https://assets.example/concept.png' : null },
   '@/lib/ai-concept-handoff': policy,
+  '@/lib/garment-price-guard': garmentGuard,
 });
-async function submit(aiConcept, image = 'https://assets.example/concept.png') {
+async function submit(aiConcept, image = 'https://assets.example/concept.png', jerseyStyle = 'Standard Crew Neck') {
   events.length = 0;
-  return route.POST(new Request('https://example.test/api/design-request/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teamName: 'Test', contactName: 'Coach', contactEmail: 'coach@example.test', productTypes: ['Jersey'], inspirationImages: [image], aiConcept }) }));
+  return route.POST(new Request('https://example.test/api/design-request/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teamName: 'Test', contactName: 'Coach', contactEmail: 'coach@example.test', productTypes: ['Jersey'], jerseyStyle, inspirationImages: [image], aiConcept }) }));
 }
 (async () => {
   let r = await submit({ decision: 'approve', consentVersion: policy.AI_CONCEPT_CONSENT_VERSION, cleanToken: 'verified-token' });
@@ -53,6 +55,7 @@ async function submit(aiConcept, image = 'https://assets.example/concept.png') {
   assert.equal(events.find(([k]) => k === 'create')[1].approvedConceptUrl, undefined);
   assert.equal(events.find(([k]) => k === 'create')[1].conceptChanges, 'Change the collar');
   r = await submit(undefined); assert.equal(r.status, 200); assert.equal((await r.json()).appearanceApproved, false);
+  r = await submit(undefined, undefined, null); assert.equal(r.status, 400); assert.equal(events.length, 0);
   const writes = [];
   const db = {
     insert: () => ({ values: (v) => ({ returning: async () => { writes.push(['insert', v]); return [{ ...v, id: 'design-id' }]; } }) }),
@@ -67,9 +70,12 @@ async function submit(aiConcept, image = 'https://assets.example/concept.png') {
     '@/lib/design-revision-limits': {},
     '@/lib/design-revision-locks': {},
     '@/lib/ai-concept-handoff': policy,
+    '@/lib/garment-price-guard': garmentGuard,
     '@/lib/team-orders': { provisionTeamOrderForApprovedDesign: async (v) => { writes.push(['order', v]); return { id: 'order-id' }; } },
   });
-  const base = { teamName: 'Test', contactName: 'Coach', contactEmail: 'coach@example.test' };
+  const base = { teamName: 'Test', contactName: 'Coach', contactEmail: 'coach@example.test', jerseyStyle: 'Standard Crew Neck' };
+  await assert.rejects(lib.createDesignRequest({ ...base, jerseyStyle: null, approvedConceptUrl: 'https://assets.example/concept.png' }), /Garment review required/);
+  assert.equal(writes.length, 0);
   await lib.createDesignRequest({ ...base, approvedConceptUrl: 'https://assets.example/concept.png' });
   const saved = writes.find(([k]) => k === 'insert')[1];
   assert.equal(saved.status, 'approved');
