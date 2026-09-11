@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { dbEnabled } from "@/db";
-import { getByStatusToken, MAX_REVISIONS } from "@/lib/design-requests";
+import { getByStatusToken } from "@/lib/design-requests";
+import { getDesignRevisionLimit } from "@/lib/design-revision-limits";
 import { getByDesignRequestId } from "@/lib/team-orders";
 import { DesignStatusPanel } from "@/components/design-status-panel";
 import { DesignMessages } from "@/components/design-messages";
@@ -148,7 +149,7 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
           approvedUrls={approvedProofs}
           teamOrderUrl="#roster"
           revisionsUsed={request.revisionsUsed ?? 0}
-          maxRevisions={MAX_REVISIONS}
+          maxRevisions={getDesignRevisionLimit(request.maxRevisions)}
           whiteLabel={request.whiteLabel}
           rush={rushOrder}
         />

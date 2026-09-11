@@ -24,6 +24,7 @@ const GROUPS: { title: string; items: { href: string; label: string; icon: strin
     items: [
       { href: "/admin/design-requests", label: "Design Requests", icon: "pen" },
       { href: "/admin/team-orders", label: "Team Orders", icon: "box" },
+      { href: "/admin/order-issues", label: "Order Issue Reviews", icon: "receipt" },
       { href: "/admin/designer-tracking", label: "Production Tracking", icon: "truck", designerOnly: true },
       { href: "/admin/design-lab", label: "Design Lab Leads", icon: "flask" },
       { href: "/admin/stores", label: "Team Stores", icon: "store" },

@@ -21,7 +21,7 @@ type DeliveryResult = {
 
 function issueUrl(reference: string, topic: "delivery" | "pickup" = "delivery"): string {
   const query = new URLSearchParams({ topic, order: reference });
-  return `${SITE}/contact?${query}`;
+  return `${SITE}/order-issue?${query}`;
 }
 
 async function finalDeliveryTime(parcels: Parcel[]): Promise<{ deliveredAt?: Date; waitingOn: string[] }> {

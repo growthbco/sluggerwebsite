@@ -7,7 +7,7 @@ import { getByManageToken, toggleApprovedDesign } from "@/lib/design-requests";
 import { provisionTeamOrderForApprovedDesign } from "@/lib/team-orders";
 import { generateAssetSheets, hasAssetSheets } from "@/lib/design-lab-assets";
 import { postDesignThreadUpdate } from "@/lib/discord";
-import { setThreadStageTag } from "@/lib/discord-bot";
+import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
 
 export const runtime = "nodejs";
 
@@ -73,7 +73,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       username: "Slugger Design Requests",
       mention: approved,
     });
-    await setThreadStageTag(request.discordThreadId, "✅ Approved");
+    scheduleDiscordThreadSummaryRefresh(request.discordThreadId);
 
     // Parity with the AI lab: on approval, generate the individual trace-ready
     // asset sheets (pattern / wordmark / emblem) from the approved artwork and

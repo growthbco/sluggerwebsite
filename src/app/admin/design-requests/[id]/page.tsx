@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { dbEnabled } from "@/db";
-import { designNeedsAction, getById, MAX_REVISIONS, formatProducts } from "@/lib/design-requests";
+import { designNeedsAction, getById, formatProducts } from "@/lib/design-requests";
+import { getDesignRevisionLimit } from "@/lib/design-revision-limits";
 import { getByDesignRequestId, getRoster, getPrintableJerseys, getSiblingChecklists } from "@/lib/team-orders";
 import { getPaidAddonBatches } from "@/lib/team-order-addons";
 import { JERSEY_MATERIALS, itemLabel, notDesignerMade } from "@/lib/order-items";
 import { getStoreByDesignRequestId } from "@/lib/team-stores";
-import { adminEnabled, getAdminSession, canAccess } from "@/lib/admin-auth";
+import { adminEnabled, getAdminSession, canAccess, canAccessApi } from "@/lib/admin-auth";
 import { toE164 } from "@/lib/sms";
 import { AdminPageHeader } from "@/components/admin-page-header";
 import { ManageTabs, type ManageTab } from "@/components/manage-tabs";
@@ -21,6 +22,7 @@ import { PrintChecklist } from "@/components/print-checklist";
 import { InboundTracking } from "@/components/inbound-tracking";
 import { FollowedUpButton } from "@/components/admin-followed-up-button";
 import { AdminDesignWhiteLabel } from "@/components/admin-design-white-label";
+import { AdminDiscordSummary } from "@/components/admin-discord-summary";
 import { whiteLabelFeeCents } from "@/lib/team-order-pricing";
 
 export const metadata: Metadata = { title: "Design Request", robots: { index: false } };
@@ -167,7 +169,7 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
       approvedUrls={request.approvedDesignUrls ?? (request.approvedDesignUrl ? [request.approvedDesignUrl] : [])}
       statusUrl={statusUrl}
       revisionsUsed={request.revisionsUsed ?? 0}
-      maxRevisions={MAX_REVISIONS}
+      maxRevisions={getDesignRevisionLimit(request.maxRevisions)}
       changeRequests={request.changeRequests ?? []}
       rush={request.rush}
       priorityReview={Boolean(request.neededBy && request.neededBy.getTime() - request.createdAt.getTime() < 14 * 24 * 60 * 60 * 1000)}
@@ -205,6 +207,7 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
       />
 
       {managePanel("overview")}
+      {canAccessApi(session.role, "money") ? <AdminDiscordSummary key={request.id} designRequestId={request.id} /> : null}
     </div>
   );
 
@@ -424,7 +427,7 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
         </div>
         <div className="border border-line bg-steel/50 p-4">
           <p className="text-[10px] uppercase tracking-[0.14em] text-muted">Revisions</p>
-          <p className="mt-1 text-base text-foreground">{request.revisionsUsed ?? 0} of {MAX_REVISIONS}</p>
+          <p className="mt-1 text-base text-foreground">{request.revisionsUsed ?? 0} of {getDesignRevisionLimit(request.maxRevisions)}</p>
         </div>
         <div className="border border-line bg-steel/50 p-4">
           <p className="text-[10px] uppercase tracking-[0.14em] text-muted">Linked order</p>

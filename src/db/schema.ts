@@ -12,6 +12,8 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
+import type { TeamOrderShippingAddress } from "../lib/team-order-discord-shipping";
+export { orderIssueReports } from "./order-issues-schema";
 
 /* ------------------------------------------------------------------ */
 /* Enums                                                               */
@@ -242,7 +244,7 @@ export const teams = pgTable(
       ok: boolean;
       summary: string;
       extracted: { name: string; number: string; size: string }[];
-      mismatches: { kind: "missing" | "extra" | "wrong_size" | "wrong_number" | "name_typo"; roster?: { name?: string; number?: string; size?: string }; printed?: { name?: string; number?: string; size?: string }; detail: string }[];
+      mismatches: { kind: "missing" | "extra" | "wrong_size" | "wrong_number" | "name_typo" | "wrong_name_placement" | "unexpected_name" | "unverified_name_placement"; roster?: { name?: string; number?: string; size?: string }; printed?: { name?: string; number?: string; size?: string }; detail: string }[];
       dismissed?: number[];
       verifiedAt: string;
       model: string;
@@ -454,6 +456,9 @@ export const teamOrders = pgTable(
     // Which item types this order covers, e.g. ["jersey","pants","socks"].
     items: jsonb("items").$type<string[]>().default(["jersey"]),
     rushShipping: boolean("rush_shipping").notNull().default(false),
+    // Staff-owned fee exception: null uses normal Rush pricing; zero waives
+    // only the fee, retaining Rush service and required full payment.
+    rushFeeOverrideCents: integer("rush_fee_override_cents"),
     // Manual-order timeline override. Website orders derive their clock from
     // approval + final roster + deposit; orders entered by staff must record
     // these facts explicitly so a missing legacy timestamp never invents a
@@ -467,11 +472,14 @@ export const teamOrders = pgTable(
     // One-week Priority is never auto-priced. Staff must enter the premium
     // amount when creating the manual order; it becomes a labeled quote line.
     priorityFeeCents: integer("priority_fee_cents").notNull().default(0),
-    // "Do players need a name on the back?" survey answer for the roster form.
+    // Whether player names/nicknames are printed. Placement is separate.
     // Default true (most jerseys); auto-set false at provisioning for name-less
     // items like cheer sets. When false, the roster hides the name field so
     // players just enter a size.
     requiresNames: boolean("requires_names").notNull().default(true),
+    // Null preserves legacy approved-proof placement; only new orders receive
+    // a sport-aware default. No names also keeps requiresNames=false.
+    namePlacement: text("name_placement").$type<"none" | "front" | "back">(),
 
     // Uploaded approved design + optional roster file.
     approvedDesignUrl: text("approved_design_url"),
@@ -498,7 +506,7 @@ export const teamOrders = pgTable(
       summary: string;
       extracted: { name: string; number: string; size: string }[];
       mismatches: {
-        kind: "missing" | "extra" | "wrong_size" | "wrong_number" | "name_typo";
+        kind: "missing" | "extra" | "wrong_size" | "wrong_number" | "name_typo" | "wrong_name_placement" | "unexpected_name" | "unverified_name_placement";
         roster?: { name?: string; number?: string; size?: string };
         printed?: { name?: string; number?: string; size?: string };
         detail: string;
@@ -511,14 +519,7 @@ export const teamOrders = pgTable(
       model: string;
     }>(),
 
-    shippingAddress: jsonb("shipping_address").$type<{
-      line1?: string;
-      line2?: string;
-      city?: string;
-      state?: string;
-      postalCode?: string;
-      country?: string;
-    }>(),
+    shippingAddress: jsonb("shipping_address").$type<TeamOrderShippingAddress>(),
 
     // Secret token for the public player self-entry link (add rows only).
     selfEntryToken: text("self_entry_token"),
@@ -764,6 +765,8 @@ export const designRequests = pgTable(
     // changeRequests stores the structured feedback from each round (annotations
     // pinned to the proof + general note + which proof url it was made against).
     revisionsUsed: integer("revisions_used").notNull().default(0),
+    // Optional staff-approved per-design allowance; never resets used/history.
+    maxRevisions: integer("max_revisions"),
     changeRequests: jsonb("change_requests")
       .$type<
         Array<{

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { dbEnabled } from "@/db";
-import { getByStatusToken, requestChanges, MAX_REVISIONS, type Annotation } from "@/lib/design-requests";
+import { getByStatusToken, requestChanges, type Annotation } from "@/lib/design-requests";
 import { postDesignThreadUpdate } from "@/lib/discord";
 
 export const runtime = "nodejs";
@@ -30,6 +30,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       annotations: body.annotations,
     });
     if (!result.ok) {
+      if (result.reason === "locked") {
+        return NextResponse.json(
+          { error: result.message, reason: result.reason, used: result.used, max: result.max },
+          { status: 409 },
+        );
+      }
       return NextResponse.json(
         { error: `You've used all ${result.max} free revisions. Email apparel@sluggerathletics.com to continue.`, used: result.used, max: result.max },
         { status: 409 },
@@ -48,7 +54,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     }
     fields.push({
       name: "Round",
-      value: `${result.used} of ${MAX_REVISIONS} revisions used`,
+      value: `${result.used} of ${result.max} revisions used`,
       inline: false,
     });
     await postDesignThreadUpdate({

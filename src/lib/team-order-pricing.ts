@@ -164,6 +164,8 @@ export function computeTeamOrderQuote(
     jerseyMaterial?: string | null;
     items?: string[] | null;
     rushShipping?: boolean | null;
+    /** Staff-owned fee exception. Null uses normal pricing; zero is a waiver. */
+    rushFeeOverrideCents?: number | null;
     priorityFeeCents?: number | null;
     localPricing?: boolean | null;
     /** Owner-negotiated per-jersey price for this order - wins over all defaults. */
@@ -243,7 +245,12 @@ export function computeTeamOrderQuote(
     );
   }
 
-  const rushFeeCents = order.rushShipping ? rushFeeCentsForPieces(pieces) : 0;
+  const override = order.rushFeeOverrideCents;
+  const hasValidRushFeeOverride = typeof override === "number"
+    && Number.isSafeInteger(override) && override >= 0;
+  const rushFeeCents = order.rushShipping && pieces > 0
+    ? hasValidRushFeeOverride ? override : rushFeeCentsForPieces(pieces)
+    : 0;
   const priorityFeeCents = pieces > 0 ? Math.max(0, order.priorityFeeCents ?? 0) : 0;
   const totalCents = lines.reduce((s, l) => s + l.totalCents, 0) + rushFeeCents + priorityFeeCents;
   return { lines, pieces, rushFeeCents, priorityFeeCents, totalCents };

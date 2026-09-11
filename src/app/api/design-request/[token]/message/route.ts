@@ -148,19 +148,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
             // run will reply with the full picture). Without this the bot
             // answers message 1 of 3 while the client is still typing.
             const fresh = await getById(request.id);
-            if ((fresh?.messages ?? []).length !== messages.length) return;
+            if (!fresh || (fresh.messages ?? []).length !== messages.length) return;
             const order = await getByDesignRequestId(request.id);
             const roster = order ? await getRoster(order.id) : [];
             const result = await assistDesignThread({
               design: {
-                reference: request.reference,
-                teamName: request.teamName,
-                sport: request.sport,
-                status: request.status,
-                revisionsUsed: request.revisionsUsed,
-                proofCount: request.proofImages?.length ?? 0,
-                rush: request.rush,
-                neededBy: request.neededBy,
+                reference: fresh.reference,
+                teamName: fresh.teamName,
+                sport: fresh.sport,
+                status: fresh.status,
+                revisionsUsed: fresh.revisionsUsed,
+                maxRevisions: fresh.maxRevisions,
+                proofCount: fresh.proofImages?.length ?? 0,
+                rush: fresh.rush,
+                neededBy: fresh.neededBy,
               },
               order: order
                 ? {

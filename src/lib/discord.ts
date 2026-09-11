@@ -2,7 +2,10 @@ import type { ContactAttachment } from "@/lib/contact-attachments";
 // Posts new orders to Discord via an incoming webhook (no bot to host).
 // Used for paid Shop/Buy-In orders (#orders) and custom projects in the
 // Design Requests forum.
-import { itemLabel, notDesignerMade, sizeFieldsForItems, sizeValueForField } from "@/lib/order-items";
+import { itemLabel, notDesignerMade } from "@/lib/order-items";
+import { namePlacementInstructions, namePlacementLabel } from "@/lib/name-placement";
+import { buildTeamOrderDiscordShippingField, buildTeamOrderDiscordTimingFields, type TeamOrderDiscordDelivery, type TeamOrderDiscordTiming } from "@/lib/team-order-discord-shipping";
+import { designerRosterEmbeds, designerRosterSections, discordEmbedPages, rosterHandlingField, type DiscordEmbed, type DiscordRosterRow } from "@/lib/discord-roster-format";
 
 const GOLD = 0xb8a36c;
 
@@ -180,21 +183,7 @@ export async function postOrderToDiscord(order: OrderPayload): Promise<{ ok: boo
   return { ok };
 }
 
-type RosterRow = {
-  name?: string;
-  number?: string;
-  size?: string;
-  // Per-item sizes, e.g. { jersey: "L", pants: "32", socks: "Adult S/M" }.
-  sizes?: Record<string, string>;
-  // Which approved design this row gets, when a team has more than one
-  // (e.g. "Pin Daddy" / "Pin Mommy"). Rendered up-front so production ties the
-  // right artwork to the right size without hunting through notes.
-  design?: string;
-  notes?: string;
-  quantity?: number;
-};
-
-type TeamOrderPayload = {
+type TeamOrderPayload = TeamOrderDiscordTiming & {
   reference: string;
   teamName: string;
   contactName: string;
@@ -203,96 +192,136 @@ type TeamOrderPayload = {
   sport?: string;
   jerseyStyle?: string;
   jerseyMaterial?: string;
+  requiresNames?: boolean | null;
+  namePlacement?: string | null;
   items?: string[];
   localPickup?: boolean;
-  roster: RosterRow[];
+  roster: DiscordRosterRow[];
   /** Direct link to open this order (design-manage page). */
   manageUrl?: string;
-  /** Approved mockup graphic(s) for this order, so the designer sees WHAT to
-   *  produce right on the roster post - not just when a customer approved via
-   *  their own link. Up to a few are shown. */
+  /** Legacy approved-only URLs. Never pass unapproved proof drafts. */
   designImages?: string[];
+  /** Approved proofs with their saved design/colorway labels. */
+  designProofs?: Array<{ label: string; image: string }>;
   /** Paid white-label order: production must OMIT every Slugger mark. */
   whiteLabel?: boolean;
 };
 
-function designerRosterText(order: Pick<TeamOrderPayload, "items" | "sport" | "roster">): string {
-  const itemKeys = (order.items?.length ? order.items : ["jersey"]).filter((key) => !notDesignerMade(key));
-  const sizeFields = sizeFieldsForItems(itemKeys, order.sport);
-  return order.roster
-    .filter((row) => row.name || row.number || row.size || (row.sizes && Object.keys(row.sizes).length))
-    .map((row, index) => {
-      const sizeText = sizeFields
-        .map((field) => {
-          const value = sizeValueForField(field, row.sizes, row.size);
-          return value ? `${field.label}: ${value}` : null;
-        })
-        .filter(Boolean)
-        .join(" · ");
-      const design = row.design ? `**${row.design}** · ` : "";
-      const quantity = row.quantity && row.quantity > 1 ? ` ×${row.quantity}` : "";
-      const note = row.notes ? ` — ${row.notes}` : "";
-      return `${index + 1}. ${design}${row.name || "-"} · #${row.number || "-"} · ${sizeText || "-"}${quantity}${note}`;
-    })
-    .join("\n");
+async function refreshProjectSummary(threadId?: string | null): Promise<void> {
+  if (!threadId || !process.env.DATABASE_URL) return;
+  try {
+    const { scheduleDiscordThreadSummaryRefresh } = await import("@/lib/discord-project-summary");
+    scheduleDiscordThreadSummaryRefresh(threadId);
+  } catch (error) {
+    console.error("Discord project summary refresh failed:", error);
+  }
+}
+
+/** Keep every page in one thread. Only the first post may notify anyone. */
+async function sendDesignSequence(args: {
+  threadId?: string | null;
+  threadName: string;
+  content?: string;
+  allowedMentions?: { parse: string[]; users?: string[] };
+  embeds: DiscordEmbed[];
+}): Promise<boolean> {
+  const baseUrl = process.env.DISCORD_DESIGN_REQUESTS_WEBHOOK_URL;
+  if (!baseUrl) return false;
+  let threadId = args.threadId;
+  for (const [index, embed] of args.embeds.entries()) {
+    const body: Record<string, unknown> = {
+      username: "Slugger Custom Orders",
+      ...(index === 0 && args.content ? { content: args.content } : {}),
+      allowed_mentions: index === 0 ? args.allowedMentions ?? { parse: [] } : { parse: [] },
+      embeds: [embed],
+    };
+    const url = new URL(baseUrl);
+    if (threadId) url.searchParams.set("thread_id", threadId);
+    if (!threadId && process.env.DISCORD_DESIGN_REQUESTS_FORUM === "true") {
+      // Legacy fallback creates exactly one thread, then reuses the returned
+      // id. Normal callers create and persist their project thread beforehand.
+      body.thread_name = args.threadName.slice(0, 100);
+      const message = await sendAndReturn(url.toString(), body);
+      if (!message) return false;
+      threadId = message.channel_id;
+      if (!threadId) {
+        console.error("Discord did not return a thread id; remaining pages were not posted");
+        return false;
+      }
+    } else if (!await send(url.toString(), body)) {
+      return false;
+    }
+  }
+  await refreshProjectSummary(threadId);
+  return true;
+}
+
+function approvedProofs(order: Pick<TeamOrderPayload, "designProofs" | "designImages">) {
+  return order.designProofs !== undefined
+    ? order.designProofs.filter((proof) => Boolean(proof.image))
+    : (order.designImages ?? []).filter(Boolean).map((image, index) => ({ label: `Design ${index + 1}`, image }));
+}
+
+function proofEmbeds(order: Pick<TeamOrderPayload, "designProofs" | "designImages">): DiscordEmbed[] {
+  const proofs = approvedProofs(order);
+  return proofs.flatMap((proof, index) => discordEmbedPages({
+    title: `✅ Approved proof ${index + 1}/${proofs.length}`,
+    fields: [{ name: "Design / colorway", value: proof.label || `Design ${index + 1}` }],
+    image: { url: proof.image },
+  }));
 }
 
 /** Announce a custom-order payment in its Design Requests forum thread. */
-export async function postTeamOrderPaidToDiscord(args: {
+export async function postTeamOrderPaidToDiscord(args: TeamOrderDiscordTiming & {
   reference: string;
   teamName: string;
   totalCents: number;
-  stage?: "deposit" | "balance";
+  stage?: "deposit" | "balance" | "full";
   designThreadId?: string | null;
   /** Extra lines appended under the amount (itemized add-on breakdown, etc.). */
   details?: string;
+  /** Shipping instructions are distinct from the order contact and roster. */
+  delivery?: TeamOrderDiscordDelivery;
+  requiresNames?: boolean | null;
+  namePlacement?: string | null;
   /** Final roster captured at the payment boundary. Customer edits are locked
    * after this, so one snapshot replaces noisy per-row change alerts. */
-  finalRoster?: Pick<TeamOrderPayload, "items" | "sport" | "jerseyStyle" | "jerseyMaterial" | "roster">;
+  finalRoster?: Pick<TeamOrderPayload, "items" | "sport" | "jerseyStyle" | "jerseyMaterial" | "roster" | "requiresNames" | "namePlacement" | "designProofs" | "designImages">;
 }): Promise<boolean> {
-  const designUrl = process.env.DISCORD_DESIGN_REQUESTS_WEBHOOK_URL;
-  // Prefer the order's persistent project thread. A missing id opens a new
-  // Design Requests post as a final safety net; callers normally resolve and
-  // persist the thread before reaching this function.
-  let url: string | undefined;
-  let threadName: string | undefined;
-  if (args.designThreadId && designUrl) {
-    url = `${designUrl}?thread_id=${args.designThreadId}`;
-  } else if (designUrl) {
-    url = designUrl;
-    if (process.env.DISCORD_DESIGN_REQUESTS_FORUM === "true") threadName = `${args.teamName} (${args.reference})`;
-  }
-  if (!url) return false;
   const amt = `$${(args.totalCents / 100).toFixed(2)}`;
-  const isDeposit = args.stage === "deposit";
-  const finalRosterRaw = args.finalRoster ? designerRosterText(args.finalRoster) : "";
-  const finalRoster = finalRosterRaw.length > 3200
-    ? `${finalRosterRaw.slice(0, 3200)}\n…Open the order for the remaining rows.`
-    : finalRosterRaw;
-  const rosterLock = finalRoster
-    ? `\n\n🔒 **FINAL ORDER SPEC — LOCKED FOR PRODUCTION**\n**Style:** ${args.finalRoster?.jerseyStyle || "-"}\n**Material:** ${args.finalRoster?.jerseyMaterial || "-"}\nCustomer edits are now closed. Use this roster snapshot for the print file:\n\n${finalRoster}`
-    : "";
-  return send(url, {
-    username: "Slugger Custom Orders",
-    // Payments always ping - these gate production and shipping.
-    content: isDeposit ? "@here 💰 Deposit paid - clear to start" : "@here 💰 Paid in full",
-    allowed_mentions: { parse: ["everyone"] },
-    ...(threadName ? { thread_name: threadName } : {}),
-    embeds: [
-      {
-        title: isDeposit
-          ? `💰 50% DEPOSIT PAID - ${args.teamName} (${args.reference})`
-          : `💰 PAID IN FULL - ${args.teamName} (${args.reference})`,
-        description:
-          (isDeposit
-            ? `Deposit received: **${amt}**. Clear to START production.`
-            : `Balance received: **${amt}**. Clear to ship when ready.`) +
-          (args.details ? `\n\n${args.details}` : "") +
-          rosterLock,
-        color: GOLD,
-        timestamp: new Date().toISOString(),
-      },
+  // A missing project thread must not leak a private destination into the
+  // fallback forum post. Callers normally resolve the persistent thread first.
+  const delivery = args.delivery
+    ? { ...args.delivery, shippingAddress: args.designThreadId ? args.delivery.shippingAddress : undefined }
+    : undefined;
+  const label = args.stage === "deposit" ? "Deposit" : args.stage === "balance" ? "Balance" : args.stage === "full" ? "Full payment" : "Payment";
+  const projection = args.finalRoster ? designerRosterSections(args.finalRoster) : null;
+  const separatelyHandled = projection ? rosterHandlingField(projection.separatelyHandled) : null;
+  const summary = discordEmbedPages({
+    title: `💰 ${label} recorded`,
+    description: `${label} received: **${amt}**. Verify the approved proof, current print-file QA, and the selected service's payment/timing requirements before starting production or releasing the order.`,
+    fields: [
+      ...(delivery ? [buildTeamOrderDiscordShippingField(delivery)] : []),
+      ...buildTeamOrderDiscordTimingFields(args),
+      { name: "Team / order", value: `${args.teamName}\n${args.reference}` },
+      { name: "Name placement", value: `${namePlacementLabel(args.finalRoster ?? args)}\n${namePlacementInstructions(args.finalRoster ?? args)}` },
+      ...(args.finalRoster ? [
+        { name: "🔒 Final roster snapshot — customer edits locked", value: "The complete roster follows in separate posts for each piece. This snapshot records the roster at payment; production approval must still be verified." },
+        { name: "Style", value: args.finalRoster.jerseyStyle || "-" },
+        { name: "Material", value: args.finalRoster.jerseyMaterial || "-" },
+        { name: "Approved proof", value: approvedProofs(args.finalRoster).length ? `${approvedProofs(args.finalRoster).length} approved proof(s) follow in separate labeled posts.` : "⚠️ No approved proof was supplied with this snapshot. Confirm the saved approved proof before printing." },
+      ] : []),
+      ...(separatelyHandled ? [separatelyHandled] : []),
+      ...(args.details ? [{ name: "Payment details", value: args.details }] : []),
     ],
+    timestamp: new Date().toISOString(),
+  });
+  return sendDesignSequence({
+    threadId: args.designThreadId,
+    threadName: `${args.teamName} (${args.reference})`,
+    content: `@here 💰 ${label} recorded`,
+    allowedMentions: { parse: ["everyone"] },
+    embeds: [...summary, ...(args.finalRoster ? designerRosterEmbeds(args.finalRoster) : []), ...(args.finalRoster ? proofEmbeds(args.finalRoster) : [])],
   });
 }
 
@@ -303,44 +332,44 @@ export async function postTeamOrderPaidToDiscord(args: {
 export async function postAddonToDesignerDiscord(args: {
   reference: string;
   teamName: string;
-  rows: Array<{ key?: string; label: string; size: string; name?: string; number?: string; quantity: number }>;
+  rows: Array<{ key?: string; label: string; size: string; name?: string; number?: string; design?: string; notes?: string; quantity: number }>;
   designThreadId?: string | null;
+  requiresNames?: boolean | null;
+  namePlacement?: string | null;
+  /** A preceding payment notification may already have pinged for this event. */
+  notify?: boolean;
 }): Promise<boolean> {
-  // In-house pieces (hats) are the shop's work, not the designer's - drop
-  // them, and skip the ping entirely if that's all the add-on contained.
-  const printRows = args.rows.filter((r) => !r.key || !notDesignerMade(r.key));
-  if (printRows.length === 0) return true;
-  const designUrl = process.env.DISCORD_DESIGN_REQUESTS_WEBHOOK_URL;
-  // Prefer the project's thread; otherwise create a Design Requests post.
-  const url =
-    args.designThreadId && designUrl
-      ? `${designUrl}?thread_id=${args.designThreadId}`
-      : designUrl;
-  if (!url) {
-    console.warn("No Discord webhook set - skipping add-on designer ping");
-    return false;
-  }
-  const lines = printRows
-    .map((r) => {
-      const who = [r.name?.trim(), r.number ? `#${r.number}` : null].filter(Boolean).join(" ") || "(no name)";
-      const qty = Math.max(1, r.quantity ?? 1);
-      return `• ${who} - ${r.label} (${r.size})${qty > 1 ? ` ×${qty}` : ""}`;
-    })
-    .join("\n");
-  return send(url, {
-    username: "Slugger Custom Orders",
-    ...(!args.designThreadId && process.env.DISCORD_DESIGN_REQUESTS_FORUM === "true"
-      ? { thread_name: `${args.teamName} (${args.reference})`.slice(0, 100) }
-      : {}),
-    content: "@here ➕ Add-on to add to the print file",
-    allowed_mentions: { parse: ["everyone"] },
+  if (!args.rows.length) return true;
+  const order = {
+    requiresNames: args.requiresNames,
+    namePlacement: args.namePlacement,
+    items: [...new Set(args.rows.map((row) => row.key || row.label))],
+    roster: args.rows.map((row) => ({
+      ...row,
+      sizes: { [row.key || row.label]: row.size },
+      // The purchased line label may be more specific than the product key.
+      notes: `Piece label: ${row.label}${row.notes ? `\n${row.notes}` : ""}`,
+    })),
+  };
+  const { sections, separatelyHandled } = designerRosterSections(order);
+  const handledField = rosterHandlingField(separatelyHandled);
+  return sendDesignSequence({
+    threadId: args.designThreadId,
+    threadName: `${args.teamName} (${args.reference})`,
+    ...(sections.length && args.notify !== false ? { content: "@here ➕ Paid add-on recorded — update the print file", allowedMentions: { parse: ["everyone"] } } : {}),
     embeds: [
-      {
-        title: `➕ ADD TO PRINT FILE - ${args.teamName} (${args.reference})`,
-        description: `A paid add-on came in for an existing order. Please add these pieces to the print file:\n\n${lines}\n\n⚠️ Print-file QA has been reset for this order. Upload the updated print file and re-run the AI check before printing - even if the original file was already verified and approved.`,
-        color: GOLD,
-        timestamp: new Date().toISOString(),
-      },
+      ...discordEmbedPages({
+        title: "➕ Paid add-on recorded",
+        description: sections.length
+          ? "⚠️ Print-file QA has been reset for this order. Add the pieces listed below, upload the updated print file, and re-run QA before printing. Verify the approved proof and service requirements before production."
+          : "These items are handled separately; no designer print-file work is included in this add-on.",
+        fields: [
+          { name: "Team / order", value: `${args.teamName}\n${args.reference}` },
+          { name: "Name placement", value: `${namePlacementLabel(args)}\n${namePlacementInstructions(args)}` },
+          ...(handledField ? [handledField] : []),
+        ],
+      }),
+      ...designerRosterEmbeds(order),
     ],
   });
 }
@@ -352,81 +381,38 @@ export async function postTeamOrderToDiscord(
   order: TeamOrderPayload,
   opts: { designThreadId?: string | null } = {},
 ): Promise<boolean> {
-  const designUrl = process.env.DISCORD_DESIGN_REQUESTS_WEBHOOK_URL;
-  const useDesignThread = Boolean(opts.designThreadId && designUrl);
-  const url = useDesignThread ? `${designUrl}?thread_id=${opts.designThreadId}` : designUrl;
-  if (!url) {
-    console.warn("DISCORD_DESIGN_REQUESTS_WEBHOOK_URL not set - skipping team-order post");
-    return false;
-  }
-
-  // In-house items (hats) are embroidered at the shop, not by the factory -
-  // the designer never needs to see them, so they're filtered out of this
-  // production-facing post entirely.
   const itemKeys = (order.items?.length ? order.items : ["jersey"]).filter((k) => !notDesignerMade(k));
-  // Production only needs: name / number / sizes per item (+ optional note). No prices.
-  const rows = order.roster
-    .filter((r) => r.name || r.number || r.size || (r.sizes && Object.keys(r.sizes).length))
-    .map((r, i) => {
-      const sizeStr = sizeFieldsForItems(itemKeys, order.sport)
-        .map((field) => {
-          const v = sizeValueForField(field, r.sizes, r.size);
-          return v ? `${field.label}: ${v}` : null;
-        })
-        .filter(Boolean)
-        .join(" · ");
-      const note = r.notes ? ` - ${r.notes}` : "";
-      const designTag = r.design ? `**${r.design}** · ` : "";
-      return `${i + 1}. ${designTag}${r.name || "-"} · #${r.number || "-"} · ${sizeStr || "-"}${note}`;
-    })
-    .join("\n");
-
-  // NOTE: customer contact (email/phone) is intentionally NOT posted here - this
-  // channel is designer/production-facing, and the business already has the
-  // customer's contact from the initial inquiry. Keeps clients from being poached.
+  const { sections, separatelyHandled } = designerRosterSections(order);
+  const handledField = rosterHandlingField(separatelyHandled);
+  const proofs = approvedProofs(order);
+  // Customer contact details are intentionally omitted from designer posts.
   const fields = [
+    { name: "Team", value: order.teamName, inline: false },
     { name: "Order", value: `\`${order.reference}\``, inline: true },
     { name: "Style", value: order.jerseyStyle || "-", inline: true },
     { name: "Material", value: order.jerseyMaterial || "-", inline: true },
+    { name: "Name placement", value: `${namePlacementLabel(order)}\n${namePlacementInstructions(order)}`, inline: false },
     { name: "Items", value: itemKeys.map(itemLabel).join(", ") || "-", inline: true },
     { name: "Delivery", value: order.localPickup ? "Free local pickup · Ocala" : "Direct shipping", inline: true },
-    { name: "Players", value: String(order.roster.filter((r) => r.name || r.number || r.size || (r.sizes && Object.keys(r.sizes).length)).length), inline: true },
+    { name: "Designer pieces", value: `${sections.reduce((total, section) => total + section.total, 0)} pieces; complete per-piece rosters and size totals follow.`, inline: false },
+    { name: "Approved proof", value: proofs.length ? `${proofs.length} approved proof(s) follow in separate labeled posts. Match each roster's design/colorway to its proof.` : "⚠️ No approved proof was supplied. Confirm the saved approved proof before printing.", inline: false },
+    ...(handledField ? [handledField] : []),
+    ...buildTeamOrderDiscordTimingFields(order),
   ];
   if (order.whiteLabel) {
     fields.push({ name: "⚠️ WHITE-LABEL", value: "Remove every Slugger mark: SA back logo, branded neck label, and branded lower-front size/barcode tag. This order ships unbranded.", inline: false });
   }
-  fields.push({ name: "Roster", value: rows.slice(0, 1024) || "-", inline: false });
   if (order.manageUrl) fields.push({ name: "🔗 Open order", value: order.manageUrl, inline: false });
-
-  // Attach the approved mockup(s) so the designer builds from the right art.
-  // Discord shows one image per embed, so extra graphics become image-only
-  // embeds stacked under the roster.
-  const imgs = (order.designImages ?? []).filter(Boolean).slice(0, 4);
-  const embeds: Record<string, unknown>[] = [
-    {
-      title: `📋 ${order.teamName}`,
-      color: GOLD,
-      fields,
-      timestamp: new Date().toISOString(),
-      ...(imgs[0] ? { image: { url: imgs[0] } } : {}),
-    },
-    ...imgs.slice(1).map((url) => ({ color: GOLD, image: { url } })),
-  ];
-
-  const body: Record<string, unknown> = {
-    username: "Slugger Custom Orders",
-    // A submitted roster is production work - tag Bonans directly, not @here.
-    content: `<@${DESIGNER_USER_ID}> 📋 New roster submitted`,
-    allowed_mentions: { parse: [], users: [DESIGNER_USER_ID] },
-    embeds,
-  };
-
-  // Safety net for legacy callers that did not resolve an order thread first.
-  if (!useDesignThread && process.env.DISCORD_DESIGN_REQUESTS_FORUM === "true") {
-    body.thread_name = `${order.teamName} (${order.reference})`.slice(0, 100);
-  }
-
-  return send(url, body);
+  return sendDesignSequence({
+    threadId: opts.designThreadId,
+    threadName: `${order.teamName} (${order.reference})`,
+    ...(sections.length ? { content: `<@${DESIGNER_USER_ID}> 📋 New roster submitted`, allowedMentions: { parse: [], users: [DESIGNER_USER_ID] } } : {}),
+    embeds: [
+      ...discordEmbedPages({ title: "📋 Roster submitted", fields, timestamp: new Date().toISOString() }),
+      ...designerRosterEmbeds(order),
+      ...proofEmbeds(order),
+    ],
+  });
 }
 
 type DesignRequestPayload = {
@@ -706,19 +692,31 @@ export async function postInvoicePaidToDiscord(inv: {
 
 const DISCORD_MAX_ATTEMPTS = 3;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+type DiscordTextAttachment = { filename: string; content: string };
 
 /** POST to a Discord webhook with retries on the transient failures that made
  *  proof notifications vanish before: 429 rate limits (honoring Retry-After)
  *  and 5xx / network errors (exponential backoff). Returns the parsed response
  *  (for ?wait=true posts) on success, or null after exhausting retries. A hard
  *  4xx (bad request) isn't retried - it won't succeed on a repeat. */
-async function postWebhook(url: string, body: unknown): Promise<{ ok: boolean; data?: { id?: string; channel_id?: string } }> {
+async function postWebhook(url: string, body: unknown, attachment?: DiscordTextAttachment): Promise<{ ok: boolean; data?: { id?: string; channel_id?: string } }> {
+  if (attachment && new Blob([attachment.content]).size > 10 * 1024 * 1024) {
+    console.error("Discord text attachment exceeds the 10 MiB upload limit");
+    return { ok: false };
+  }
   for (let attempt = 1; attempt <= DISCORD_MAX_ATTEMPTS; attempt++) {
     try {
+      // Rebuild multipart bodies on each retry; never reuse a consumed upload.
+      const multipart = attachment ? new FormData() : undefined;
+      if (attachment && multipart) {
+        const filename = attachment.filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100) || "update.txt";
+        multipart.set("payload_json", JSON.stringify({ ...(body as Record<string, unknown>), attachments: [{ id: 0, filename }] }));
+        multipart.set("files[0]", new Blob([attachment.content], { type: "text/plain;charset=utf-8" }), filename);
+      }
       const res = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        ...(multipart ? {} : { headers: { "Content-Type": "application/json" } }),
+        body: multipart ?? JSON.stringify(body),
       });
       if (res.ok) {
         // Only ?wait=true responses have a JSON body worth parsing.
@@ -774,8 +772,8 @@ async function alertDiscordFailure(body: unknown): Promise<void> {
   }
 }
 
-async function send(url: string, body: unknown): Promise<boolean> {
-  const { ok } = await postWebhook(url, body);
+async function send(url: string, body: unknown, attachment?: DiscordTextAttachment): Promise<boolean> {
+  const { ok } = await postWebhook(url, body, attachment);
   if (!ok) await alertDiscordFailure(body);
   return ok;
 }
@@ -804,30 +802,45 @@ export async function postDesignThreadUpdate(opts: {
   imageUrl?: string;
   username?: string;
   mention?: boolean; // @here ping for time-sensitive items
+  attachment?: DiscordTextAttachment;
 }): Promise<boolean> {
   const baseUrl = process.env.DISCORD_DESIGN_REQUESTS_WEBHOOK_URL;
   if (!baseUrl) return false;
-  const url = opts.threadId ? `${baseUrl}?thread_id=${opts.threadId}` : baseUrl;
+  const url = new URL(baseUrl);
+  if (opts.threadId) url.searchParams.set("thread_id", opts.threadId);
+  const pages = discordEmbedPages({
+    title: opts.title,
+    description: opts.description,
+    fields: opts.fields,
+    ...(opts.imageUrl ? { image: { url: opts.imageUrl } } : {}),
+    timestamp: new Date().toISOString(),
+  });
+  let attachment = opts.attachment;
+  let embed = pages[0];
+  if (pages.length > 1 || opts.title.length > 256 || opts.fields?.some((field) => field.name.length > 256)) {
+    const completeReport = [opts.title, opts.description, ...(opts.fields ?? []).map((field) => `${field.name}\n${field.value}`)].filter(Boolean).join("\n\n");
+    attachment = { filename: attachment?.filename ?? "complete-discord-update.txt", content: completeReport + (attachment ? `\n\n${attachment.content}` : "") };
+    embed = {
+      title: pages[0].title,
+      description: "This update exceeds Discord's message limits. The attached report contains every entry and full value; read the complete report before acting.",
+      color: GOLD,
+      ...(opts.imageUrl ? { image: { url: opts.imageUrl } } : {}),
+    };
+  }
   const body: Record<string, unknown> = {
     username: opts.username ?? "Slugger Design Requests",
-    ...(opts.mention ? { content: "@here", allowed_mentions: { parse: ["everyone"] } } : {}),
-    embeds: [
-      {
-        title: opts.title,
-        ...(opts.description ? { description: opts.description } : {}),
-        color: GOLD,
-        ...(opts.fields?.length ? { fields: opts.fields } : {}),
-        ...(opts.imageUrl ? { image: { url: opts.imageUrl } } : {}),
-        timestamp: new Date().toISOString(),
-      },
-    ],
+    ...(opts.mention ? { content: "@here" } : {}),
+    allowed_mentions: { parse: opts.mention ? ["everyone"] : [] },
+    embeds: [embed],
   };
   // If we don't have a thread_id and the channel is a Forum, we'd need a
   // thread_name to post - only do this fallback if forum mode is on.
   if (!opts.threadId && process.env.DISCORD_DESIGN_REQUESTS_FORUM === "true") {
     body.thread_name = opts.title.slice(0, 100);
   }
-  return send(url, body);
+  const ok = await send(url.toString(), body, attachment);
+  if (ok) await refreshProjectSummary(opts.threadId);
+  return ok;
 }
 
 /** Open ONE home thread for a design request in #design-requests and return its

@@ -8,6 +8,7 @@ import { designRequests, teamOrders, teamOrderAddons } from "@/db/schema";
 import { getAdminSession, adminEnabled } from "@/lib/admin-auth";
 import { getRoster } from "@/lib/team-orders";
 import { computeTeamOrderQuote, estimateOrderWeightOz, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
+import { getTeamOrderPaymentSummary } from "@/lib/team-order-payment-state";
 import { sizeBreakdown, ITEM_TYPES } from "@/lib/order-items";
 import { shippingCentsFor } from "@/lib/team-stores";
 import { getLiveTracking, type LiveTracking } from "@/lib/shippo";
@@ -441,8 +442,11 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
             <tbody className="divide-y divide-[color:var(--line)]">
               {activeOrders.map((o) => {
                 const estimate = o.quotedTotalCents ?? orderEstimates.get(o.id);
-                const paid = Boolean(o.invoicePaidAt) || o.status === "paid" || o.status === "shipped";
                 const deposit = o.depositCents ?? (estimate ? Math.round(estimate / 2) : 0);
+                const payment = getTeamOrderPaymentSummary({ ...o, totalCents: estimate ?? null, depositCents: deposit });
+                const paid = payment.paidInFull;
+                const balanceDue = payment.balanceCents;
+                const fulfilled = o.status === "shipped" || Boolean(o.shippedAt);
                 const timeline = orderTimelines.get(o.id)!;
                 const finalMockups = Array.from(new Set([
                   ...(o.designRequestId ? finalMockupsByDesign.get(o.designRequestId) ?? [] : []),
@@ -507,7 +511,7 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
                           {estimate && !o.quotedTotalCents ? <span className="text-xs text-muted"> est.</span> : null}
                         </span>
                         {/* Quote drift: roster changed after the quote locked. */}
-                        {!paid && o.quotedTotalCents && orderEstimates.has(o.id) && orderEstimates.get(o.id) !== o.quotedTotalCents ? (
+                        {!paid && !fulfilled && o.quotedTotalCents && orderEstimates.has(o.id) && orderEstimates.get(o.id) !== o.quotedTotalCents ? (
                           <Link
                             href={`/admin/team-order/${o.id}`}
                             className="text-xs text-amber-300 whitespace-nowrap hover:underline"
@@ -599,9 +603,14 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
                             {o.paymentNote.split(";").pop()?.trim()}
                           </span>
                         )}
+                        {fulfilled && !paid ? (
+                          <span className="text-xs display text-amber-400 whitespace-nowrap" title="Remaining order amount before tax; see invoice for total due.">
+                            {balanceDue != null && balanceDue > 0 ? `BALANCE DUE ${money(balanceDue)}` : "PAYMENT NEEDS CONFIRMATION"}
+                          </span>
+                        ) : null}
                         {/* ONE primary action per state - everything else
                             lives in the ⋯ menu so rows stay scannable. */}
-                        {o.shippedAt ? (
+                        {fulfilled ? (
                           o.localPickup && !o.deliveredAt ? (
                             <>
                               <span className="text-xs display text-amber-400 whitespace-nowrap">PICKUP NEEDS CONFIRMATION</span>
@@ -646,19 +655,23 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
                               <AdminLabelButton kind="team_order" id={o.id} who={o.teamName} suggestedLb={labelWeights.get(o.id)?.primaryLb} />
                             </>
                           )
-                        ) : o.depositPaidAt && estimate ? (
-                          <>
-                            <span className="text-xs display text-sky-400 whitespace-nowrap">DEPOSIT </span>
-                            <AdminInvoiceButton
-                              teamOrderId={o.id}
-                              teamName={o.teamName}
-                              dueCents={estimate - deposit}
-                              stage="balance"
-                              resend={Boolean(o.balanceInvoiceUrl)}
-                              localPickup={o.localPickup}
-                              rushShipping={o.rushShipping}
-                            />
-                          </>
+                        ) : o.depositPaidAt ? (
+                          balanceDue != null && balanceDue > 0 ? (
+                            <>
+                              <span className="text-xs display text-sky-400 whitespace-nowrap">DEPOSIT </span>
+                              <AdminInvoiceButton
+                                teamOrderId={o.id}
+                                teamName={o.teamName}
+                                dueCents={balanceDue}
+                                stage="balance"
+                                resend={Boolean(o.balanceInvoiceUrl)}
+                                localPickup={o.localPickup}
+                                rushShipping={o.rushShipping}
+                              />
+                            </>
+                          ) : (
+                            <span className="text-xs display text-amber-400 whitespace-nowrap">PAYMENT NEEDS CONFIRMATION</span>
+                          )
                         ) : estimate ? (
                           <AdminInvoiceButton
                             teamOrderId={o.id}
@@ -709,7 +722,7 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
                             {!o.designRequestId && (
                               <AdminLinkDesign teamOrderId={o.id} designs={linkableDesigns} />
                             )}
-                            {!paid && (
+                            {!paid && !fulfilled && (
                               <AdminRecordPayment
                                 teamOrderId={o.id}
                                 teamName={o.teamName}
@@ -730,10 +743,10 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
                                 {paid ? "View receipt" : "View invoice"}
                               </a>
                             )}
-                            {!o.balanceInvoiceUrl && !paid && (
+                            {!o.balanceInvoiceUrl && !paid && !fulfilled && (
                               <AdminPickupToggle teamOrderId={o.id} pickup={o.localPickup} />
                             )}
-                            {!o.invoiceUrl && !o.depositPaidAt && !paid && (
+                            {!o.invoiceUrl && !o.depositPaidAt && !paid && !fulfilled && (
                               <>
                                 <AdminJerseyStyle teamOrderId={o.id} current={o.jerseyStyle} />
                                 <AdminCustomPrice teamOrderId={o.id} currentCents={o.customJerseyCents} />
@@ -741,7 +754,7 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
                                 <AdminTaxToggle teamOrderId={o.id} exempt={o.taxExempt} />
                               </>
                             )}
-                            {!o.localPickup && o.depositPaidAt && !o.shippedAt && !paid && (
+                            {!o.localPickup && o.depositPaidAt && !fulfilled && !paid && (
                               o.trackingNumber ? (
                                 <>
                                   <TrackingInfo trackingNumber={o.trackingNumber} labelUrl={o.labelUrl} />
@@ -754,13 +767,13 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
                                 </>
                               )
                             )}
-                            {!o.localPickup && paid && !o.shippedAt && (
+                            {!o.localPickup && paid && !fulfilled && (
                               <AdminShipButton kind="team_order" id={o.id} who={o.teamName} existingTracking={o.trackingNumber ?? undefined} label="Add tracking" />
                             )}
-                            {!o.localPickup && paid && !o.shippedAt && o.trackingNumber && (
+                            {!o.localPickup && paid && !fulfilled && o.trackingNumber && (
                               <TrackingInfo trackingNumber={o.trackingNumber} labelUrl={o.labelUrl} />
                             )}
-                            {!o.shippedAt && o.manageToken && (
+                            {!fulfilled && o.manageToken && (
                               <AdminInboundTracking
                                 orderKey={o.id}
                                 initialCarrier={o.inboundCarrier}

@@ -29,5 +29,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invoice already sent - style/pricing is locked for this order." }, { status: 409 });
   }
   await db.update(teamOrders).set({ jerseyStyle: body.jerseyStyle, updatedAt: new Date() }).where(eq(teamOrders.id, body.teamOrderId));
+  const { scheduleDiscordOrderSummaryRefresh } = await import("@/lib/discord-project-summary");
+  scheduleDiscordOrderSummaryRefresh(body.teamOrderId);
   return NextResponse.json({ ok: true });
 }

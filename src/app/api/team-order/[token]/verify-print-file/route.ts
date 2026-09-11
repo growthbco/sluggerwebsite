@@ -5,9 +5,11 @@ import {
   getRoster,
   savePrintFileVerification,
   ensureTeamOrderDiscordThread,
+  NamePlacementChangeError,
 } from "@/lib/team-orders";
 import { verifyPrintFiles, type RosterEntry } from "@/lib/print-file-verifier";
 import { postDesignThreadUpdate } from "@/lib/discord";
+import { resolveNamePlacement } from "@/lib/name-placement";
 
 export const runtime = "nodejs";
 export const maxDuration = 300; // large PDFs: Files API upload + processing + read
@@ -44,12 +46,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   } else {
     const rosterRows = await getRoster(order.id);
     roster = rosterRows
-      .map((r) => ({
+      .flatMap((r) => Array.from({ length: Math.max(1, r.quantity ?? 1) }, () => ({
         name: (r.playerName ?? "").trim(),
         number: (r.playerNumber ?? "").trim(),
         size: (r.sizes?.jersey ?? r.size ?? "").trim(),
-      }))
-      .filter((r) => r.name && r.number);
+      })))
+      // Names-only bowling shirts and sized blank Extras still need QA.
+      .filter((r) => r.size);
   }
 
   if (roster.length === 0) {
@@ -60,14 +63,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   }
 
   try {
-    const result = await verifyPrintFiles(printFileUrls, roster);
-    await savePrintFileVerification(order.id, printFileUrls, result);
+    const namePlacement = resolveNamePlacement(order);
+    const result = await verifyPrintFiles(printFileUrls, roster, { namePlacement });
+    // Reject a stale model result if placement/settings changed during OCR.
+    await savePrintFileVerification(order.id, printFileUrls, result, order);
     // On a clean pass, keep the approved sheet attached where it belongs:
     // add-ons-only -> the add-on batch(es); full roster -> the original order.
     if (result.ok) {
       if (addonsOnly) {
         const { markAddonsPrintVerified } = await import("@/lib/team-order-addons");
-        await markAddonsPrintVerified(order.id, printFileUrls);
+        await markAddonsPrintVerified(order.id, printFileUrls, order);
       } else {
         const { getDb } = await import("@/db");
         const { teamOrders } = await import("@/db/schema");
@@ -85,7 +90,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
           : [
               { name: "Result", value: `⚠️ ${result.summary}`, inline: false },
               ...result.mismatches.slice(0, 10).map((m, i) => ({
-                name: `Issue ${i + 1} - ${m.kind.replace("_", " ")}`,
+                name: `Issue ${i + 1} - ${m.kind.replaceAll("_", " ")}`,
                 value: m.detail.slice(0, 1024),
                 inline: false,
               })),
@@ -98,7 +103,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
             ? `🔍 Print file verified${scopeNote} - ${order.teamName} (${order.reference})`
             : `🔍 Print file QA${scopeNote} - ${order.teamName} (${order.reference})`,
           description: result.ok
-            ? `Cross-checked ${printFileUrls.length} print ${printFileUrls.length === 1 ? "file" : "files"} against ${against}. Safe to send to production.`
+            ? `Cross-checked ${printFileUrls.length} print ${printFileUrls.length === 1 ? "file" : "files"} against ${against}.${namePlacement === null ? " Name placement is not recorded; confirm FRONT/BACK against the approved proof before production." : " Name placement also checked; follow the approved proof for exact positioning."}`
             : `Found discrepancies between the print file and ${against} - fix and re-verify before printing.`,
           fields,
           imageUrl: printFileUrls[0],
@@ -109,6 +114,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
     return NextResponse.json({ ok: true, result });
   } catch (e) {
+    if (e instanceof NamePlacementChangeError) {
+      return NextResponse.json({ error: e.message }, { status: 409 });
+    }
     console.error("verifyPrintFile failed:", e);
     return NextResponse.json(
       { error: (e as Error).message || "Could not verify print file" },

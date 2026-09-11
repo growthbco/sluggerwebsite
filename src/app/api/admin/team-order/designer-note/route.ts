@@ -48,5 +48,9 @@ export async function POST(req: Request) {
     }
   }
 
+  if (notify) {
+    const { scheduleDiscordOrderSummaryRefresh } = await import("@/lib/discord-project-summary");
+    scheduleDiscordOrderSummaryRefresh(order.id);
+  }
   return NextResponse.json({ ok: true, note: note || null, posted });
 }

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { customerServiceLocked } from "@/lib/customer-production-service";
 import { waitUntil } from "@vercel/functions";
 import { postTeamOrderToDiscord } from "@/lib/discord";
-import { setThreadStageTag } from "@/lib/discord-bot";
+import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
 import { dbEnabled, getDb } from "@/db";
 import { teamOrders } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -210,7 +210,10 @@ export async function POST(req: Request) {
         : null,
       computeTeamOrderQuote(persistedOrder, persistedRoster),
     );
-    await submitTeamOrder(created.id, new Date(), spec);
+    await submitTeamOrder(created.id, new Date(), spec, persistedOrder.rushShipping, {
+      namePlacement: persistedOrder.namePlacement,
+      requiresNames: persistedOrder.requiresNames,
+    });
     // Auto-invoice ONLY when the submitter proved they own this funnel by
     // presenting a valid design token. This endpoint is public and takes an
     // attacker-controlled teamName / email / phone; without the proof, auto-
@@ -261,9 +264,14 @@ export async function POST(req: Request) {
       sport: design?.sport ?? body.sport,
       jerseyStyle: body.jerseyStyle,
       jerseyMaterial: selectedMaterial ?? reuse?.jerseyMaterial ?? undefined,
+      requiresNames: persistedOrder.requiresNames,
+      namePlacement: persistedOrder.namePlacement,
       items,
       localPickup: persistedOrder.localPickup,
+      requestedInHandAt: persistedOrder.requestedInHandAt ?? design?.neededBy,
+      promisedInHandAt: persistedOrder.promisedInHandAt,
       designImages: design ? approvedMockupImages(design) : undefined,
+      designProofs: design ? approvedMockupImages(design).map((image, index) => ({ image, label: design.proofLabels?.[image] || `Approved design ${index + 1}` })) : undefined,
         roster: roster.map((r) => ({
           name: r.name,
           number: r.number,
@@ -271,6 +279,7 @@ export async function POST(req: Request) {
           sizes: r.sizes,
           design: r.design,
           notes: r.notes,
+          quantity: r.quantity,
         })),
         manageUrl: design?.manageToken
           ? `${process.env.NEXT_PUBLIC_SITE_URL || "https://sluggerathletics.com"}/design/manage/${design.manageToken}`
@@ -279,7 +288,7 @@ export async function POST(req: Request) {
       { designThreadId: discordThreadId },
     );
 
-    await setThreadStageTag(discordThreadId, "📋 Roster In");
+    scheduleDiscordThreadSummaryRefresh(discordThreadId);
 
     const SITE = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
     return NextResponse.json({

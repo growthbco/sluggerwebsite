@@ -11,7 +11,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { PRICE_LIST, BUNDLES, BUNDLE_UPGRADE_NOTE } from "@/lib/pricing";
 import { FAQS } from "@/lib/faqs";
-import { MAX_REVISIONS, type DesignMessage } from "@/lib/design-requests";
+import { type DesignMessage } from "@/lib/design-requests";
+import { getDesignRevisionLimit } from "@/lib/design-revision-limits";
 import { itemLabel } from "@/lib/order-items";
 import { recordAiUsage } from "@/lib/ai-usage";
 
@@ -33,6 +34,8 @@ export type DesignContext = {
   sport?: string | null;
   status: string;
   revisionsUsed: number | null;
+  /** Staff-approved per-design cap; absent values use the standard allowance. */
+  maxRevisions?: number | null;
   proofCount: number;
   rush: boolean | null;
   neededBy: Date | null;
@@ -85,12 +88,17 @@ async function loadTaughtFacts(): Promise<string[]> {
 /** The grounded knowledge both modes share: business facts, price list,
  *  FAQs, this project's live state, and the recent conversation. */
 function buildGrounding(design: DesignContext, order: OrderContext | null, messages: DesignMessage[], taughtFacts: string[] = []): string {
+  const maxRevisions = getDesignRevisionLimit(design.maxRevisions);
+  const revisionsUsed = design.revisionsUsed ?? 0;
   const projectLines = [
     `Reference: ${design.reference}`,
     `Team: ${design.teamName}`,
     `Sport: ${design.sport?.trim() || "not specified - do NOT assume baseball/softball; if pricing depends on the sport and it is unclear, escalate or offer a call"}`,
     `Design status: ${design.status} (${statusMeaning(design.status)})`,
-    `Revision rounds used: ${design.revisionsUsed ?? 0} of ${MAX_REVISIONS} included`,
+    `Revision rounds used: ${revisionsUsed} of ${maxRevisions} included`,
+    revisionsUsed >= maxRevisions
+      ? "Revision allowance exhausted: Request Changes is LOCKED. Staff must review any additional revisions; consolidated notes can still be sent in Messages."
+      : `Revision allowance remaining before approval: ${maxRevisions - revisionsUsed}. Approval and payment locks still apply.`,
     `Proof images sent so far: ${design.proofCount}`,
     design.neededBy
       ? `Client needs it by: ${design.neededBy.toLocaleDateString("en-US", { timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric" })}${design.rush ? " (rush)" : ""}`
@@ -142,7 +150,7 @@ function buildGrounding(design: DesignContext, order: OrderContext | null, messa
     "- Production: standard production is 3 weeks after final design approval, final roster submission, and deposit payment; shipping time is additional. Confirmed rush ($100 for 1–49 pieces; $150 for 50+ pieces) targets 2 weeks. Deadlines inside 2 weeks require a manual priority quote. Hats are embroidered in-house and small hat orders are often ready in days.",
     "- Rush orders: rush is $100 for 1–49 pieces or $150 for 50+ pieces (priority production, ships direct to the client). Staff must confirm the deadline - never guarantee a date yourself; say the team is reviewing the order and will follow up.",
     "- TRACKING: customers receive tracking only for the FINAL shipment headed to them. For standard orders, that tracking is created after Slugger has the finished order in hand and prepares the outbound shipment. Tracking from a designer, factory, or supplier to Slugger is INTERNAL production tracking - never share it with the customer, never call it their tracking, and never imply that inbound production tracking means their order has shipped to them. Exception: when staff explicitly marks a production shipment DIRECT TO CUSTOMER, that number is final customer tracking; explain that the carrier may display the production origin and that Slugger remains the customer's point of contact.",
-    `- Revisions: ${MAX_REVISIONS} revision rounds are included with a design - but ONLY BEFORE the client approves it. Once the design is approved (status approved/ordered), and especially once any payment has been made, production starts immediately and the design is LOCKED: no design changes are possible. Never promise a design change or mention revision rounds after approval.`,
+    `- Revisions: this project has ${maxRevisions} included revision rounds - but ONLY BEFORE the client approves it. Once the design is approved (status approved/ordered), and especially once any payment has been made, production starts immediately and the design is LOCKED: no design changes are possible. Never promise a design change or mention revision rounds after approval.`,
     "- Standard branding on final jerseys: every finished production jersey includes a size barcode tag on the lower-right front, the SA (Slugger Athletics) logo at the top of the back, and a neck label that reads Slugger Athletics. These may not show on every mockup/proof but ARE on the final product. If a customer asks about the barcode/tag/neck label, confirm this is standard on all finished jerseys.",
     "",
     ...(taughtFacts.length
@@ -257,7 +265,8 @@ export async function assistDesignThread(input: {
     '- A FIRST-TIME discount ask also gets "answer": use the discount policy above (depends on piece count, ask their target number, offer a call) and set flagStaff true so the team follows up personally. Never name a number.',
     '- "escalate": if the message involves a refund, cancellation, complaint, payment trouble, a callback request, an ongoing back-and-forth negotiation staff is already handling, or anything the facts do not fully cover. Also escalate if you are unsure. Do NOT write a client reply; give a one-line reason instead.',
     '- HARD RULE: when THIS PROJECT\'s design status is approved or ordered, or a deposit/payment has been made, ANY request to change the design (colors, elements, silhouettes, fonts, layout - anything visual) gets "answer" with a HOLDING reply only, plus flagStaff true. The holding reply: apologize briefly, explain the design was already approved and the deposit is in so production starts immediately and the design is locked at that point, and say you will check with the designer and get back to them. NEVER promise the change, never mention revision rounds.',
-    '- DESIGN CHANGES BEFORE APPROVAL: if the design is NOT yet approved and the client is describing changes to the proof (in chat, or by attaching marked-up images), "answer" with a short reply that STEERS them to the built-in tool: ask them to use the "Request Changes" button on their proof page, where they can drop a pin on the exact spot and type the change so it goes straight to the designer with nothing lost. Acknowledge their request warmly, tell them you have flagged it for the designer, and set flagStaff true. Do not try to restate or action the change yourself in chat.',
+    '- REVISION CAP BEFORE APPROVAL: if this project has used all of its included revision rounds (used >= limit), "Request Changes" is LOCKED. For questions about the lock or requests for more revisions, "answer" briefly that the included allowance has been reached, invite one consolidated list of requested edits or marked-up images in Messages for staff review, and set flagStaff true. Never claim the button is open or unlocked, never tell them to click it, and never promise extra revisions or that the requested edits will be performed. Approval/payment locks take precedence over this rule.',
+    '- DESIGN CHANGES BEFORE APPROVAL WITH REVISIONS AVAILABLE: only if the design is NOT yet approved, no payment has been made, and this project has revision rounds remaining (used < limit), when the client describes changes to the proof (in chat, or by attaching marked-up images), "answer" with a short reply that STEERS them to the built-in tool: ask them to use the "Request Changes" button on their proof page, where they can drop a pin on the exact spot and type the change so it goes straight to the designer with nothing lost. Acknowledge their request warmly, tell them you have flagged it for the designer, and set flagStaff true. Do not try to restate or action the change yourself in chat.',
     '- "none": if no reply is needed (a thank-you, an acknowledgment, or the client is clearly mid-conversation with a specific staff member - e.g. staff asked them a question and this is their answer). Never interrupt an ongoing negotiation.',
     "",
     "Reply in the language the client wrote in - if they wrote in Spanish, answer in natural Spanish (keep product names and dollar amounts as-is). Same for any other language.",
@@ -309,7 +318,7 @@ export async function suggestStaffReply(input: {
     `Team: ${input.design.teamName}`,
     `Sport: ${input.design.sport?.trim() || "not specified"}`,
     `Design status: ${input.design.status} (${statusMeaning(input.design.status)})`,
-    `Revision rounds used: ${input.design.revisionsUsed ?? 0} of ${MAX_REVISIONS}`,
+    `Revision rounds used: ${input.design.revisionsUsed ?? 0} of ${getDesignRevisionLimit(input.design.maxRevisions)}`,
     `Proof images sent so far: ${input.design.proofCount}`,
     "",
     "CONVERSATION (oldest first):",

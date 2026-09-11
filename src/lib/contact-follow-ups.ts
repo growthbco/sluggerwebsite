@@ -10,6 +10,7 @@ import {
   teamOrders,
 } from "@/db/schema";
 import { toE164 } from "@/lib/sms";
+import { isTeamOrderPaidInFull } from "@/lib/team-order-payment-state";
 
 export type FollowUpCategory = "due" | "scheduled" | "needs_gary" | "closed" | "archived";
 export type FollowUpReasonKind = "roster_incomplete" | "deposit" | "design_fee" | "proof_review" | "approved_no_order";
@@ -460,7 +461,7 @@ export async function getContactFollowUps(now = new Date()): Promise<ContactFoll
           sport: order.sport,
           items: order.items ?? [],
           quantity: rosterQuantityByOrder.get(order.id) ?? 0,
-          paymentState: order.invoicePaidAt || order.status === "paid" || order.status === "shipped"
+          paymentState: isTeamOrderPaidInFull(order)
             ? "Paid in full"
             : order.depositPaidAt
               ? "Deposit paid"

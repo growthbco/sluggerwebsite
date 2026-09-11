@@ -27,5 +27,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invoice already sent - re-send it after changing the white-label upgrade." }, { status: 409 });
   }
   await db.update(teamOrders).set({ whiteLabel: body.whiteLabel, updatedAt: new Date() }).where(eq(teamOrders.id, body.teamOrderId));
+  const { scheduleDiscordOrderSummaryRefresh } = await import("@/lib/discord-project-summary");
+  scheduleDiscordOrderSummaryRefresh(body.teamOrderId);
   return NextResponse.json({ ok: true });
 }

@@ -6,7 +6,7 @@ import { isAdmin } from "@/lib/admin-auth";
 import { getRoster, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
 import { getById, markOrdered, approvedMockupImages } from "@/lib/design-requests";
 import { postTeamOrderToDiscord } from "@/lib/discord";
-import { setThreadStageTag } from "@/lib/discord-bot";
+import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
 
 export const runtime = "nodejs";
 
@@ -55,8 +55,15 @@ export async function POST(req: Request) {
         contactPhone: order.contactPhone ?? undefined,
         jerseyStyle: order.jerseyStyle ?? undefined,
         jerseyMaterial: order.jerseyMaterial ?? undefined,
+        requiresNames: order.requiresNames,
+        namePlacement: order.namePlacement,
         items: order.items ?? ["jersey"],
+        sport: order.sport ?? undefined,
+        localPickup: order.localPickup,
+        requestedInHandAt: order.requestedInHandAt ?? design.neededBy,
+        promisedInHandAt: order.promisedInHandAt,
         designImages: approvedMockupImages(design),
+        designProofs: approvedMockupImages(design).map((image, index) => ({ image, label: design.proofLabels?.[image] || `Approved design ${index + 1}` })),
         whiteLabel: order.whiteLabel,
         roster: roster.map((r) => ({
           name: r.playerName ?? undefined,
@@ -65,11 +72,12 @@ export async function POST(req: Request) {
           sizes: r.sizes ?? undefined,
           design: r.design ?? undefined,
           notes: r.notes ?? undefined,
+          quantity: r.quantity,
         })),
       },
       { designThreadId: discordThreadId },
     );
-    await setThreadStageTag(discordThreadId, "📋 Roster In");
+    scheduleDiscordThreadSummaryRefresh(discordThreadId);
   } catch (e) {
     console.error("link Discord post failed:", e);
   }

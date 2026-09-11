@@ -26,6 +26,7 @@ export function OrderSpecificationCard({ spec, compact = false }: { spec: Custom
         <SpecItem term="Quantity" value={`${spec.athleteCount} athletes · ${spec.pieceCount} pieces`} />
         <SpecItem term="Production" value={spec.productionWindow} />
         {spec.colors && <SpecItem term="Colors" value={spec.colors} />}
+        {spec.namePlacementLabel && <SpecItem term="Name placement" value={spec.namePlacementLabel} />}
         {spec.designs.length > 0 && <SpecItem term="Approved artwork" value={spec.designs.map((design) => design.label).join(" · ")} />}
         <SpecItem term="Requested in-hand date" value={spec.requestedInHandDate ?? "None provided"} />
         <SpecItem term="Delivery" value={spec.deliveryMethod ?? "Ship directly to me"} />

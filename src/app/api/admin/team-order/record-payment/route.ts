@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
-import { teamOrders } from "@/db/schema";
+import { designRequests, teamOrders } from "@/db/schema";
 import { getRoster, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
 import { computeTeamOrderQuote } from "@/lib/team-order-pricing";
 import { postTeamOrderPaidToDiscord } from "@/lib/discord";
-import { setThreadStageTag, unarchiveDiscordThread } from "@/lib/discord-bot";
+import { unarchiveDiscordThread } from "@/lib/discord-bot";
+import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
 import { requireApiRole } from "@/lib/admin-auth";
 
 export const runtime = "nodejs";
@@ -94,12 +95,27 @@ export async function POST(req: Request) {
   // previously emailed Stripe links are now stale.
   const discordThreadId = await ensureTeamOrderDiscordThread(order.id);
   await unarchiveDiscordThread(discordThreadId);
+  const [linkedDesign] = order.designRequestId
+    ? await db.select().from(designRequests)
+        .where(eq(designRequests.id, order.designRequestId)).limit(1)
+    : [];
+  const { approvedMockupImages } = await import("@/lib/design-requests");
+  const approvedImages = linkedDesign ? approvedMockupImages(linkedDesign) : [];
   await postTeamOrderPaidToDiscord({
     reference: order.reference,
     teamName: order.teamName,
     totalCents: paidCents,
-    stage: stage === "deposit" ? "deposit" : "balance",
+    requiresNames: order.requiresNames,
+    namePlacement: order.namePlacement,
+    stage,
     designThreadId: discordThreadId,
+    requestedInHandAt: order.requestedInHandAt ?? linkedDesign?.neededBy,
+    promisedInHandAt: order.promisedInHandAt,
+    delivery: {
+      localPickup: order.localPickup,
+      rushShipping: order.rushShipping,
+      shippingAddress: order.shippingAddress,
+    },
     details: `Recorded manually by staff - paid via **${method}** (not Stripe).${
       order.invoiceUrl || order.balanceInvoiceUrl
         ? " A Stripe invoice link was previously sent - let the customer know to ignore it."
@@ -109,6 +125,11 @@ export async function POST(req: Request) {
       ? {
           items: order.items ?? ["jersey"],
           sport: order.sport ?? undefined,
+          jerseyStyle: order.jerseyStyle ?? undefined,
+          jerseyMaterial: order.jerseyMaterial ?? undefined,
+          requiresNames: order.requiresNames,
+          namePlacement: order.namePlacement,
+          designProofs: approvedImages.map((image, index) => ({ image, label: linkedDesign?.proofLabels?.[image] || `Approved design ${index + 1}` })),
           roster: roster.map((entry) => ({
             name: entry.playerName ?? undefined,
             number: entry.playerNumber ?? undefined,
@@ -122,7 +143,7 @@ export async function POST(req: Request) {
       : undefined,
   });
 
-  await setThreadStageTag(discordThreadId, stage === "deposit" ? "💰 Deposit Paid" : "💸 Paid in Full");
+  scheduleDiscordThreadSummaryRefresh(discordThreadId);
 
   return NextResponse.json({ ok: true, stage, method, paidCents, paymentNote });
 }

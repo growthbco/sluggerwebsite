@@ -11,6 +11,8 @@ import { creditCustomer } from "@/lib/customers";
 import { recordOperationalFailure } from "@/lib/operational-events";
 import { isShippingProtectionLine } from "@/lib/shipping-protection";
 import { buildDeliveryTimeline, type DeliveryTier } from "@/lib/delivery-timeline";
+import { getAddonDiscordDelivery, getCheckoutLocalPickup, getCheckoutShippingAddress } from "@/lib/team-order-discord-shipping";
+import { resolveNamePlacement } from "@/lib/name-placement";
 
 export const runtime = "nodejs";
 
@@ -133,7 +135,7 @@ export async function POST(req: Request) {
           const tax = taxCents(goods);
           const shipping = Math.max(0, paidTotal - goods - tax);
           const playerLines = result.addon.rows
-            .map((r) => `• ${[r.name?.trim(), r.number ? `#${r.number}` : null].filter(Boolean).join(" ") || "(no name)"} - ${r.label} (${r.size}) - ${money(r.unitPriceCents)}`)
+            .map((r) => `• ${[resolveNamePlacement(result.order) === "none" ? "NO NAME" : r.name?.trim() || "NO NAME", r.number ? `#${r.number}` : null].filter(Boolean).join(" ")} - ${r.label} (${r.size}) - ${money(r.unitPriceCents)}`)
             .join("\n");
           const details =
             `**Added pieces:**\n${playerLines}\n\n` +
@@ -144,9 +146,12 @@ export async function POST(req: Request) {
             reference: `${result.order.reference} ADD-ON`,
             teamName: `➕ ${result.order.teamName}`,
             totalCents: paidTotal,
-            stage: "balance",
+            stage: "full",
             designThreadId: discordThreadId,
             details,
+            delivery: getAddonDiscordDelivery(session, result.order),
+            requiresNames: result.order.requiresNames,
+            namePlacement: result.order.namePlacement,
           });
           // Tell the designer to add these pieces to the print file (posts in
           // the project's design thread when there is one).
@@ -154,6 +159,9 @@ export async function POST(req: Request) {
             reference: result.order.reference,
             teamName: result.order.teamName,
             rows: result.addon.rows,
+            notify: false,
+            requiresNames: result.order.requiresNames,
+            namePlacement: result.order.namePlacement,
             designThreadId: discordThreadId,
           });
           const buyerEmail = session.customer_details?.email ?? result.order.contactEmail;
@@ -197,30 +205,18 @@ export async function POST(req: Request) {
         const protectionPatch = protectionCents > 0
           ? { shippingProtectionCents: protectionCents, shippingProtectionValueCents: protectionValueCents }
           : {};
-        // Save the delivery address collected on the payment page (needed for
-        // label buying). Newer API versions expose it via collected_information.
-        const shipTo =
-          (session as { shipping_details?: { address?: Stripe.Address } }).shipping_details?.address ??
-          (session as { collected_information?: { shipping_details?: { address?: Stripe.Address } } })
-            .collected_information?.shipping_details?.address ??
-          session.customer_details?.address;
-        const addressPatch = shipTo?.line1
-          ? {
-              shippingAddress: {
-                line1: shipTo.line1 ?? undefined,
-                line2: shipTo.line2 ?? undefined,
-                city: shipTo.city ?? undefined,
-                state: shipTo.state ?? undefined,
-                postalCode: shipTo.postal_code ?? undefined,
-                country: shipTo.country ?? undefined,
-              },
-            }
-          : {};
+        // Preserve the shipping recipient and explicit source. Billing details
+        // are not delivery instructions; a balance payment without shipping
+        // collection must retain the earlier confirmed destination.
+        const shippingAddress = getCheckoutShippingAddress(session);
+        const addressPatch = shippingAddress ? { shippingAddress } : {};
+        const checkoutLocalPickup = getCheckoutLocalPickup(session);
+        const deliveryPatch = checkoutLocalPickup === undefined ? {} : { localPickup: checkoutLocalPickup };
         const [row] = await db
           .update(teamOrders)
           .set(
             isDeposit
-              ? { status: "in_production", depositPaidAt: now, invoiceRemindersSent: 0, archivedAt: null, archivedNote: null, updatedAt: now, ...addressPatch }
+              ? { status: "in_production", depositPaidAt: now, invoiceRemindersSent: 0, archivedAt: null, archivedNote: null, updatedAt: now, ...addressPatch, ...deliveryPatch }
               : {
                   status: "paid",
                   invoicePaidAt: now,
@@ -233,6 +229,7 @@ export async function POST(req: Request) {
                   updatedAt: now,
                   ...protectionPatch,
                   ...addressPatch,
+                  ...deliveryPatch,
                 },
           )
           .where(eq(teamOrders.id, session.metadata.teamOrderId))
@@ -253,8 +250,11 @@ export async function POST(req: Request) {
             promisedInHandAt: teamOrders.promisedInHandAt,
             rushShipping: teamOrders.rushShipping,
             localPickup: teamOrders.localPickup,
+            shippingAddress: teamOrders.shippingAddress,
             sport: teamOrders.sport,
             items: teamOrders.items,
+            requiresNames: teamOrders.requiresNames,
+            namePlacement: teamOrders.namePlacement,
           });
         if (row) {
           // Settle any referral: this coach may have been attributed when they
@@ -272,7 +272,8 @@ export async function POST(req: Request) {
           } catch (e) { console.error("referral settle (team invoice) failed:", e); }
           const { ensureTeamOrderDiscordThread, getRoster } = await import("@/lib/team-orders");
           const discordThreadId = await ensureTeamOrderDiscordThread(row.id);
-          const { setThreadStageTag, unarchiveDiscordThread } = await import("@/lib/discord-bot");
+          const { unarchiveDiscordThread } = await import("@/lib/discord-bot");
+          const { scheduleDiscordThreadSummaryRefresh } = await import("@/lib/discord-project-summary");
           await unarchiveDiscordThread(discordThreadId);
           const finalRosterEntries = isDeposit || isFull ? await getRoster(row.id) : null;
           const [lockedOrder] = finalRosterEntries
@@ -296,12 +297,20 @@ export async function POST(req: Request) {
             );
             await db.update(teamOrders).set({ specSnapshot: lockedSpec, specConfirmedAt: now }).where(eq(teamOrders.id, row.id));
           }
+          const [design] = row.designRequestId
+            ? await db.select().from(designRequests).where(eq(designRequests.id, row.designRequestId)).limit(1)
+            : [];
+          const { approvedMockupImages } = await import("@/lib/design-requests");
+          const approvedImages = design ? approvedMockupImages(design) : [];
           const finalRoster = finalRosterEntries
             ? {
                 items: row.items ?? ["jersey"],
                 sport: row.sport ?? undefined,
                 jerseyStyle: lockedOrder?.jerseyStyle ?? undefined,
                 jerseyMaterial: lockedOrder?.jerseyMaterial ?? undefined,
+                requiresNames: row.requiresNames,
+                namePlacement: row.namePlacement,
+                designProofs: approvedImages.map((image, index) => ({ image, label: design?.proofLabels?.[image] || `Approved design ${index + 1}` })),
                 roster: finalRosterEntries.map((entry) => ({
                   name: entry.playerName ?? undefined,
                   number: entry.playerNumber ?? undefined,
@@ -317,22 +326,24 @@ export async function POST(req: Request) {
             reference: row.reference,
             teamName: row.teamName,
             totalCents: session.amount_total ?? 0,
-            stage: isDeposit ? "deposit" : "balance",
+            stage: isDeposit ? "deposit" : isFull ? "full" : "balance",
             designThreadId: discordThreadId,
             finalRoster,
+            requiresNames: row.requiresNames,
+            namePlacement: row.namePlacement,
+            requestedInHandAt: row.requestedInHandAt ?? design?.neededBy,
+            promisedInHandAt: row.promisedInHandAt,
+            delivery: {
+              localPickup: row.localPickup,
+              rushShipping: row.rushShipping,
+              shippingAddress: row.shippingAddress,
+            },
           });
-          await setThreadStageTag(discordThreadId, isDeposit ? "💰 Deposit Paid" : "💸 Paid in Full");
+          scheduleDiscordThreadSummaryRefresh(discordThreadId);
           // Confirm payment to the customer and point them to their portal so
           // they know where to track the order from here.
           if (row.contactEmail) {
             try {
-              const [design] = row.designRequestId
-                ? await db
-                    .select({ approvedAt: designRequests.approvedAt, neededBy: designRequests.neededBy })
-                    .from(designRequests)
-                    .where(eq(designRequests.id, row.designRequestId))
-                    .limit(1)
-                : [];
               const timeline = buildDeliveryTimeline({
                 approvedAt: design?.approvedAt,
                 rosterSubmittedAt: row.submittedAt,

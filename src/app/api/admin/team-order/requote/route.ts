@@ -37,5 +37,7 @@ export async function POST(req: Request) {
     .set({ quotedTotalCents: quote.totalCents, updatedAt: new Date() })
     .where(eq(teamOrders.id, order.id));
 
+  const { scheduleDiscordOrderSummaryRefresh } = await import("@/lib/discord-project-summary");
+  scheduleDiscordOrderSummaryRefresh(order.id);
   return NextResponse.json({ ok: true, quotedTotalCents: quote.totalCents });
 }

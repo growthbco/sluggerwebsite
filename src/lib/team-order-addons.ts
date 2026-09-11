@@ -2,10 +2,10 @@
 // team order. Rows are held pending until Stripe confirms payment, then
 // appended to the roster so production and print-file QA see them.
 
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { teamOrderAddons, teamOrders } from "@/db/schema";
-import { addRosterRow } from "@/lib/team-orders";
+import { addRosterRow, NamePlacementChangeError, type NamePlacementExpectation } from "@/lib/team-orders";
 import { itemPriceCents } from "@/lib/team-order-pricing";
 import { itemLabel, sizesFor, notDesignerMade, EXTRA_ADDON_KEYS } from "@/lib/order-items";
 
@@ -75,7 +75,8 @@ export async function pendingAddonRoster(teamOrderId: string): Promise<{ name: s
         size: (r.size ?? "").trim(),
       })),
     )
-    .filter((r) => r.name && r.number);
+    // Bowling can be name-only; No-names orders and blank Extras still need QA.
+    .filter((r) => r.size);
 }
 
 /** Paid add-on batches for display as roster history: pieces (with item label
@@ -132,13 +133,31 @@ export async function latestAddonBatchRoster(teamOrderId: string): Promise<{ nam
 /** Mark every currently-unverified paid add-on batch as print-verified (so a
  *  later add-on's check won't re-flag them) and attach the approved sheet URLs
  *  to the most recent paid batch. */
-export async function markAddonsPrintVerified(teamOrderId: string, printFileUrls?: string[]): Promise<void> {
+export async function markAddonsPrintVerified(teamOrderId: string, printFileUrls?: string[], expected?: NamePlacementExpectation): Promise<void> {
   const db = getDb();
   const { isNull, desc } = await import("drizzle-orm");
-  await db
-    .update(teamOrderAddons)
-    .set({ printVerifiedAt: new Date() })
-    .where(and(eq(teamOrderAddons.teamOrderId, teamOrderId), eq(teamOrderAddons.status, "paid"), isNull(teamOrderAddons.printVerifiedAt)));
+  if (expected) {
+    const result = await db.execute(sql`
+      WITH checked_order AS (
+        SELECT id FROM team_orders WHERE id = ${teamOrderId}::uuid
+          AND name_placement IS NOT DISTINCT FROM ${expected.namePlacement}
+          AND requires_names = ${expected.requiresNames}
+        FOR UPDATE
+      ), verified AS (
+        UPDATE team_order_addons SET print_verified_at = now()
+        WHERE team_order_id IN (SELECT id FROM checked_order)
+          AND status = 'paid' AND print_verified_at IS NULL
+        RETURNING id
+      )
+      SELECT id, (SELECT count(*) FROM verified) AS verified_count FROM checked_order
+    `);
+    if (!result.rows.length) throw new NamePlacementChangeError("Name placement changed during add-on verification. Re-run QA before printing.");
+  } else {
+    await db
+      .update(teamOrderAddons)
+      .set({ printVerifiedAt: new Date() })
+      .where(and(eq(teamOrderAddons.teamOrderId, teamOrderId), eq(teamOrderAddons.status, "paid"), isNull(teamOrderAddons.printVerifiedAt)));
+  }
   if (printFileUrls && printFileUrls.length) {
     const [latest] = await db
       .select({ id: teamOrderAddons.id })

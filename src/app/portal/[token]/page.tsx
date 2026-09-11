@@ -110,7 +110,7 @@ export default async function PortalOrdersPage({ params }: { params: Promise<{ t
                   <div className="mt-3 border-l-2 border-brand bg-brand/[0.06] px-3 py-2 text-sm">
                     <p className="text-foreground">Delivered {shortDate(s.deliveredAt)}</p>
                     <p className="mt-0.5 text-muted">Inspect every item and report a problem by {shortDate(claimDeadlineFromDelivery(s.deliveredAt))}.</p>
-                    <Link href={`/contact?topic=delivery&order=${encodeURIComponent(s.reference)}`} className="mt-1 inline-block text-brand underline underline-offset-2">Report an order issue</Link>
+                    <Link href={`/order-issue?order=${encodeURIComponent(s.reference)}`} className="mt-1 inline-block text-brand underline underline-offset-2">Report an order issue</Link>
                   </div>
                 )}
               </div>

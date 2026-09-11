@@ -40,6 +40,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         sport: request.sport,
         status: request.status,
         revisionsUsed: request.revisionsUsed,
+        maxRevisions: request.maxRevisions,
         proofCount: request.proofImages?.length ?? 0,
         rush: request.rush,
         neededBy: request.neededBy,

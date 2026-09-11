@@ -1,17 +1,26 @@
 import { randomUUID } from "node:crypto";
-import { eq, and, ne, asc, isNull, inArray } from "drizzle-orm";
+import { eq, and, ne, asc, isNull, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { teamOrders, teamOrderRoster, designRequests } from "@/db/schema";
 import {
   notDesignerMade,
   defaultRequiresNames,
-  formatSize,
-  itemLabel,
   itemKeysFromDesignProducts,
   fabricFor,
   resolveJerseyMaterial,
 } from "@/lib/order-items";
 import type { CustomerOrderSpec } from "@/lib/order-spec";
+import { defaultNamePlacement, isNamePlacement, namePlacementInstructions, namePlacementLabel, resolveNamePlacement, type NamePlacement } from "@/lib/name-placement";
+
+/** Discord is a projection, never a condition for saving an order change. */
+async function scheduleCurrentSummary(orderId: string) {
+  try {
+    const { scheduleDiscordOrderSummaryRefresh } = await import("@/lib/discord-project-summary");
+    scheduleDiscordOrderSummaryRefresh(orderId);
+  } catch {
+    console.error("Discord summary refresh could not be scheduled");
+  }
+}
 
 export type JerseyLine = {
   id: string;
@@ -21,6 +30,7 @@ export type JerseyLine = {
   color: string;
   verifiedAt: Date | null;
   sheet: string | null;
+  quantity?: number;
 };
 
 export type NewTeamOrder = {
@@ -54,8 +64,9 @@ export type NewTeamOrder = {
   };
   // Active SMS opt-in checked on the order form.
   smsOptIn?: boolean;
-  // "Names on the back?" - defaults from the items (cheer -> No) when omitted.
+  // Names/nicknames: no-names item defaults remain unchanged.
   requiresNames?: boolean;
+  namePlacement?: NamePlacement;
 };
 
 export type RosterInput = {
@@ -156,6 +167,14 @@ function ref() {
 /** Coach creates a collecting order; returns tokens for the share + manage links. */
 export async function createTeamOrder(input: NewTeamOrder) {
   const db = getDb();
+  if (input.namePlacement !== undefined && !isNamePlacement(input.namePlacement)) {
+    throw new Error("Choose a valid name placement.");
+  }
+  if (input.namePlacement !== undefined && input.requiresNames !== undefined && input.requiresNames !== (input.namePlacement !== "none")) {
+    throw new Error("Name placement and names setting must agree.");
+  }
+  const namesEnabled = input.requiresNames ?? defaultRequiresNames(input.items);
+  const namePlacement = input.namePlacement ?? defaultNamePlacement(input.sport, namesEnabled);
   const selfEntryToken = randomUUID().replace(/-/g, "");
   const manageToken = randomUUID().replace(/-/g, "");
   const reference = ref();
@@ -189,7 +208,8 @@ export async function createTeamOrder(input: NewTeamOrder) {
       customerDatePromised: input.manualTimeline?.customerDatePromised ?? false,
       promisedInHandAt: input.manualTimeline?.promisedInHandAt,
       priorityFeeCents: input.manualTimeline?.priorityFeeCents ?? 0,
-      requiresNames: input.requiresNames ?? defaultRequiresNames(input.items),
+      requiresNames: namePlacement !== "none",
+      namePlacement,
       smsOptInAt: input.smsOptIn ? new Date() : undefined,
       selfEntryToken,
       manageToken,
@@ -200,11 +220,91 @@ export async function createTeamOrder(input: NewTeamOrder) {
   return { id: row.id, reference, selfEntryToken, manageToken };
 }
 
-/** Coach's "names on the back?" survey answer. Controls whether the roster
- *  form shows the player-name field. */
+/** Compatibility for older clients; do not turn an explicit Front into Back. */
 export async function setRequiresNames(orderId: string, requiresNames: boolean) {
+  const order = await getById(orderId);
+  if (!order) throw new Error("Order not found.");
+  if (requiresNames === order.requiresNames) return;
+  await setNamePlacement(orderId, requiresNames ? (resolveNamePlacement(order) === "front" ? "front" : "back") : "none");
+}
+
+export class NamePlacementChangeError extends Error {}
+
+export type NamePlacementExpectation = {
+  namePlacement: NamePlacement | null;
+  requiresNames: boolean;
+  updatedAt?: Date;
+};
+
+/** Optimistic version guard for long-running QA and final roster acceptance. */
+function unchangedNamePlacement(expected?: NamePlacementExpectation) {
+  if (!expected) return undefined;
+  return and(
+    sql`${teamOrders.namePlacement} IS NOT DISTINCT FROM ${expected.namePlacement}`,
+    eq(teamOrders.requiresNames, expected.requiresNames),
+    // JS dates have millisecond precision; postgres defaults can have micros.
+    expected.updatedAt ? sql`date_trunc('milliseconds', ${teamOrders.updatedAt}) = ${expected.updatedAt.toISOString()}::timestamptz` : undefined,
+  );
+}
+
+/** The customer lock is checked both here and in the atomic write, so a
+ * payment received during the request cannot be bypassed. Names and accepted
+ * specs are never erased. Placement changes invalidate every print QA result. */
+export async function setNamePlacement(orderId: string, placement: NamePlacement) {
+  if (!isNamePlacement(placement)) throw new Error("Choose a valid name placement.");
+  const order = await getById(orderId);
+  if (!order) throw new Error("Order not found.");
+  const lock = customerRosterLockMessage(order);
+  if (lock) throw new NamePlacementChangeError(lock);
+  if (order.namePlacement === placement && order.requiresNames === (placement !== "none")) {
+    return { changed: false, namePlacement: placement, requiresNames: placement !== "none" };
+  }
   const db = getDb();
-  await db.update(teamOrders).set({ requiresNames }).where(eq(teamOrders.id, orderId));
+  const result = await db.execute(sql`
+    WITH changed AS (
+      UPDATE team_orders
+      SET name_placement = ${placement}, requires_names = ${placement !== "none"},
+          print_file_verification = NULL, print_file_verified_at = NULL, updated_at = now()
+      WHERE id = ${orderId}::uuid
+        AND deposit_paid_at IS NULL AND invoice_paid_at IS NULL
+        AND status NOT IN ('cancelled', 'shipped', 'in_production', 'paid')
+        AND name_placement IS NOT DISTINCT FROM ${order.namePlacement}
+        AND requires_names = ${order.requiresNames}
+      RETURNING id
+    ), reset_rows AS (
+      UPDATE team_order_roster SET print_verified_at = NULL, print_verified_sheet = NULL
+      WHERE team_order_id IN (SELECT id FROM changed)
+      RETURNING id
+    ), reset_addons AS (
+      UPDATE team_order_addons SET print_verified_at = NULL
+      WHERE team_order_id IN (SELECT id FROM changed)
+      RETURNING id
+    )
+    SELECT id, (SELECT count(*) FROM reset_rows) AS reset_count,
+      (SELECT count(*) FROM reset_addons) AS reset_addon_count FROM changed
+  `);
+  if (!result.rows.length) {
+    throw new NamePlacementChangeError("This order changed or was paid while saving. Refresh before changing name placement.");
+  }
+  // Existing production threads get one clear setting update, not per-row
+  // alerts. New collecting orders carry this into the final roster message.
+  if (order.discordThreadId && !["draft", "collecting"].includes(order.status)) {
+    try {
+      const { postDesignThreadUpdate } = await import("@/lib/discord");
+      const next = { requiresNames: placement !== "none", namePlacement: placement };
+      const notified = await postDesignThreadUpdate({
+        threadId: order.discordThreadId,
+        title: `Name placement updated — ${order.teamName} (${order.reference})`,
+        description: `**${namePlacementLabel(order)} → ${namePlacementLabel(next)}**\n${namePlacementInstructions(next)}\n\nAll print-file QA was reset. Recheck the approved proof and roster before printing.`,
+        mention: true,
+      });
+      if (!notified) console.error("Name placement Discord update was not delivered for order", order.id);
+    } catch (error) {
+      console.error("Name placement Discord update failed:", error);
+    }
+  }
+  await scheduleCurrentSummary(orderId);
+  return { changed: true, namePlacement: placement, requiresNames: placement !== "none" };
 }
 
 /** Customer-selected jersey fabric. This is deliberately editable only before
@@ -215,6 +315,7 @@ export async function setJerseyMaterial(orderId: string, jerseyMaterial: string)
     .update(teamOrders)
     .set({ jerseyMaterial, updatedAt: new Date() })
     .where(eq(teamOrders.id, orderId));
+  await scheduleCurrentSummary(orderId);
 }
 
 export async function getBySelfEntryToken(token: string) {
@@ -390,14 +491,14 @@ export async function getRoster(teamOrderId: string) {
 }
 
 /** Printable jerseys on a team order (one line per roster row) for per-jersey
- *  print-file QA. Excludes in-house pieces (hats) and blank rows. */
+ *  print-file QA. Excludes in-house pieces (hats). Sized blank Extras still
+ *  require QA even when they have neither a printed name nor a number. */
 export async function getPrintableJerseys(teamOrderId: string): Promise<JerseyLine[]> {
   const rows = await getRoster(teamOrderId);
   return rows
     .filter((r) => {
       const hasPrinted = (r.size ?? "").trim() || Object.entries(r.sizes ?? {}).some(([k, v]) => !notDesignerMade(k) && (v ?? "").trim());
-      const personalized = (r.playerName ?? "").trim() || (r.playerNumber ?? "").trim();
-      return hasPrinted && personalized;
+      return hasPrinted;
     })
     .map((r) => {
       const sized = Object.entries(r.sizes ?? {}).find(([k, v]) => !notDesignerMade(k) && (v ?? "").trim());
@@ -409,20 +510,43 @@ export async function getPrintableJerseys(teamOrderId: string): Promise<JerseyLi
         color: (r.design ?? r.notes ?? "").trim(),
         verifiedAt: r.printVerifiedAt,
         sheet: r.printVerifiedSheet,
+        quantity: r.quantity ?? 1,
       };
     });
 }
 
 /** Mark specific jerseys verified against a sheet, then recompute the order's
  *  overall print-file gate (all printable jerseys verified => set). */
-export async function markJerseysVerified(teamOrderId: string, rowIds: string[], sheetUrl: string): Promise<void> {
+export async function markJerseysVerified(teamOrderId: string, rowIds: string[], sheetUrl: string, expected?: NamePlacementExpectation): Promise<void> {
   const db = getDb();
   if (rowIds.length) {
-    await db.update(teamOrderRoster).set({ printVerifiedAt: new Date(), printVerifiedSheet: sheetUrl }).where(inArray(teamOrderRoster.id, rowIds));
+    // Lock the parent while recording row QA. A placement update locks the
+    // same parent first and then resets these rows, so it cannot be overtaken.
+    const verified = await db.execute(sql`
+      WITH checked_order AS (
+        SELECT ${teamOrders.id} FROM ${teamOrders}
+        WHERE ${teamOrders.id} = ${teamOrderId}::uuid
+          AND ${unchangedNamePlacement(expected) ?? sql`true`}
+        FOR UPDATE
+      ), verified_rows AS (
+        UPDATE ${teamOrderRoster}
+        SET print_verified_at = now(), print_verified_sheet = ${sheetUrl}
+        WHERE ${teamOrderRoster.teamOrderId} IN (SELECT id FROM checked_order)
+          AND ${inArray(teamOrderRoster.id, rowIds)}
+        RETURNING id
+      )
+      SELECT id, (SELECT count(*) FROM verified_rows) AS verified_count FROM checked_order
+    `);
+    if (!verified.rows.length) throw new NamePlacementChangeError("The order changed during print verification. Re-run QA against its current name placement and roster.");
   }
   const all = await getPrintableJerseys(teamOrderId);
   const allVerified = all.length > 0 && all.every((j) => j.verifiedAt);
-  await db.update(teamOrders).set({ printFileVerifiedAt: allVerified ? new Date() : null, updatedAt: new Date() }).where(eq(teamOrders.id, teamOrderId));
+  const [saved] = await db.update(teamOrders)
+    .set({ printFileVerifiedAt: allVerified ? new Date() : null, updatedAt: new Date() })
+    .where(and(eq(teamOrders.id, teamOrderId), unchangedNamePlacement(expected)))
+    .returning({ id: teamOrders.id });
+  if (!saved) throw new NamePlacementChangeError("The order changed during print verification. Re-run QA before printing.");
+  await scheduleCurrentSummary(teamOrderId);
 }
 
 /** Other active team orders that share this order's design (same physical
@@ -528,29 +652,8 @@ export async function updateRosterRowsBulkAndNotify(
     if (!byId.has(update.rowId)) throw new Error("A requested roster row does not belong to this order.");
   }
 
-  const summary = updates.map(({ rowId, patch }) => {
-    const before = byId.get(rowId)!;
-    const who = [
-      before.playerNumber ? `#${before.playerNumber}` : before.playerName || "Player",
-      before.design ? `(${before.design})` : null,
-    ].filter(Boolean).join(" ");
-    const parts: string[] = [];
-    if (patch.playerName !== undefined && patch.playerName !== before.playerName) {
-      parts.push(`name: ${before.playerName || "-"} → ${patch.playerName || "-"}`);
-    }
-    if (patch.playerNumber !== undefined && patch.playerNumber !== before.playerNumber) {
-      parts.push(`number: #${before.playerNumber || "-"} → #${patch.playerNumber || "-"}`);
-    }
-    for (const [key, value] of Object.entries(patch.sizes ?? {})) {
-      const oldValue = before.sizes?.[key] ?? (key === "jersey" ? before.size : null);
-      if (value !== oldValue) parts.push(`${itemLabel(key)}: ${formatSize(oldValue)} → ${formatSize(value)}`);
-    }
-    if (patch.design !== undefined && patch.design !== before.design) {
-      parts.push(`design: ${before.design || "-"} → ${patch.design || "-"}`);
-    }
-    if (patch.notes !== undefined && patch.notes !== before.notes) parts.push("notes updated");
-    return `• **${who}** — ${parts.join(" · ") || "details reviewed"}`;
-  });
+  const { buildRosterChangeReport, rosterReportPreview } = await import("@/lib/roster-change-report");
+  const summary = buildRosterChangeReport(roster, updates);
 
   for (const update of updates) {
     const ok = await updateRosterRow(teamOrderId, update.rowId, update.patch);
@@ -561,17 +664,21 @@ export async function updateRosterRowsBulkAndNotify(
   const threadId = await ensureTeamOrderDiscordThread(teamOrderId);
   const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://sluggerathletics.com";
   const fullDescription = [
-    `**${updates.length} roster ${updates.length === 1 ? "change" : "changes"} applied in one batch.** Use this summary instead of the earlier roster snapshot:`,
+    `**${updates.length} roster ${updates.length === 1 ? "row" : "rows"} reviewed in one staff batch.** Changes below are grouped by piece. Apply them to the current order; earlier snapshots may be outdated.`,
     "",
     ...summary,
     "",
     "Print-file QA was reset for every affected jersey. Update the print file and re-run verification before printing.",
-    `🔗 [Open order](${SITE}/team-order/manage/${order.manageToken})`,
+    `🔗 [Staff order record](${SITE}/admin/team-order/${order.id})`,
   ].join("\n");
+  const needsAttachment = fullDescription.length > 3800;
   const notified = await postDesignThreadUpdate({
     threadId,
     title: `⚠️ BULK ROSTER UPDATE — ${order.teamName} (${order.reference})`,
-    description: fullDescription.slice(0, 4000),
+    description: needsAttachment
+      ? `**${updates.length} roster rows reviewed in one staff batch.**\n\n${rosterReportPreview(summary)}\n\n📎 **The attached change report is complete.** It includes every affected player, design, old value, and new value. Do not use this preview alone. Print-file QA was reset; update and re-verify the print file.\n\n[Staff order record](${SITE}/admin/team-order/${order.id})`
+      : fullDescription,
+    ...(needsAttachment ? { attachment: { filename: `${order.reference}-roster-changes.txt`, content: fullDescription } } : {}),
     mention: true,
     username: "Slugger Custom Orders",
   });
@@ -664,9 +771,10 @@ export async function savePrintFileVerification(
   teamOrderId: string,
   printFileUrls: string[],
   verification: NonNullable<typeof teamOrders.$inferSelect.printFileVerification>,
+  expected?: NamePlacementExpectation,
 ) {
   const db = getDb();
-  await db
+  const [saved] = await db
     .update(teamOrders)
     .set({
       printFileUrl: printFileUrls[0] ?? null,
@@ -675,7 +783,10 @@ export async function savePrintFileVerification(
       printFileVerifiedAt: verification.ok ? new Date() : null,
       updatedAt: new Date(),
     })
-    .where(eq(teamOrders.id, teamOrderId));
+    .where(and(eq(teamOrders.id, teamOrderId), unchangedNamePlacement(expected)))
+    .returning({ id: teamOrders.id });
+  if (!saved) throw new NamePlacementChangeError("The order changed during print verification. Re-run QA against its current name placement and roster.");
+  await scheduleCurrentSummary(teamOrderId);
 }
 
 /** Designer logs the factory -> Slugger shipment. Internal only. */
@@ -694,6 +805,7 @@ export async function saveInboundTracking(
       updatedAt: new Date(),
     })
     .where(eq(teamOrders.id, teamOrderId));
+  await scheduleCurrentSummary(teamOrderId);
 }
 
 /** Coach submits the order; records delivery-policy acceptance, locks
@@ -704,6 +816,7 @@ export async function submitTeamOrder(
   deliveryTermsAcceptedAt: Date,
   specSnapshot: CustomerOrderSpec,
   expectedRush?: boolean,
+  expectedNamePlacement?: NamePlacementExpectation,
 ) {
   const db = getDb();
   const [submitted] = await db
@@ -723,6 +836,7 @@ export async function submitTeamOrder(
       isNull(teamOrders.depositPaidAt), isNull(teamOrders.invoicePaidAt),
       isNull(teamOrders.invoiceUrl), isNull(teamOrders.fullInvoiceUrl),
       expectedRush === undefined ? undefined : eq(teamOrders.rushShipping, expectedRush),
+      unchangedNamePlacement(expectedNamePlacement),
     )).returning({ id: teamOrders.id });
   if (!submitted) throw new Error("The order changed. Refresh and review before submitting.");
 }

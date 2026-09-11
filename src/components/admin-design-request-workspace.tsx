@@ -16,6 +16,7 @@ export type AdminDesignRequestListItem = {
   contactName: string;
   contactEmail: string;
   revisionsUsed: number;
+  maxRevisions: number;
   neededBy: string | null;
   lastMessage: { from?: string; name?: string; at?: string } | null;
   source: string | null;
@@ -173,7 +174,7 @@ function DesignRow({ item, now, restricted }: { item: AdminDesignRequestListItem
               <div className="space-y-1 text-xs text-muted">
                 <p className="break-all">{item.contactEmail}</p>
                 <p>Source: {item.source?.split(" → ")[0] || "Unknown"}</p>
-                <p>Revisions: {item.revisionsUsed}/5</p>
+                <p>Revisions: {item.revisionsUsed}/{item.maxRevisions}</p>
                 {item.linkedOrder && (
                   <Link href={`/admin/team-order/${item.linkedOrder.id}`} className="block text-brand hover:underline">
                     {item.linkedOrder.reference} · {item.linkedOrder.status.replace(/_/g, " ")}

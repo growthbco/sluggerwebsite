@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { DeliveryTimingAcknowledgment } from "@/components/delivery-timing-acknowledgment";
 import {
@@ -21,6 +21,7 @@ import { RosterImport, type ImportedRow } from "@/components/roster-import";
 import { OrderSpecificationCard } from "@/components/order-specification-card";
 import { CustomerDeliveryChoice } from "@/components/customer-delivery-choice";
 import type { CustomerOrderSpec } from "@/lib/order-spec";
+import { namePlacementInstructions, namePlacementLabel, resolveNamePlacement, type NamePlacement } from "@/lib/name-placement";
 
 type RosterRow = {
   id: string;
@@ -49,7 +50,8 @@ type Props = {
   colors?: string | null;
   locked?: boolean; // paid/in production/shipped/cancelled: roster is read-only
   lockMessage?: string | null;
-  requiresNames?: boolean; // "names on the back?" survey answer
+  requiresNames?: boolean;
+  namePlacement?: NamePlacement | null;
   minPieces?: number; // order minimum (6 default, cheer 12)
   localPickup?: boolean;
   rushShipping?: boolean;
@@ -79,7 +81,7 @@ function rowSizes(r: RosterRow, items: string[], sport?: string | null): string 
 
 const money = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, items, sport, designs = [], shareUrl, roster, submitted, colors, locked, lockMessage, requiresNames = true, minPieces = 6, localPickup = false, rushShipping = false, quote, nextIsDeposit = false, designState = "approved", addonSlot, orderSpec }: Props) {
+export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, items, sport, designs = [], shareUrl, roster, submitted, colors, locked, lockMessage, requiresNames = true, namePlacement, minPieces = 6, localPickup = false, rushShipping = false, quote, nextIsDeposit = false, designState = "approved", addonSlot, orderSpec }: Props) {
   // Multiple colorways need a picker. Separate product mockups do not.
   const needsDesign = approvedDesignsNeedPlayerChoice(designs, items);
   const soleDesign = designs.length === 1 ? designs[0].label : "";
@@ -138,28 +140,46 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
     }
   }
 
-  // "Names on the back?" survey. Controls whether the name field shows for
-  // players and in the coach's add/edit rows. Saved to the order on change.
-  const [needsNames, setNeedsNames] = useState(requiresNames);
-  const [needsNamesBusy, setNeedsNamesBusy] = useState(false);
-  async function saveNeedsNames(value: boolean) {
-    setNeedsNames(value); // optimistic
-    setNeedsNamesBusy(true);
+  // A legacy names-enabled order has no recorded placement. Preserve its
+  // approved proof until the customer deliberately selects a placement.
+  const [placementChoice, setPlacementChoice] = useState<NamePlacement | null>(() => resolveNamePlacement({ requiresNames, namePlacement }));
+  const needsNames = placementChoice !== "none";
+  const [placementSaving, setPlacementSaving] = useState(false);
+  const [placementRefreshing, startPlacementRefresh] = useTransition();
+  const placementSaveInFlight = useRef(false);
+  const placementBusy = placementSaving || placementRefreshing;
+  const [placementError, setPlacementError] = useState("");
+  async function saveNamePlacement(value: NamePlacement) {
+    if (locked || placementSaveInFlight.current || placementRefreshing || status === "sending") return;
+    const previous = placementChoice;
+    placementSaveInFlight.current = true;
+    setPlacementChoice(value);
+    setPlacementSaving(true);
+    setPlacementError("");
+    setSubmitAck(false);
     try {
       const res = await fetch(`/api/team-order/${token}/settings`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requiresNames: value }),
+        body: JSON.stringify({ namePlacement: value }),
       });
-      if (!res.ok) throw new Error();
-    } catch {
-      setNeedsNames(!value); // revert on failure
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not save name placement. Please try again.");
+      if (data.namePlacement !== value || data.requiresNames !== (value !== "none")) {
+        throw new Error("Could not confirm the saved name placement. Refresh this page before submitting.");
+      }
+      startPlacementRefresh(() => router.refresh());
+    } catch (error) {
+      setPlacementChoice(previous);
+      setPlacementError(error instanceof Error ? error.message : "Could not save name placement. Please try again.");
     } finally {
-      setNeedsNamesBusy(false);
+      placementSaveInFlight.current = false;
+      setPlacementSaving(false);
     }
   }
 
   async function importRows(rows: ImportedRow[]) {
+    if (placementSaveInFlight.current || placementBusy) throw new Error("Wait for name placement to finish saving, then add the roster.");
     const res = await fetch(`/api/team-order/${token}/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -187,7 +207,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
     : Boolean(manual.number.trim() || Object.values(manual.sizes).some(Boolean));
 
   async function addManual() {
-    if (!canAddManual) return;
+    if (!canAddManual || placementSaveInFlight.current || placementBusy) return;
     if (needsDesign && !manual.design) { setManualError("Pick a design for this player."); return; }
     if (missingCheerSizeLabels(items, manual.sizes).length) { setManualError("Choose both a cheer top size and skirt size."); return; }
     setManualBusy(true);
@@ -209,7 +229,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
   }
 
   async function submit() {
-    if (!submitAck || !deliveryAck) return;
+    if (!submitAck || !deliveryAck || placementSaveInFlight.current || placementBusy || locked) return;
     if (designState !== "approved") {
       setStatus("error");
       setMessage(
@@ -225,7 +245,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
       const res = await fetch(`/api/team-order/${token}/submit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ localPickup: pickupChoice, deliveryTermsAccepted: true, specConfirmed: true, rushShipping, reviewedTotalCents: quote?.totalCents }),
+        body: JSON.stringify({ localPickup: pickupChoice, deliveryTermsAccepted: true, specConfirmed: true, rushShipping, reviewedTotalCents: quote?.totalCents, reviewedNamePlacement: placementChoice }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not submit");
@@ -263,7 +283,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
 
       {collecting ? (
         <>
-          {/* Step 1 - one-time setup: names on the back or not. */}
+          {/* Step 1 - one-time setup: where names should print. */}
           <Step n={1} title="Confirm the uniform setup">
             {hasConfigurableJersey && (
               <div className="mb-5 border border-brand/40 bg-brand/[0.05] p-4">
@@ -298,32 +318,13 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
                 </div>
               </div>
             )}
-            <p className="display text-foreground">Do players need a name on the back?</p>
-            <p className="text-sm text-muted mb-3">
-              {needsNames
-                ? "Each player enters a name (and number) with their size."
-                : "No name field - players just enter a number and size. Good for cheer and number-only uniforms."}
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => saveNeedsNames(true)}
-                disabled={needsNamesBusy}
-                className={`clip-slant display text-sm px-5 py-2.5 border transition-colors disabled:opacity-60 ${needsNames ? "bg-brand text-on-brand border-brand" : "bg-ink text-muted border-line hover:border-brand/50"}`}
-                aria-pressed={needsNames}
-              >
-                Yes, names on back
-              </button>
-              <button
-                type="button"
-                onClick={() => saveNeedsNames(false)}
-                disabled={needsNamesBusy}
-                className={`clip-slant display text-sm px-5 py-2.5 border transition-colors disabled:opacity-60 ${!needsNames ? "bg-brand text-on-brand border-brand" : "bg-ink text-muted border-line hover:border-brand/50"}`}
-                aria-pressed={!needsNames}
-              >
-                No names
-              </button>
-            </div>
+            <NamePlacementSelect
+              value={placementChoice}
+              busy={placementBusy}
+              disabled={status === "sending"}
+              error={placementError}
+              onChange={saveNamePlacement}
+            />
           </Step>
 
           {/* Step 2 - add players. Primary path (share link) up top, do-it-
@@ -332,7 +333,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
             <div className="bg-steel border border-line p-5">
               <p className="display text-foreground">Fastest: send your players this link</p>
               <p className="text-sm text-muted mt-1">
-                Each player opens it and enters their own {needsNames ? "name, number, and size" : "number and size"} - it drops straight onto your roster.
+                Each player opens it and enters their own {needsNames ? "name or nickname to print, number, and size" : "number and size"} - it drops straight onto your roster.
               </p>
               <div className="mt-3 flex gap-2">
                 <input readOnly value={shareUrl} className="flex-1 min-w-0 bg-ink border border-line px-3 py-2.5 text-sm text-foreground/80" />
@@ -362,7 +363,8 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
                     <input
                       value={manual.name}
                       onChange={(e) => setManual((m) => ({ ...m, name: e.target.value }))}
-                      placeholder="Player name"
+                      placeholder="Name or nickname to print"
+                      aria-label="Name or nickname to print"
                       maxLength={60}
                       className="flex-1 min-w-32 bg-ink border border-line px-3 py-2 text-sm text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none"
                     />
@@ -412,7 +414,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
                   <button
                     type="button"
                     onClick={addManual}
-                    disabled={manualBusy || !canAddManual}
+                    disabled={manualBusy || placementBusy || !canAddManual}
                     className="clip-slant bg-brand text-on-brand display text-sm px-4 py-2 hover:bg-brand-dark disabled:opacity-50"
                   >
                     {manualBusy ? "Adding..." : "Add player"}
@@ -474,10 +476,12 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 onClick={() => { setSubmitAck(false); setDeliveryAck(false); setConfirmingSubmit(true); }}
-                disabled={status === "sending" || roster.length === 0 || belowHardMin || designState !== "approved"}
+                disabled={status === "sending" || placementBusy || roster.length === 0 || belowHardMin || designState !== "approved"}
                 className="clip-slant bg-brand hover:bg-brand-dark text-on-brand display text-lg px-8 py-4 transition-colors disabled:opacity-60"
               >
-                {status === "sending"
+                {placementBusy
+                  ? "Saving name placement…"
+                  : status === "sending"
                   ? "Submitting…"
                   : designState === "missing"
                     ? "Approved design required"
@@ -518,7 +522,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
                       onChange={(e) => setSubmitAck(e.target.checked)}
                       className="mt-0.5 h-4 w-4 shrink-0 accent-brand"
                     />
-                    <span>I confirm the material, artwork, products, roster, sizes, service level, date, and subtotal above are correct.</span>
+                    <span>I confirm the material, artwork, name placement, products, roster, sizes, service level, date, and subtotal above are correct.</span>
                   </label>
 
                   <div className="mt-4">
@@ -534,7 +538,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
                     <button
                       type="button"
                       onClick={submit}
-                      disabled={!submitAck || !deliveryAck || status === "sending"}
+                      disabled={!submitAck || !deliveryAck || status === "sending" || placementBusy}
                       className="clip-slant bg-brand hover:bg-brand-dark text-on-brand display px-6 py-3 disabled:opacity-50"
                     >
                       {status === "sending"
@@ -564,6 +568,19 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
         // current order status is shown once in the dashboard summary above.
         <>
           <OrderSpecificationCard spec={orderSpec} />
+          {!locked ? (
+            <div className="border border-line bg-foreground/[0.02] p-4">
+              <NamePlacementSelect
+                value={placementChoice}
+                busy={placementBusy}
+                error={placementError}
+                onChange={saveNamePlacement}
+              />
+              <p className="mt-2 text-xs text-muted">You can change name placement until payment locks the order for production.</p>
+            </div>
+          ) : (
+            <p className="text-sm text-muted">Name placement: <span className="text-foreground">{namePlacementLabel({ requiresNames, namePlacement })}</span>. {namePlacementInstructions({ requiresNames, namePlacement })}</p>
+          )}
           {hasConfigurableJersey && !fixedJerseyMaterial && !locked && (
             <details className="border border-line bg-foreground/[0.02]">
               <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm text-brand">Change jersey material before paying the deposit</summary>
@@ -608,6 +625,39 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
           {quote && quote.totalCents > 0 && <RunningTotal quote={quote} />}
         </>
       )}
+    </div>
+  );
+}
+
+function NamePlacementSelect({ value, busy, disabled = false, error, onChange }: {
+  value: NamePlacement | null;
+  busy: boolean;
+  disabled?: boolean;
+  error: string;
+  onChange: (value: NamePlacement) => void;
+}) {
+  return (
+    <div>
+      <label htmlFor="team-order-name-placement" className="display block text-foreground">Name placement</label>
+      <select
+        id="team-order-name-placement"
+        value={value ?? "legacy"}
+        disabled={busy || disabled}
+        onChange={(event) => onChange(event.target.value as NamePlacement)}
+        aria-describedby="team-order-name-placement-help team-order-name-placement-status"
+        className="mt-2 min-h-11 w-full max-w-md border border-line bg-ink px-3 py-2.5 text-foreground focus:border-brand focus:outline-none disabled:opacity-60"
+      >
+        {value === null && <option value="legacy" disabled>Follow approved proof (existing order)</option>}
+        <option value="none">No names</option>
+        <option value="front">Front</option>
+        <option value="back">Back</option>
+      </select>
+      <p id="team-order-name-placement-help" className="mt-2 text-sm text-muted">
+        {namePlacementInstructions({ requiresNames: value !== "none", namePlacement: value })}
+      </p>
+      <p id="team-order-name-placement-status" className={`mt-2 text-sm ${error ? "text-brand" : "text-muted"}`} role={error ? "alert" : "status"}>
+        {error || (busy ? "Saving name placement and updating your order summary…" : "")}
+      </p>
     </div>
   );
 }
@@ -842,7 +892,7 @@ function RosterRowItem({ token, row, index, items, sport, designs = [], needsDes
         <div className="flex flex-wrap gap-2 items-center">
           <span className="text-muted text-sm">{index + 1}</span>
           {needsNames && (
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Player name" maxLength={60} className="flex-1 min-w-32 bg-ink border border-line px-3 py-2 text-sm text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none" />
+            <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Name or nickname to print" placeholder="Name or nickname to print" maxLength={60} className="flex-1 min-w-32 bg-ink border border-line px-3 py-2 text-sm text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none" />
           )}
           <input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="#" maxLength={4} className="w-14 bg-ink border border-line px-3 py-2 text-sm text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none" />
           {needsDesign && (

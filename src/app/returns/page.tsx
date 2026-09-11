@@ -179,8 +179,8 @@ export default function ReturnsPage() {
           <a href="mailto:apparel@sluggerathletics.com" className="text-brand hover:underline">apparel@sluggerathletics.com</a> or call{" "}
           <a href="tel:+13524147270" className="text-brand hover:underline">352-414-7270</a>.
         </p>
-        <Link href="/contact?topic=delivery" className="inline-block mt-5 clip-slant bg-brand text-on-brand display px-6 py-3 hover:bg-brand-dark transition-colors">
-          Contact Us
+        <Link href="/order-issue" className="inline-block mt-5 clip-slant bg-brand text-on-brand display px-6 py-3 hover:bg-brand-dark transition-colors">
+          Report an Order Issue
         </Link>
       </div>
     </div>

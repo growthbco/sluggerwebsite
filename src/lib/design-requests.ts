@@ -3,6 +3,8 @@ import { eq, ne, and, or, asc, desc, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { designRequests, teamOrders, designLabVisitors, designLabRenders } from "@/db/schema";
 import { UNRESPONSIVE_ARCHIVE_NOTE, isUnresponsiveArchiveNote } from "@/lib/proof-follow-up-policy";
+import { getDesignRevisionLimit, MAX_REVISIONS } from "@/lib/design-revision-limits";
+import { getDesignRevisionLockMessage } from "@/lib/design-revision-locks";
 import { AI_CONCEPT_CONSENT, AI_CONCEPT_CONSENT_VERSION } from "@/lib/ai-concept-handoff";
 
 /** Human-readable "what to mock up" line: "Jersey (Two-button), Shorts, Hat".
@@ -46,19 +48,24 @@ export type NewDesignRequest = {
 const RUSH_DAYS = 21;
 export const RUSH_FEE_NOTE = "Two-week rush service is $100 for 1–49 pieces or $150 for 50+ pieces; staff must confirm the timeline. Dates inside two weeks require a manual priority review.";
 
-/** The approved mockup graphic(s) for a design, in priority order: the approved
- *  set, then the single approved URL, then the latest proof as a fallback. Used
- *  to attach the artwork to production posts so the designer always sees what to
- *  build - whether the customer approved it or staff processed the order. */
+/** Explicitly approved artwork only. The latest draft is never evidence of
+ * approval and must not be presented as a production-approved mockup. */
 export function approvedMockupImages(design: {
   approvedDesignUrls?: string[] | null;
   approvedDesignUrl?: string | null;
   proofImages?: string[] | null;
+  proofReviewUrls?: string[] | null;
+  supersededProofUrls?: string[] | null;
+  inspirationImages?: string[] | null;
 }): string[] {
-  if (design.approvedDesignUrls?.length) return design.approvedDesignUrls;
-  if (design.approvedDesignUrl) return [design.approvedDesignUrl];
-  const proofs = design.proofImages ?? [];
-  return proofs.length ? [proofs[proofs.length - 1]] : [];
+  const superseded = new Set(design.supersededProofUrls ?? []);
+  const inspiration = new Set(design.inspirationImages ?? []);
+  const currentReview = new Set(design.proofReviewUrls ?? []);
+  const selected = design.approvedDesignUrls?.length ? design.approvedDesignUrls : design.approvedDesignUrl ? [design.approvedDesignUrl] : [];
+  // A server-verified AI concept is also saved as intake inspiration. Its
+  // explicit selection and current review membership establish approval;
+  // inspiration or historical proof membership alone never does.
+  return [...new Set(selected.filter((url) => Boolean(url) && !superseded.has(url) && (!inspiration.has(url) || currentReview.has(url))))];
 }
 
 const DESIGN_DONE_STATUSES = new Set(["approved", "ordered", "cancelled"]);
@@ -314,6 +321,8 @@ export async function setDiscordThreadId(id: string, threadId: string) {
     .update(designRequests)
     .set({ discordThreadId: threadId, updatedAt: new Date() })
     .where(eq(designRequests.id, id));
+  const { scheduleDiscordThreadSummaryRefresh } = await import("@/lib/discord-project-summary");
+  scheduleDiscordThreadSummaryRefresh(threadId);
 }
 
 export async function getByStatusToken(tkn: string) {
@@ -402,12 +411,10 @@ export async function reactivateUnresponsiveDesignRequest(id: string): Promise<b
     })
     .where(eq(designRequests.id, id));
 
-  const { unarchiveDiscordThread, setThreadStageTag } = await import("@/lib/discord-bot");
+  const { unarchiveDiscordThread } = await import("@/lib/discord-bot");
   await unarchiveDiscordThread(request.discordThreadId);
-  await setThreadStageTag(
-    request.discordThreadId,
-    request.status === "approved" || request.status === "ordered" ? "✅ Approved" : "🎨 Designing",
-  );
+  const { scheduleDiscordThreadSummaryRefresh } = await import("@/lib/discord-project-summary");
+  scheduleDiscordThreadSummaryRefresh(request.discordThreadId);
   return true;
 }
 
@@ -642,7 +649,7 @@ export async function toggleApprovedDesign(id: string, url: string, approved: bo
 
 /** Max free revision rounds a client gets before the Request Changes
  *  button locks. Cap exists to keep designs from spiraling. */
-export const MAX_REVISIONS = 5;
+export { MAX_REVISIONS } from "@/lib/design-revision-limits";
 
 export type Annotation = { n: number; x: number; y: number; note: string };
 export type ChangeRequestEntry = {
@@ -655,18 +662,29 @@ export type ChangeRequestEntry = {
 /** Client requests changes; loops back to designer.
  *  Stores a structured entry (annotations + general note) in changeRequests
  *  history, increments the revision counter, and flips status. Refuses if cap
- *  is already reached. */
+ *  is already reached or the current design/linked order is locked. */
 export async function requestChanges(
   id: string,
   payload: { generalNote?: string; proofImageUrl?: string; annotations?: Annotation[] } = {},
-): Promise<{ ok: true; used: number; max: number } | { ok: false; reason: "max_reached"; used: number; max: number }> {
+): Promise<
+  | { ok: true; used: number; max: number }
+  | { ok: false; reason: "max_reached"; used: number; max: number }
+  | { ok: false; reason: "locked"; message: string; used: number; max: number }
+> {
   const db = getDb();
   const [existing] = await db.select().from(designRequests).where(eq(designRequests.id, id)).limit(1);
   if (!existing) return { ok: false, reason: "max_reached", used: 0, max: MAX_REVISIONS };
 
+  const max = getDesignRevisionLimit(existing.maxRevisions);
   const used = existing.revisionsUsed ?? 0;
-  if (used >= MAX_REVISIONS) {
-    return { ok: false, reason: "max_reached", used, max: MAX_REVISIONS };
+  const linkedOrders = await db
+    .select({ status: teamOrders.status, depositPaidAt: teamOrders.depositPaidAt, invoicePaidAt: teamOrders.invoicePaidAt })
+    .from(teamOrders)
+    .where(eq(teamOrders.designRequestId, id));
+  const lockMessage = getDesignRevisionLockMessage(existing, linkedOrders);
+  if (lockMessage) return { ok: false, reason: "locked", message: lockMessage, used, max };
+  if (used >= max) {
+    return { ok: false, reason: "max_reached", used, max };
   }
 
   await reactivateUnresponsiveDesignRequest(id);
@@ -689,7 +707,7 @@ export async function requestChanges(
     })
     .where(eq(designRequests.id, id));
 
-  return { ok: true, used: used + 1, max: MAX_REVISIONS };
+  return { ok: true, used: used + 1, max };
 }
 
 export type DesignMessage = { at: string; from: "designer" | "client"; text: string; name?: string; attachments?: string[] };

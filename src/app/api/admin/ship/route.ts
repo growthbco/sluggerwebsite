@@ -28,15 +28,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Order not found, or no tracking number on file. Enter one to ship." }, { status: 404 });
   }
 
-  // Move the design thread's stage tag along. Best-effort.
-  if (body.kind === "team_order") {
-    try {
-      const { ensureTeamOrderDiscordThread } = await import("@/lib/team-orders");
-      const { setThreadStageTag } = await import("@/lib/discord-bot");
-      await setThreadStageTag(await ensureTeamOrderDiscordThread(body.id), "🚚 Shipped");
-    } catch (e) {
-      console.error("ship stage tag failed:", e);
-    }
-  }
+  // markShipped schedules the aggregate project summary/stage and archives
+  // only completed projects. One shipped order cannot mark siblings shipped.
   return NextResponse.json({ ok: true, emailed: result.emailed });
 }

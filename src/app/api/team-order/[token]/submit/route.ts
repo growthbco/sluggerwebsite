@@ -8,9 +8,10 @@ import { getByManageToken, getRoster, submitTeamOrder, ensureTeamOrderDiscordThr
 import { minPiecesForItems, missingCheerSizeLabels } from "@/lib/order-items";
 import { postTeamOrderToDiscord } from "@/lib/discord";
 import { markOrdered, getById, approvedMockupImages } from "@/lib/design-requests";
-import { setThreadStageTag } from "@/lib/discord-bot";
+import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
 import { computeTeamOrderQuote } from "@/lib/team-order-pricing";
 import { buildCustomerOrderSpec } from "@/lib/order-spec";
+import { isNamePlacement, resolveNamePlacement, type NamePlacement } from "@/lib/name-placement";
 
 export const runtime = "nodejs";
 
@@ -27,6 +28,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   let reviewedRush: boolean | undefined;
   let reviewedTotal: number | undefined;
   let requestedLocalPickup: boolean | undefined;
+  let reviewedNamePlacement: NamePlacement | null | undefined;
   try {
     const body = await req.json();
     deliveryTermsAccepted = body.deliveryTermsAccepted === true;
@@ -34,6 +36,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     reviewedRush = typeof body.rushShipping === "boolean" ? body.rushShipping : undefined;
     reviewedTotal = Number.isInteger(body.reviewedTotalCents) ? body.reviewedTotalCents : undefined;
     requestedLocalPickup = typeof body.localPickup === "boolean" ? body.localPickup : undefined;
+    reviewedNamePlacement = body.reviewedNamePlacement === null || isNamePlacement(body.reviewedNamePlacement)
+      ? body.reviewedNamePlacement : undefined;
   } catch {
     // A missing/invalid body cannot count as an affirmative acceptance.
   }
@@ -69,6 +73,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   if (reviewedRush !== order.rushShipping || reviewedTotal !== computeTeamOrderQuote(order, roster).totalCents) {
     return NextResponse.json({ error: "Your price or production speed changed. Refresh and review the current total before submitting." }, { status: 409 });
+  }
+
+  // An old tab must not accept a different personalization setting than the
+  // one the customer saw. Legacy orders may still follow their approved proof.
+  const currentNamePlacement = resolveNamePlacement(order);
+  if (reviewedNamePlacement !== currentNamePlacement && !(reviewedNamePlacement === undefined && order.namePlacement == null)) {
+    return NextResponse.json({ error: "Name placement changed. Refresh and confirm the current order summary before submitting." }, { status: 409 });
   }
 
   const design = order.designRequestId ? await getById(order.designRequestId) : null;
@@ -108,7 +119,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         }
       : null;
     const spec = buildCustomerOrderSpec(orderForSubmission, roster, preview, computeTeamOrderQuote(orderForSubmission, roster));
-    await submitTeamOrder(order.id, new Date(), spec, order.rushShipping);
+    await submitTeamOrder(order.id, new Date(), spec, order.rushShipping, {
+      namePlacement: order.namePlacement,
+      requiresNames: order.requiresNames,
+    });
     // Linked orders post into the design's existing thread (one project, one
     // thread); standalone orders get their own thread in the same forum.
     const discordThreadId = await ensureTeamOrderDiscordThread(order.id);
@@ -122,9 +136,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         sport: order.sport ?? undefined,
         jerseyStyle: order.jerseyStyle ?? undefined,
         jerseyMaterial: order.jerseyMaterial ?? undefined,
+        requiresNames: order.requiresNames,
+        namePlacement: order.namePlacement,
         items: order.items ?? ["jersey"],
         localPickup,
+        requestedInHandAt: order.requestedInHandAt ?? design?.neededBy,
+        promisedInHandAt: order.promisedInHandAt,
         designImages: design ? approvedMockupImages(design) : undefined,
+        designProofs: design ? approvedMockupImages(design).map((image, index) => ({ image, label: design.proofLabels?.[image] || `Approved design ${index + 1}` })) : order.approvedDesignUrl ? [{ image: order.approvedDesignUrl, label: "Staff-recorded approved design" }] : undefined,
         whiteLabel: order.whiteLabel,
         roster: roster.map((r) => ({
           name: r.playerName ?? undefined,
@@ -133,6 +152,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
           sizes: r.sizes ?? undefined,
           design: r.design ?? undefined,
           notes: r.notes ?? undefined,
+          quantity: r.quantity,
         })),
       },
       { designThreadId: discordThreadId },
@@ -143,7 +163,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       try { await markOrdered(order.designRequestId); } catch (e) { console.error("markOrdered failed:", e); }
     }
 
-    await setThreadStageTag(discordThreadId, "📋 Roster In");
+    scheduleDiscordThreadSummaryRefresh(discordThreadId);
     // Roster in → deposit invoice goes out by itself (print-file QA comes
     // after; production only starts once the deposit is paid).
     waitUntil(autoInvoiceOnSubmit(order.id));

@@ -5,6 +5,7 @@ import { SelfEntryForm } from "@/components/self-entry-form";
 import { SizeChartsFor } from "@/components/size-charts";
 import { ZoomableImage } from "@/components/zoomable-image";
 import { redirect } from "next/navigation";
+import { resolveNamePlacement } from "@/lib/name-placement";
 
 export const metadata: Metadata = { title: "Add Yourself to the Roster", robots: { index: false } };
 // Always render fresh so a newly-linked design/mockup shows immediately.
@@ -48,6 +49,7 @@ export default async function JoinPage({ params }: { params: Promise<{ token: st
   const orderItems = order.items ?? ["jersey"];
   const hasJersey = orderItems.some((item) => item.includes("jersey"));
   const isBasketball = /basketball/i.test(order.sport ?? "");
+  const namePlacement = resolveNamePlacement(order);
 
   return (
     <div className="mx-auto max-w-lg px-4 sm:px-6 py-14">
@@ -55,7 +57,7 @@ export default async function JoinPage({ params }: { params: Promise<{ token: st
         <span className="display text-brand text-sm uppercase tracking-wider">{order.teamName}</span>
         <h1 className="display text-3xl sm:text-4xl text-foreground mt-1">Add Yourself to the Roster</h1>
         <p className="mt-3 text-muted">
-          {order.jerseyStyle ? `${order.jerseyStyle} · ` : ""}{order.requiresNames ? "Enter your name, number, and size." : "Choose your size."}
+          {order.jerseyStyle ? `${order.jerseyStyle} · ` : ""}{namePlacement !== "none" ? "Enter the name or nickname to print, number, and size. " : "Choose your size. "}
           Your coach will review and submit the full order.
         </p>
       </header>
@@ -80,7 +82,7 @@ export default async function JoinPage({ params }: { params: Promise<{ token: st
       )}
 
       <div className="mt-6">
-        <SelfEntryForm token={token} items={orderItems} sport={order.sport} designs={design?.designs ?? []} requiresNames={order.requiresNames} />
+        <SelfEntryForm token={token} items={orderItems} sport={order.sport} designs={design?.designs ?? []} requiresNames={order.requiresNames} namePlacement={namePlacement} />
       </div>
 
       <details className="mt-6 border border-line bg-steel group">

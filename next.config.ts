@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/design-request/\\[token\\]/ai-design": ["./node_modules/@img/**/*"],
     "/api/design-lab/generate": ["./node_modules/@img/**/*"],
+    "/api/order-issues": ["./node_modules/@img/**/*"],
   },
   // The individual-item shop is retired (zero orders; the business is team
   // orders). Old URLs 301 to the team hub; /product/* and /drops stay live.

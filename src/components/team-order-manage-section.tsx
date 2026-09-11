@@ -15,8 +15,9 @@ import { SizeChartsFor } from "@/components/size-charts";
 import { trackingUrlForCarrier } from "@/lib/tracking";
 import { buildDeliveryTimeline, type DeliveryTier } from "@/lib/delivery-timeline";
 import { CustomerDeliveryTimeline } from "@/components/customer-delivery-timeline";
-import { buildCustomerOrderSpec } from "@/lib/order-spec";
+import { applyNamePlacementDisplay, applyStaffRushServiceDisplay, buildCustomerOrderSpec } from "@/lib/order-spec";
 import { claimDeadlineFromDelivery, formatCustomerDate } from "@/lib/customer-policy";
+import { resolveNamePlacement } from "@/lib/name-placement";
 
 type TeamOrderRow = typeof teamOrders.$inferSelect;
 
@@ -58,7 +59,7 @@ export async function TeamOrderManageSection({ order }: { order: TeamOrderRow })
     : quote;
   const liveOrderSpec = buildCustomerOrderSpec(order, roster, design, customerQuote);
   const currentOrderSpec = (order.depositPaidAt || order.invoicePaidAt) && order.specSnapshot
-    ? order.specSnapshot
+    ? applyNamePlacementDisplay(applyStaffRushServiceDisplay(order.specSnapshot, liveOrderSpec, order), order)
     : liveOrderSpec;
   const orderItems = order.items ?? ["jersey"];
   const orderMinimum = minPiecesForItems(order.items);
@@ -165,6 +166,7 @@ export async function TeamOrderManageSection({ order }: { order: TeamOrderRow })
           locked={Boolean(rosterLockMessage)}
           lockMessage={rosterLockMessage}
           requiresNames={order.requiresNames}
+          namePlacement={resolveNamePlacement(order)}
           minPieces={orderMinimum}
           localPickup={order.localPickup}
           rushShipping={order.rushShipping}
@@ -394,7 +396,7 @@ export async function TeamOrderManageSection({ order }: { order: TeamOrderRow })
           <p className="mt-2 max-w-2xl text-sm text-muted">
             Please inspect every package and item before it is worn, washed, altered, or decorated. Report a suspected defect, production error, wrong or missing item, or shipping damage by <strong className="text-foreground">{formatCustomerDate(claimDeadlineFromDelivery(order.deliveredAt))}</strong>.
           </p>
-          <a href={`/contact?topic=${order.localPickup ? "pickup" : "delivery"}&order=${encodeURIComponent(order.reference)}`} className="mt-4 inline-flex min-h-[44px] items-center rounded bg-brand px-5 display text-sm text-on-brand hover:bg-brand-dark">Report an order issue</a>
+          <a href={`/order-issue?order=${encodeURIComponent(order.reference)}`} className="mt-4 inline-flex min-h-[44px] items-center rounded bg-brand px-5 display text-sm text-on-brand hover:bg-brand-dark">Report an order issue</a>
         </section>
       )}
 

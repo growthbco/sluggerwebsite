@@ -98,5 +98,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ token:
     }
   }
 
+  const { scheduleDiscordOrderSummaryRefresh } = await import("@/lib/discord-project-summary");
+  scheduleDiscordOrderSummaryRefresh(order.id);
   return NextResponse.json({ ok: true, localPickup: body.localPickup, address, invoiceReissued });
 }

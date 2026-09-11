@@ -8,7 +8,6 @@ import {
   archiveDiscordThread,
   setThreadStageTag,
   unarchiveDiscordThread,
-  type StageTag,
 } from "@/lib/discord-bot";
 import { markDesignUnresponsive, reactivateUnresponsiveDesignRequest } from "@/lib/design-requests";
 import { isUnresponsiveArchiveNote } from "@/lib/proof-follow-up-policy";
@@ -66,7 +65,6 @@ export async function POST(req: Request) {
   const table = body.kind === "team_order" ? teamOrders : body.kind === "order" ? orders : designRequests;
 
   let teamThreadId: string | null = null;
-  let teamStatus: string | null = null;
   if (body.kind === "team_order") {
     const [order] = await db
       .select({
@@ -85,7 +83,6 @@ export async function POST(req: Request) {
     if (body.archive && unresponsive && (order.depositPaidAt || order.invoicePaidAt || ["in_production", "paid", "shipped"].includes(order.status))) {
       return NextResponse.json({ error: "Paid and production orders stay active for staff follow-up and cannot be marked unresponsive." }, { status: 409 });
     }
-    teamStatus = order.status;
     teamThreadId = order.discordThreadId;
     if (!teamThreadId && order.designRequestId) {
       const [design] = await db
@@ -123,7 +120,8 @@ export async function POST(req: Request) {
     await archiveDiscordThread(teamThreadId);
   } else if (!body.archive && body.kind === "team_order") {
     await unarchiveDiscordThread(teamThreadId);
-    await setThreadStageTag(teamThreadId, stageTagForStatus(teamStatus));
+    const { scheduleDiscordThreadSummaryRefresh } = await import("@/lib/discord-project-summary");
+    scheduleDiscordThreadSummaryRefresh(teamThreadId);
   } else if (!body.archive && body.kind === "design_request") {
     const [design] = await db
       .select({ status: designRequests.status, threadId: designRequests.discordThreadId })
@@ -131,16 +129,8 @@ export async function POST(req: Request) {
       .where(eq(designRequests.id, body.id))
       .limit(1);
     await unarchiveDiscordThread(design?.threadId);
-    await setThreadStageTag(design?.threadId, stageTagForStatus(design?.status ?? null));
+    const { scheduleDiscordThreadSummaryRefresh } = await import("@/lib/discord-project-summary");
+    scheduleDiscordThreadSummaryRefresh(design?.threadId);
   }
   return NextResponse.json({ ok: true });
-}
-
-function stageTagForStatus(status: string | null): StageTag {
-  if (status === "shipped") return "🚚 Shipped";
-  if (status === "paid") return "💸 Paid in Full";
-  if (status === "in_production") return "💰 Deposit Paid";
-  if (status === "submitted" || status === "collecting" || status === "quoted") return "📋 Roster In";
-  if (status === "approved" || status === "ordered") return "✅ Approved";
-  return "🎨 Designing";
 }

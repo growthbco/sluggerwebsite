@@ -5,16 +5,17 @@ import { notFound, redirect } from "next/navigation";
 import { eq, and } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
 import { teamOrders, designRequests, teamOrderAddons } from "@/db/schema";
-import { getAdminSession, canAccess } from "@/lib/admin-auth";
+import { getAdminSession, canAccess, canAccessApi } from "@/lib/admin-auth";
 import { getRoster, getPrintableJerseys, getSiblingPrintOrders, findRelatedOrdersByContact } from "@/lib/team-orders";
 import { computeTeamOrderQuote, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
+import { getTeamOrderPaymentSummary } from "@/lib/team-order-payment-state";
 import { itemLabel, sizeBreakdown, formatSize } from "@/lib/order-items";
 import { quoteShippingCents } from "@/lib/ship-quote";
-import { taxCents } from "@/lib/pricing";
 import { inboundTrackingUrlFor } from "@/lib/tracking";
 import { AdminInvoiceButton } from "@/components/admin-invoice-button";
 import { AdminRecordPayment } from "@/components/admin-record-payment";
 import { AdminJerseyStyle } from "@/components/admin-jersey-style";
+import { namePlacementLabel, namePlacementInstructions } from "@/lib/name-placement";
 import { AdminCustomPrice } from "@/components/admin-custom-price";
 import { AdminLocalToggle } from "@/components/admin-local-toggle";
 import { AdminEmbroideryToggle } from "@/components/admin-embroidery-toggle";
@@ -35,6 +36,7 @@ import { AdminPendingAddons } from "@/components/admin-pending-addons";
 import { TrackingInfo } from "@/components/tracking-info";
 import { AdminRequote } from "@/components/admin-requote";
 import { AdminDeliveryTimeline } from "@/components/admin-delivery-timeline";
+import { AdminDiscordSummary } from "@/components/admin-discord-summary";
 import { findActiveDesignByEmail } from "@/lib/design-requests";
 import type { DeliveryTier } from "@/lib/delivery-timeline";
 import { claimDeadlineFromDelivery } from "@/lib/customer-policy";
@@ -129,9 +131,11 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
   const quote = computeTeamOrderQuote(o, roster);
   const estimate = o.quotedTotalCents ?? (quote.totalCents > 0 ? quote.totalCents : null);
   const deposit = o.depositCents ?? (estimate ? Math.round(estimate / 2) : 0);
-  const paid = Boolean(o.invoicePaidAt) || o.status === "paid" || o.status === "shipped";
+  const payment = getTeamOrderPaymentSummary({ ...o, totalCents: estimate, depositCents: deposit });
+  const paid = payment.paidInFull;
+  const fulfilled = Boolean(o.shippedAt) || o.status === "shipped";
   const legacyRushDeposit = Boolean(o.rushShipping && o.depositPaidAt && !paid);
-  const designBlocksOrder = !hasApprovedDesign && !o.timelineStartAt && !paid && !o.depositPaidAt;
+  const designBlocksOrder = !hasApprovedDesign && !o.timelineStartAt && !paid && !o.depositPaidAt && !fulfilled;
   const parcels = estimateOrderParcelsOz(roster);
   const weightOz = parcels.apparelOz + parcels.hatOz;
   const twoBoxes = parcels.apparelOz > 0 && parcels.hatOz > 0;
@@ -155,7 +159,9 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
   // The single most useful next step for this order, spelled out.
   const nextStep = o.archivedAt
     ? { text: `Archived${o.archivedNote ? ` - ${o.archivedNote}` : ""}`, tone: "text-muted" }
-    : o.shippedAt
+    : fulfilled && !paid
+      ? { text: `${o.localPickup ? "Pickup order" : "Shipped"} - ${payment.balanceCents != null && payment.balanceCents > 0 ? `${money(payment.balanceCents)} balance still due (before tax)` : "payment still needs confirmation"}`, tone: "text-amber-300" }
+    : fulfilled
       ? o.localPickup && !o.deliveredAt
         ? { text: "Local pickup needs customer handoff confirmation", tone: "text-amber-300" }
         : { text: `${o.localPickup ? "Picked up" : "Shipped"} - nothing left to do`, tone: "text-green-400" }
@@ -185,7 +191,9 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
   // sections below keep only secondary / edge controls to avoid a second big
   // button for the same stage.
   const nextAction =
-    o.archivedAt || (o.shippedAt && (!o.localPickup || o.deliveredAt)) ? null
+    o.archivedAt || (fulfilled && paid && (!o.localPickup || o.deliveredAt)) ? null
+      : fulfilled && !paid
+        ? <a href={`/api/admin/team-order/invoice-view?id=${o.id}`} target="_blank" rel="noopener noreferrer" className="clip-slant bg-brand text-on-brand display text-sm px-5 py-2.5 hover:bg-brand-dark whitespace-nowrap">{payment.balanceCents != null && payment.balanceCents > 0 ? "View balance invoice" : "Review payment"}</a>
       : designBlocksOrder
         ? design
           ? <Link href={`/admin/design-requests/${design.id}`} className="clip-slant bg-brand text-on-brand display text-sm px-5 py-2.5 hover:bg-brand-dark whitespace-nowrap">Open design</Link>
@@ -197,7 +205,7 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
           ? <AdminShipButton kind="team_order" id={o.id} who={o.teamName} existingTracking={o.trackingNumber} label="Mark shipped + email customer" />
           : <AdminLabelButton kind="team_order" id={o.id} who={o.teamName} suggestedLb={Math.max(1, Math.round(((parcels.apparelOz || parcels.hatOz) / 16) * 10) / 10)} />
         : o.depositPaidAt
-          ? (estimate ? <AdminInvoiceButton teamOrderId={o.id} teamName={o.teamName} dueCents={estimate - deposit} stage="balance" resend={Boolean(o.balanceInvoiceUrl)} localPickup={o.localPickup} rushShipping={o.rushShipping} /> : null)
+          ? (payment.balanceCents != null && payment.balanceCents > 0 ? <AdminInvoiceButton teamOrderId={o.id} teamName={o.teamName} dueCents={payment.balanceCents} stage="balance" resend={Boolean(o.balanceInvoiceUrl)} localPickup={o.localPickup} rushShipping={o.rushShipping} /> : null)
           : estimate
             ? o.invoiceUrl
               ? <AdminRecordPayment teamOrderId={o.id} teamName={o.teamName} depositPaid={false} suggestedDepositCents={deposit} suggestedFullCents={estimate} rushShipping={o.rushShipping} />
@@ -315,6 +323,7 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
         <dl className="grid sm:grid-cols-3 gap-4">
           <Field label="Jersey style">{o.jerseyStyle ?? "-"}</Field>
           <Field label="Material">{o.jerseyMaterial ?? "-"}</Field>
+          <Field label="Name placement"><span>{namePlacementLabel(o)}</span><p className="mt-1 text-xs text-muted">{namePlacementInstructions(o)}</p></Field>
           <Field label="Items">{(o.items ?? ["jersey"]).map(itemLabel).join(" · ")}</Field>
         </dl>
         {breakdown.length > 0 && (
@@ -347,16 +356,23 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
       </Section>
 
       {/* Payment */}
-      <Section title="Payment" hint={legacyRushDeposit ? "This Rush order predates the pay-in-full rule. Collect its final balance before it ships." : o.rushShipping ? "Rush orders must be paid in full before production starts. Direct shipping is included." : "Two-stage invoicing: 50% deposit starts production, the balance is due before shipping."}>
-        {!paid && o.quotedTotalCents != null && quote.totalCents > 0 && quote.totalCents !== o.quotedTotalCents && (
+      {canAccessApi(session.role, "money") ? <AdminDiscordSummary key={o.id} teamOrderId={o.id} /> : null}
+      <Section title="Payment" hint={legacyRushDeposit ? "Only a deposit is recorded for this Rush order. The remaining balance is still due; shipping does not confirm payment." : o.rushShipping ? "Rush orders must be paid in full before production starts. Direct shipping is included." : "Two-stage invoicing: 50% deposit starts production, the balance is due before shipping."}>
+        {!paid && !fulfilled && o.quotedTotalCents != null && quote.totalCents > 0 && quote.totalCents !== o.quotedTotalCents && (
           <div className="mb-4">
             <AdminRequote teamOrderId={o.id} lockedCents={o.quotedTotalCents} rosterCents={quote.totalCents} />
           </div>
         )}
         <dl className="grid sm:grid-cols-4 gap-4">
           <Field label="Order total">{estimate ? money(estimate) : "-"}{estimate && !o.quotedTotalCents ? <span className="text-xs text-muted"> est.</span> : null}</Field>
-          <Field label={legacyRushDeposit ? "Deposit received (legacy)" : o.rushShipping ? "Required before production" : "Deposit (50%)"}>{legacyRushDeposit ? money(deposit) : estimate && o.rushShipping ? money(estimate) : deposit ? money(deposit) : "-"} {o.depositPaidAt ? <span className="text-green-400">paid {fmtDate(o.depositPaidAt)}</span> : <span className="text-muted">not paid</span>}</Field>
-          <Field label="Balance">{estimate ? money(o.rushShipping && !legacyRushDeposit ? 0 : Math.max(0, estimate - (o.depositPaidAt ? deposit : 0))) : "-"} {paid ? <span className="text-green-400">paid</span> : null}</Field>
+          <Field label={paid ? "Paid in full" : o.depositPaidAt ? "Deposit received" : "Amount paid"}>
+            {payment.paidCents != null ? money(payment.paidCents) : "-"}{" "}
+            {paid ? <span className="text-green-400">paid {fmtDate(o.invoicePaidAt)}</span> : o.depositPaidAt ? <span className="text-green-400">paid {fmtDate(o.depositPaidAt)}</span> : <span className="text-muted">not paid</span>}
+          </Field>
+          <Field label="Balance due">
+            {payment.balanceCents != null ? money(payment.balanceCents) : "-"}{" "}
+            {paid ? <span className="text-green-400">paid</span> : payment.balanceCents != null && payment.balanceCents > 0 ? <span className="text-amber-300">unpaid</span> : null}
+          </Field>
           <Field label="Shipping">{o.rushShipping ? "included with Rush" : paid || o.depositPaidAt ? (o.shippingChargedCents != null ? money(o.shippingChargedCents) : o.localPickup ? "pickup" : "on final invoice") : o.localPickup ? "free pickup" : `~${money(shipEstimate)} est.`}</Field>
           <Field label="Package protection">
             {o.shippingProtectionCents > 0
@@ -381,10 +397,10 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
           {/* The primary invoice/payment action for this stage lives in the
               Next step banner above. Secondary here: record an offline balance
               payment, resend the deposit invoice, and view the invoice/receipt. */}
-          {!paid && o.depositPaidAt && estimate && (
+          {!paid && !fulfilled && o.depositPaidAt && estimate && (
             <AdminRecordPayment teamOrderId={o.id} teamName={o.teamName} depositPaid suggestedDepositCents={deposit} suggestedFullCents={estimate} rushShipping={o.rushShipping} />
           )}
-          {!paid && !o.depositPaidAt && o.invoiceUrl && estimate && (
+          {!paid && !fulfilled && !o.depositPaidAt && o.invoiceUrl && estimate && (
             <AdminInvoiceButton teamOrderId={o.id} teamName={o.teamName} dueCents={o.rushShipping ? estimate : deposit} stage="deposit" resend warnPrintFile={false} rushShipping={o.rushShipping} />
           )}
           {(o.invoiceUrl || estimate) && (
@@ -399,7 +415,7 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
           )}
         </div>
         {/* Pricing settings, locked once an invoice is out. */}
-        {!o.invoiceUrl && !o.depositPaidAt && !paid && (
+        {!o.invoiceUrl && !o.depositPaidAt && !paid && !fulfilled && (
           <div className="mt-4 pt-4 border-t border-line/60 flex flex-wrap items-center gap-2">
             <span className="text-xs display text-muted uppercase tracking-wide w-full">Pricing settings</span>
             <AdminJerseyStyle teamOrderId={o.id} current={o.jerseyStyle} />
@@ -413,9 +429,7 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
             )}
           </div>
         )}
-        {estimate && !o.taxExempt && !paid && (
-          <p className="mt-3 text-xs text-muted">Tax on the full order would be ~{money(taxCents(estimate))} (7% FL).</p>
-        )}
+        <p className="mt-3 text-xs text-muted">Order, payment, and balance amounts above are before tax. See the invoice for any applicable tax and shipping.</p>
       </Section>
 
       {/* Production */}
@@ -505,12 +519,12 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
           <Field label="Customer report-by">{o.deliveredAt ? fmtDate(claimDeadlineFromDelivery(o.deliveredAt)) : o.localPickup ? "starts when pickup is recorded" : "starts after final package delivery"}</Field>
         </dl>
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          {!o.balanceInvoiceUrl && !paid && <AdminPickupToggle teamOrderId={o.id} pickup={o.localPickup} />}
+          {!o.balanceInvoiceUrl && !paid && !fulfilled && <AdminPickupToggle teamOrderId={o.id} pickup={o.localPickup} />}
           {/* One ship flow: the primary Buy label + Mark shipped for a paid order
               live in the Next step banner. The same label button stays here for
               production-stage (deposit paid) pickup-first orders. After a label
               exists, Schedule pickup appears below - label, then pickup. */}
-          {!o.localPickup && o.depositPaidAt && !paid && !o.shippedAt && !o.trackingNumber && (
+          {!o.localPickup && o.depositPaidAt && !paid && !fulfilled && !o.trackingNumber && (
             <AdminLabelButton kind="team_order" id={o.id} who={o.teamName} suggestedLb={Math.max(1, Math.round(((parcels.apparelOz || parcels.hatOz) / 16) * 10) / 10)} />
           )}
           {!o.localPickup && o.trackingNumber && <TrackingInfo trackingNumber={o.trackingNumber} labelUrl={o.labelUrl} />}

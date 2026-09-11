@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { dbEnabled } from "@/db";
-import { getById, getByManageToken, getPrintableJerseys, markJerseysVerified, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
+import { getById, getByManageToken, getPrintableJerseys, markJerseysVerified, ensureTeamOrderDiscordThread, NamePlacementChangeError } from "@/lib/team-orders";
 import { verifyPrintFiles, type RosterEntry } from "@/lib/print-file-verifier";
 import { getById as getDesignById } from "@/lib/design-requests";
 import { postDesignThreadUpdate } from "@/lib/discord";
 import { requireApiRole } from "@/lib/admin-auth";
+import { resolveNamePlacement } from "@/lib/name-placement";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -29,17 +30,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   const all = await getPrintableJerseys(order.id);
   const selected = all.filter((j) => rowIds.includes(j.id));
+  // Never write arbitrary request IDs: only rows verified for this order.
+  const selectedRowIds = selected.map((j) => j.id);
   const roster: RosterEntry[] = selected
-    .map((j) => ({ name: j.name, number: j.number, size: j.size }))
-    // A jersey is verifiable with a name OR a number - many teams (bowling,
-    // rec, adult league) run names with no numbers.
-    .filter((r) => r.name || r.number);
-  if (roster.length === 0) return NextResponse.json({ error: "The selected jerseys have no name or number to verify." }, { status: 400 });
+    .flatMap((j) => Array.from({ length: Math.max(1, j.quantity ?? 1) }, () => ({ name: j.name, number: j.number, size: j.size })))
+    // Size-only Extras and No-names shirts must be counted and checked too.
+    .filter((r) => r.size);
+  if (roster.length === 0) return NextResponse.json({ error: "The selected jerseys have no sizes to verify." }, { status: 400 });
 
   try {
-    const result = await verifyPrintFiles(printFileUrls, roster);
+    const result = await verifyPrintFiles(printFileUrls, roster, { namePlacement: resolveNamePlacement(order) });
     if (result.ok) {
-      await markJerseysVerified(order.id, rowIds, printFileUrls[0]);
+      await markJerseysVerified(order.id, selectedRowIds, printFileUrls[0], order);
     }
 
     {
@@ -58,17 +60,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
             ? `🔍 ${roster.length} jersey${roster.length === 1 ? "" : "s"} verified - ${order.teamName} (${order.reference})`
             : `🔍 Print file QA - ${order.teamName} (${order.reference})`,
           description: (result.ok
-            ? `Verified ${roster.length} selected ${roster.length === 1 ? "jersey" : "jerseys"} against the uploaded sheet.`
+            ? `Verified ${roster.length} selected ${roster.length === 1 ? "jersey" : "jerseys"} against the uploaded sheet. ${result.summary}`
             : "Found discrepancies between the sheet and the selected jerseys - fix and re-verify.") + link,
-          fields: result.ok ? undefined : result.mismatches.slice(0, 10).map((m, i) => ({ name: `Issue ${i + 1} - ${m.kind.replace("_", " ")}`, value: m.detail.slice(0, 1024), inline: false })),
+          fields: result.ok ? undefined : result.mismatches.slice(0, 10).map((m, i) => ({ name: `Issue ${i + 1} - ${m.kind.replaceAll("_", " ")}`, value: m.detail.slice(0, 1024), inline: false })),
           imageUrl: printFileUrls[0],
           username: "Slugger Print QA",
         });
       }
     }
 
-    return NextResponse.json({ ok: true, result, verifiedRowIds: result.ok ? rowIds : [] });
+    return NextResponse.json({ ok: true, result, verifiedRowIds: result.ok ? selectedRowIds : [] });
   } catch (e) {
+    if (e instanceof NamePlacementChangeError) {
+      return NextResponse.json({ error: e.message }, { status: 409 });
+    }
     console.error("verify-rows failed:", e);
     return NextResponse.json({ error: (e as Error).message || "Could not verify" }, { status: 500 });
   }

@@ -5,6 +5,7 @@ import { teamOrders } from "@/db/schema";
 import { requireApiRole } from "@/lib/admin-auth";
 import { getRoster } from "@/lib/team-orders";
 import { itemLabel, formatSize, JERSEY_MATERIALS } from "@/lib/order-items";
+import { namePlacementInstructions, namePlacementLabel, resolveNamePlacement } from "@/lib/name-placement";
 
 export const runtime = "nodejs";
 
@@ -44,6 +45,7 @@ export async function GET(req: Request) {
   const [o] = await db.select().from(teamOrders).where(eq(teamOrders.id, id)).limit(1);
   if (!o) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const roster = await getRoster(o.id);
+  const printNames = resolveNamePlacement(o) !== "none";
 
   const a = o.shippingAddress ?? ({} as NonNullable<typeof o.shippingAddress>);
   const shipTo = [a.line1, a.line2, `${a.city ?? ""}, ${a.state ?? ""} ${a.postalCode ?? ""}`.trim(), a.country]
@@ -65,7 +67,7 @@ export async function GET(req: Request) {
         .map(
           (r) => `<tr>
             <td class="chk"><span class="box"></span></td>
-            <td class="name">${esc((r.playerName || "-").toString().toUpperCase())}</td>
+            <td class="name">${printNames ? esc((r.playerName || "NO NAME").toString().toUpperCase()) : "NO NAME"}</td>
             <td class="num">${r.playerNumber ? "#" + esc(String(r.playerNumber)) : ""}</td>
             <td class="size">${esc(sizeOf(r))}${r.quantity && r.quantity > 1 ? ` <b>×${r.quantity}</b>` : ""}</td>
           </tr>`,
@@ -119,6 +121,8 @@ export async function GET(req: Request) {
       <h1>${esc(title)}</h1>
       <p class="sub">${esc(o.teamName || "")}${o.contactName ? ` · ${esc(o.contactName)}` : ""} · Status: ${esc(o.status)}</p>
       ${orderSetup ? `<p class="sub"><b>Order:</b> ${orderSetup}</p>` : ""}
+      <p class="sub"><b>Name placement:</b> ${esc(namePlacementLabel(o))}</p>
+      <p class="sub">${esc(namePlacementInstructions(o))}</p>
       ${shipTo ? `<p class="ship"><b>Ship to</b><br>${shipTo}</p>` : `<p class="ship"><b>Ship to</b><br>No address on file</p>`}
     </header>
     ${sections || "<p>No roster on this order.</p>"}

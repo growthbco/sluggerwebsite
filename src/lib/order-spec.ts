@@ -6,6 +6,7 @@ import {
   sizeBreakdown,
 } from "@/lib/order-items";
 import type { TeamOrderQuote } from "@/lib/team-order-pricing";
+import { isNamePlacement, namePlacementLabel, resolveNamePlacement, type NamePlacement, type NamePlacementOrder } from "@/lib/name-placement";
 
 export type CustomerOrderSpec = {
   version: 1;
@@ -14,6 +15,9 @@ export type CustomerOrderSpec = {
   jerseyStyle: string | null;
   jerseyMaterial: string | null;
   colors: string | null;
+  /** Optional for version-1 snapshots accepted before explicit placement existed. */
+  namePlacement?: NamePlacement | null;
+  namePlacementLabel?: string;
   designs: { label: string; image: string }[];
   serviceLevel: "Standard" | "Rush" | "Priority";
   productionWindow: string;
@@ -40,6 +44,8 @@ type SpecOrder = {
   localPickup?: boolean | null;
   requestedInHandAt?: Date | null;
   approvedDesignUrl?: string | null;
+  requiresNames?: boolean | null;
+  namePlacement?: string | null;
 };
 
 type SpecRosterRow = {
@@ -61,6 +67,41 @@ function dateOnly(value?: Date | null): string | null {
   return value ? value.toISOString().slice(0, 10) : null;
 }
 
+/** Display a later staff-authorized Rush service change without rewriting the
+ * customer's accepted merchandise, pricing, artwork, or stored snapshot. */
+export function applyStaffRushServiceDisplay(
+  savedSpec: CustomerOrderSpec,
+  liveSpec: CustomerOrderSpec,
+  order: { rushShipping?: boolean | null; rushFeeOverrideCents?: number | null },
+): CustomerOrderSpec {
+  const override = order.rushFeeOverrideCents;
+  if (!order.rushShipping || typeof override !== "number"
+    || !Number.isSafeInteger(override) || override < 0) return savedSpec;
+  return {
+    ...savedSpec,
+    serviceLevel: liveSpec.serviceLevel,
+    productionWindow: liveSpec.productionWindow,
+    requestedInHandDate: liveSpec.requestedInHandDate,
+    deliveryMethod: liveSpec.deliveryMethod,
+    taxAndShipping: liveSpec.taxAndShipping,
+  };
+}
+
+/** Show the customer's latest explicit pre-payment placement choice after
+ * payment too. Preserve the stored acceptance snapshot and all other terms;
+ * legacy orders without a structured choice keep their historical display. */
+export function applyNamePlacementDisplay(
+  savedSpec: CustomerOrderSpec,
+  order: NamePlacementOrder,
+): CustomerOrderSpec {
+  if (!isNamePlacement(order.namePlacement)) return savedSpec;
+  return {
+    ...savedSpec,
+    namePlacement: resolveNamePlacement(order),
+    namePlacementLabel: namePlacementLabel(order),
+  };
+}
+
 export function serviceLevelForOrder(
   order: SpecOrder,
   rushFeeCents?: number,
@@ -69,6 +110,9 @@ export function serviceLevelForOrder(
     return { serviceLevel: "Priority", productionWindow: "1 week after all production requirements are complete; manually approved premium" };
   }
   if (order.turnaroundTier === "rush" || order.rushShipping) {
+    if (rushFeeCents === 0) {
+      return { serviceLevel: "Rush", productionWindow: "2 weeks after final artwork approval, final roster, and full payment; Rush fee waived; direct shipping included. Carrier transit follows production; availability must be confirmed." };
+    }
     const fee = rushFeeCents && rushFeeCents > 0
       ? `$${(rushFeeCents / 100).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
       : "$100 for 1–49 pieces; $150 for 50+ pieces";
@@ -104,6 +148,8 @@ export function buildCustomerOrderSpec(
     jerseyStyle: order.jerseyStyle ?? null,
     jerseyMaterial: material,
     colors: design?.colors ?? null,
+    namePlacement: resolveNamePlacement(order),
+    namePlacementLabel: namePlacementLabel(order),
     designs: (design?.designs?.length
       ? design.designs
       : order.approvedDesignUrl

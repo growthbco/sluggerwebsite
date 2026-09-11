@@ -7,7 +7,7 @@ import Image from "next/image";
 import { upload } from "@vercel/blob/client";
 
 type Mismatch = {
-  kind: "missing" | "extra" | "wrong_size" | "wrong_number" | "name_typo";
+  kind: "missing" | "extra" | "wrong_size" | "wrong_number" | "name_typo" | "wrong_name_placement" | "unexpected_name" | "unverified_name_placement";
   roster?: { name?: string; number?: string; size?: string };
   printed?: { name?: string; number?: string; size?: string };
   detail: string;
@@ -43,6 +43,9 @@ const KIND_LABEL: Record<Mismatch["kind"], string> = {
   wrong_size: "Wrong size",
   wrong_number: "Wrong number",
   name_typo: "Name typo",
+  wrong_name_placement: "Name on wrong side",
+  unexpected_name: "Unexpected printed name",
+  unverified_name_placement: "Name placement needs review",
 };
 
 export function PrintFileQA({ token, basePath, group, rosterCount, roster = [], addonCount = 0, addonRoster = [], initialPrintFileUrls, initialResult }: Props) {

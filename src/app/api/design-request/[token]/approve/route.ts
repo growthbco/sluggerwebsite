@@ -5,7 +5,7 @@ import { getByStatusToken, approveDesign } from "@/lib/design-requests";
 import { provisionTeamOrderForApprovedDesign } from "@/lib/team-orders";
 import { generateAssetSheets, hasAssetSheets } from "@/lib/design-lab-assets";
 import { postDesignThreadUpdate } from "@/lib/discord";
-import { setThreadStageTag } from "@/lib/discord-bot";
+import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
 
 export const runtime = "nodejs";
 
@@ -71,7 +71,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       imageUrl: approvedUrls[0],
       username: "Slugger Design Requests",
     });
-    await setThreadStageTag(request.discordThreadId, "✅ Approved");
+    scheduleDiscordThreadSummaryRefresh(request.discordThreadId);
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("approveDesign failed:", e);

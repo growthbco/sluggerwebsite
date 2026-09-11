@@ -16,7 +16,8 @@ import { emailTeamOrderInvoice } from "@/lib/email";
 import { getStripe } from "@/lib/stripe";
 import { getCustomer } from "@/lib/customers";
 import { smsIfConsented } from "@/lib/sms";
-import { shouldChargeAdditionalTeamOrderShipping } from "@/lib/team-order-shipping";
+import { resolveTeamOrderInvoicePickup, shouldChargeAdditionalTeamOrderShipping } from "@/lib/team-order-shipping";
+import { isTeamOrderDiscordShippingConfirmed } from "@/lib/team-order-discord-shipping";
 import {
   createShippingProtectionPrice,
   estimatedPostageFromChargedShipping,
@@ -68,6 +69,9 @@ export async function sendTeamOrderInvoice(opts: {
   if (stage === "balance" && !order.depositPaidAt) {
     return { ok: false as const, error: order.rushShipping ? "Rush orders require full payment before production starts." : "Send (and collect) the 50% deposit first.", status: 409 };
   }
+  // Keep checkout wording, address collection, saved order, and the eventual
+  // paid Discord notification aligned with the staff's final delivery choice.
+  order.localPickup = resolveTeamOrderInvoicePickup({ stage, localPickup: order.localPickup, ship: opts.ship });
 
   // Price from the roster; the balance stage reuses the locked-in quote so a
   // late roster edit can't silently change what was already deposited against.
@@ -141,7 +145,6 @@ export async function sendTeamOrderInvoice(opts: {
   const chargeAdditionalShipping = shouldChargeAdditionalTeamOrderShipping({
     rushShipping: order.rushShipping,
     localPickup: order.localPickup,
-    ship: opts.ship,
   });
   const wantShip = stage === "balance" && chargeAdditionalShipping;
   if (wantShip) {
@@ -226,9 +229,9 @@ export async function sendTeamOrderInvoice(opts: {
   try {
     const stripe = getStripe();
     const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://sluggerathletics.com";
-    // Collect the delivery address on the payment page unless we already have
-    // one - it's required for buying the shipping label later.
-    const needsAddress = !order.localPickup && !order.shippingAddress?.line1;
+    // An address-only legacy row may be billing data and lacks a confirmed
+    // recipient. Collect both at Checkout unless shipping was already explicit.
+    const needsAddress = !order.localPickup && !isTeamOrderDiscordShippingConfirmed(order);
     const exempt = order.taxExempt;
     // Each link charges the goods + 7% FL sales tax (skipped when tax-exempt).
     // creditCents is subtracted from the goods (and the tax base) before the
@@ -286,6 +289,7 @@ export async function sendTeamOrderInvoice(opts: {
           stage: linkStage,
           teamOrderId: order.id,
           teamName: order.teamName,
+          deliveryMethod: order.localPickup ? "pickup" : "direct",
           ...(protectionPrice ? {
             shippingProtectionValueCents: String(totalCents),
             shippingProtectionQuotedCents: String(protectionChargeCents),
@@ -320,13 +324,15 @@ export async function sendTeamOrderInvoice(opts: {
       .set({
         ...(stage === "deposit"
           ? { status: "quoted", quotedTotalCents: totalCents, depositCents, invoiceUrl: link.url, fullInvoiceUrl: rushRequiresFullPayment ? link.url : fullLink?.url ?? null }
-          : { balanceInvoiceUrl: link.url, shippingChargedCents: shipCents }),
+          : { balanceInvoiceUrl: link.url, shippingChargedCents: shipCents, localPickup: order.localPickup }),
         invoiceRemindersSent: 0,
         lastInvoiceReminderAt: null,
         updatedAt: new Date(),
       })
       .where(eq(teamOrders.id, order.id));
 
+    const { scheduleDiscordOrderSummaryRefresh } = await import("@/lib/discord-project-summary");
+    scheduleDiscordOrderSummaryRefresh(order.id);
     await deactivateSupersededPaymentLinks(stripe, supersededUrls);
 
     // Defense in depth: never let a team name inject URLs or newlines into the

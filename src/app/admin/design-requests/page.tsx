@@ -10,6 +10,7 @@ import { dbEnabled, getDb } from "@/db";
 import { designRequests, teamOrders } from "@/db/schema";
 import { adminEnabled, canAccess, getAdminSession } from "@/lib/admin-auth";
 import { designNeedsAction } from "@/lib/design-requests";
+import { getDesignRevisionLimit } from "@/lib/design-revision-limits";
 
 export const metadata: Metadata = { title: "Design Requests", robots: { index: false } };
 export const dynamic = "force-dynamic";
@@ -36,6 +37,7 @@ export default async function AdminDesignRequestsPage() {
         contactName: designRequests.contactName,
         contactEmail: designRequests.contactEmail,
         revisionsUsed: designRequests.revisionsUsed,
+        maxRevisions: designRequests.maxRevisions,
         neededBy: designRequests.neededBy,
         lastMessage: sql<{ from?: string; name?: string; at?: string } | null>`${designRequests.messages} -> -1`,
         source: designRequests.source,
@@ -82,6 +84,7 @@ export default async function AdminDesignRequestsPage() {
       contactName: restricted ? "" : design.contactName,
       contactEmail: restricted ? "" : design.contactEmail,
       revisionsUsed: design.revisionsUsed ?? 0,
+      maxRevisions: getDesignRevisionLimit(design.maxRevisions),
       neededBy: design.neededBy?.toISOString() ?? null,
       lastMessage: design.lastMessage
         ? { ...design.lastMessage, name: restricted && design.lastMessage.from === "client" ? "Customer" : design.lastMessage.name }

@@ -28,5 +28,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "The final invoice already went out - shipping is locked for this order." }, { status: 409 });
   }
   await db.update(teamOrders).set({ localPickup: body.pickup, updatedAt: new Date() }).where(eq(teamOrders.id, body.teamOrderId));
+  const { scheduleDiscordOrderSummaryRefresh } = await import("@/lib/discord-project-summary");
+  scheduleDiscordOrderSummaryRefresh(body.teamOrderId);
   return NextResponse.json({ ok: true });
 }

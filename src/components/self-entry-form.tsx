@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 import { approvedDesignsNeedPlayerChoice, formatSize, isOneSizeField, missingCheerSizeLabels, sizeFieldsForItems } from "@/lib/order-items";
+import { namePlacementInstructions, namePlacementLabel, resolveNamePlacement, type NamePlacement } from "@/lib/name-placement";
 
-export function SelfEntryForm({ token, items, sport, designs = [], requiresNames = true }: { token: string; items: string[]; sport?: string | null; designs?: { label: string; image: string; sku?: string | null }[]; requiresNames?: boolean }) {
+export function SelfEntryForm({ token, items, sport, designs = [], requiresNames = true, namePlacement }: { token: string; items: string[]; sport?: string | null; designs?: { label: string; image: string; sku?: string | null }[]; requiresNames?: boolean; namePlacement?: NamePlacement | null }) {
+  const needsNames = resolveNamePlacement({ requiresNames, namePlacement }) !== "none";
   const [name, setName] = useState("");
   const [number, setNumber] = useState("");
   const [sizes, setSizes] = useState<Record<string, string>>({});
@@ -86,10 +88,14 @@ export function SelfEntryForm({ token, items, sport, designs = [], requiresNames
           </div>
         </div>
       )}
-      {requiresNames && (
+      <div className="border border-line bg-steel p-3">
+        <p className="display text-sm text-foreground">Name placement: {namePlacementLabel({ requiresNames, namePlacement })}</p>
+        <p className="mt-1 text-sm text-muted">{namePlacementInstructions({ requiresNames, namePlacement })}</p>
+      </div>
+      {needsNames && (
         <div>
-          <label className="display text-sm text-foreground">Your Name <span className="text-muted normal-case">(optional - prints in CAPS if given)</span></label>
-          <input className={`mt-2 ${inputCls}`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Last name, or leave blank for no name" />
+          <label htmlFor="roster-print-name" className="display text-sm text-foreground">Name or nickname to print <span className="text-muted normal-case">(optional - prints in CAPS if given)</span></label>
+          <input id="roster-print-name" className={`mt-2 ${inputCls}`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Enter a name or nickname, or leave blank for no name" maxLength={60} />
         </div>
       )}
       <div>
