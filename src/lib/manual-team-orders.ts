@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { teamOrders } from "@/db/schema";
-import { createTeamOrder } from "@/lib/team-orders";
+import { createTeamOrder, getById, getRoster } from "@/lib/team-orders";
 import { buildDeliveryTimeline } from "@/lib/delivery-timeline";
 import { emailOrderTimelineConfirmation } from "@/lib/email";
 
@@ -10,6 +10,9 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 export const manualTeamOrderSchema = z
   .object({
+    reorderId: z.uuid().optional(),
+    confirmReorder: z.boolean().optional(),
+    copyRoster: z.boolean().optional(),
     teamName: z.string().trim().min(1, "Team name is required."),
     contactName: z.string().trim().min(1, "Contact name is required."),
     contactEmail: z.string().trim().email("Enter a valid contact email."),
@@ -48,7 +51,7 @@ function calendarDate(value: string): Date {
   return new Date(`${value}T12:00:00-04:00`);
 }
 
-export async function createManualTeamOrder(raw: unknown) {
+export async function createManualTeamOrder(raw: unknown, actor = "Staff") {
   const parsed = manualTeamOrderSchema.safeParse(raw);
   if (!parsed.success) {
     return {
@@ -59,7 +62,20 @@ export async function createManualTeamOrder(raw: unknown) {
   }
 
   const input = parsed.data;
+  const source=input.reorderId?await getById(input.reorderId):null;
+  if(input.reorderId && (!source || !input.confirmReorder || source.status==="cancelled" ||
+     source.contactEmail.trim().toLowerCase()!==input.contactEmail.trim().toLowerCase())) {
+    return {ok:false as const,fieldErrors:{},error:"Confirm a current order for the same customer before reordering."};
+  }
+  const roster=source && input.copyRoster ? await getRoster(source.id) : [];
   const created = await createTeamOrder({
+    ...(source && {
+      jerseyStyle:source.jerseyStyle??undefined, jerseyMaterial:source.jerseyMaterial??undefined,
+      requiresNames:source.requiresNames, namePlacement:source.namePlacement??undefined,
+      designRequestId:source.designRequestId??undefined,
+      reorder:{reference:source.reference,actor,roster,approvedDesignUrl:source.approvedDesignUrl,
+        instructions:input.specialInstructions, localPickup:input.localPickup}
+    }),
     teamName: input.teamName,
     contactName: input.contactName,
     contactEmail: input.contactEmail,
@@ -77,7 +93,7 @@ export async function createManualTeamOrder(raw: unknown) {
     },
   });
 
-  await getDb()
+  if (!source) await getDb()
     .update(teamOrders)
     .set({
       status: "in_production",

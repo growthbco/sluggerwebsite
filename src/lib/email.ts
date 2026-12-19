@@ -482,7 +482,7 @@ export async function emailInvoiceReminder(args: {
   payUrl: string;
   isFinal: boolean;
 }): Promise<boolean> {
-  const money = `$${(args.dueCents / 100).toFixed(2)}`;
+  // The payment link reflects any applied credit, freight and tax.
   const isDeposit = args.stage === "deposit";
   const isFull = args.stage === "full";
   return sendEmail({
@@ -490,17 +490,17 @@ export async function emailInvoiceReminder(args: {
     subject: isFull
       ? `Reminder: full payment starts your Rush order (${args.reference})`
       : isDeposit
-      ? `Reminder: your ${money} deposit starts production (${args.reference})`
-      : `Reminder: ${money} balance due on your ${args.teamName} order (${args.reference})`,
+      ? `Reminder: your deposit starts production (${args.reference})`
+      : `Reminder: balance due on your ${args.teamName} order (${args.reference})`,
     html: brandedEmail({
       preheader: isFull ? `Your Rush order is on hold until full payment lands.` : isDeposit ? `Your order is on hold until the deposit lands.` : `Pay the balance so we can ship the moment it's ready.`,
       heading: `${args.isFinal ? "Last reminder" : "Friendly reminder"}, ${esc(args.teamName)}!`,
       intro: `Order reference: <strong>${esc(args.reference)}</strong>`,
       bodyHtml: isFull
-        ? `<p style="margin:0;">Your Rush order is priced and ready, but accelerated production does not start until the required <strong>${money} full payment</strong> comes in. Direct shipping is included, and there will be no later balance to collect. Questions? Just reply.</p>`
+        ? `<p style="margin:0;">Your Rush order is priced and ready, but accelerated production does not start until the required <strong>full payment</strong> comes in. Direct shipping is included, and there will be no later balance to collect. Questions? Just reply.</p>`
         : isDeposit
-        ? `<p style="margin:0;">Your team order is priced and ready, but production doesn't start until the <strong>${money} deposit</strong> comes in. Pay below and we get to work the same day. Roster changes or questions? Just reply.</p>`
-        : `<p style="margin:0;">Your gear is in production and the remaining <strong>${money}</strong> is due before it ships. Settling it now means zero delay when your order is ready. Questions? Just reply.</p>`,
+        ? `<p style="margin:0;">Your team order is priced and ready, but production doesn't start until the <strong>deposit</strong> comes in. Pay below and we get to work the same day. Roster changes or questions? Just reply.</p>`
+        : `<p style="margin:0;">Your gear is in production and the remaining <strong>balance</strong> is due before it ships. Settling it now means zero delay when your order is ready. Questions? Just reply.</p>`,
       ctaText: isFull ? "Pay Rush order in full" : isDeposit ? "Pay your deposit" : "Pay the balance",
       ctaUrl: args.payUrl,
     }),
