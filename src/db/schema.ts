@@ -1305,3 +1305,27 @@ export const designerInvoices = pgTable(
     index("designer_invoices_status_idx").on(t.status),
   ],
 );
+
+export const crmActivity = pgTable("crm_activity", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  email: text("email").notNull(),
+  actor: text("actor").notNull(),
+  action: text("action").notNull(),
+  detail: jsonb("detail").notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [index("crm_activity_email_at").on(t.email, t.createdAt)]).enableRLS();
+
+export const crmCosts = pgTable("crm_costs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  kind: text("kind").notNull(),
+  recordId: uuid("record_id").notNull(),
+  production: integer("production").notNull(),
+  shipping: integer("shipping").notNull(),
+  other: integer("other").notNull(),
+  revision: uuid("revision").defaultRandom().notNull(),
+}, t => [uniqueIndex("crm_costs_record").on(t.kind, t.recordId)]).enableRLS();
+
+export const crmReminderClaims = pgTable("crm_reminder_claims", {
+  key: text("key").primaryKey(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}).enableRLS();
