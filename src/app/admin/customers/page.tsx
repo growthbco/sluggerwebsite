@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { AdminPageHeader } from "@/components/admin-page-header";
 import { redirect } from "next/navigation";
 import { dbEnabled, getDb } from "@/db";
-import { customers, teamOrders, designRequests, teamOrderAddons } from "@/db/schema";
+import { customers, teamOrders, designRequests, teamOrderAddons, orders as shopOrders, customInvoices } from "@/db/schema";
 import { adminEnabled, getAdminSession, canAccess } from "@/lib/admin-auth";
 import { AdminCustomersList, type CustomerRow } from "@/components/admin-customers-list";
 
@@ -24,7 +24,7 @@ export default async function AdminCustomersPage() {
   // Full-row selects here pulled every order's print-file JSON + every design's
   // message thread / proof arrays on each load, which is heavy egress for a page
   // that just needs contacts + spend.
-  const [orders, designs, custs, addons] = await Promise.all([
+  const [orders, designs, custs, addons, shop, bills] = await Promise.all([
     db
       .select({
         id: teamOrders.id,
@@ -33,6 +33,7 @@ export default async function AdminCustomersPage() {
         contactPhone: teamOrders.contactPhone,
         invoicePaidAt: teamOrders.invoicePaidAt,
         quotedTotalCents: teamOrders.quotedTotalCents,
+        freight: teamOrders.shippingChargedCents,
         depositPaidAt: teamOrders.depositPaidAt,
         depositCents: teamOrders.depositCents,
         updatedAt: teamOrders.updatedAt,
@@ -70,6 +71,11 @@ export default async function AdminCustomersPage() {
         totalCents: teamOrderAddons.totalCents,
       })
       .from(teamOrderAddons),
+    db.select({ email:shopOrders.customerEmail, name:shopOrders.customerName, phone:shopOrders.customerPhone,
+      subtotal:shopOrders.subtotalCents, freight:shopOrders.shippingCents, raised:shopOrders.fundraiseCents,
+      status:shopOrders.status, at:shopOrders.createdAt }).from(shopOrders),
+    db.select({ email:customInvoices.customerEmail,name:customInvoices.customerName, status:customInvoices.status,
+      total:customInvoices.totalCents,tax:customInvoices.taxCents,at:customInvoices.createdAt }).from(customInvoices),
   ]);
   const paidAddonsByOrder = new Map<string, number>();
   for (const a of addons) {
@@ -88,6 +94,7 @@ export default async function AdminCustomersPage() {
         name,
         phone: null,
         orders: 0,
+        invoices: 0,
         designs: 0,
         spendCents: 0,
         lastActivity: "",
@@ -107,7 +114,7 @@ export default async function AdminCustomersPage() {
     const a = get(o.contactEmail, o.contactName, o.contactPhone);
     if (!a) continue;
     a.orders += 1;
-    if (o.invoicePaidAt) a.spendCents += o.quotedTotalCents ?? 0;
+    if (o.invoicePaidAt) a.spendCents += (o.quotedTotalCents ?? 0) + (o.freight ?? 0);
     else if (o.depositPaidAt) a.spendCents += o.depositCents ?? Math.round((o.quotedTotalCents ?? 0) / 2);
     a.spendCents += paidAddonsByOrder.get(o.id) ?? 0;
     const t = (o.updatedAt ?? o.createdAt).getTime();
@@ -124,8 +131,24 @@ export default async function AdminCustomersPage() {
     if (t > a._last) a._last = t;
     if (t > a._latestDesign) { a._latestDesign = t; a.latestDesignId = d.id; }
   }
+  for (const o of shop) {
+    const a=get(o.email,o.name ?? "",o.phone);
+    if (!a) continue;
+    a.orders++;
+    a._last=Math.max(a._last,+o.at);
+    if (["paid","fulfilled"].includes(o.status)) a.spendCents+=o.subtotal+o.freight-o.raised;
+  }
+  for (const b of bills) {
+    const a=get(b.email,b.name,null);
+    if (!a) continue;
+    a.invoices++;
+    a._last=Math.max(a._last,+b.at);
+    if (b.status==="paid") a.spendCents+=b.total-b.tax;
+  }
   for (const c of custs) {
     const a = get(c.email, c.name ?? "", c.phone);
+    if (a && c.name) a.name=c.name;
+    if (a && c.phone) a.phone=c.phone;
     if (a && c.updatedAt && c.updatedAt.getTime() > a._last) a._last = c.updatedAt.getTime();
   }
 
@@ -136,6 +159,7 @@ export default async function AdminCustomersPage() {
       name: row.name,
       phone: row.phone,
       orders: row.orders,
+      invoices: row.invoices,
       designs: row.designs,
       spendCents: row.spendCents,
       lastActivity: new Date(row._last).toISOString(),
@@ -172,7 +196,7 @@ export default async function AdminCustomersPage() {
         {[
           { label: "Customers who ordered", value: buyers.toLocaleString(), detail: `${repeatBuyers} repeat buyers`, tone: "text-green-300" },
           { label: "Design leads", value: designLeads.toLocaleString(), detail: "No order yet", tone: "text-sky-300" },
-          { label: "Recorded customer value", value: `$${(recordedSpendCents / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}`, detail: "Payments captured here", tone: "text-brand" },
+          { label: "Recorded customer value", value: `$${(recordedSpendCents / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}`, detail: "Estimated pre-tax sales", tone: "text-brand" },
           { label: "Referral credits", value: money(totalCreditCents), detail: `${referred.length} tracked referrals`, tone: "text-violet-300" },
         ].map((item) => (
           <div key={item.label} className="rounded-xl border border-line bg-steel p-4">
