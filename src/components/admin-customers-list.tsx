@@ -1,5 +1,7 @@
 "use client";
 
+import { AdminCustomerEditor } from "@/components/admin-customer-editor";
+import { CustomerProfile } from "@/components/customer-profile";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
@@ -8,6 +10,7 @@ export type CustomerRow = {
   name: string;
   phone: string | null;
   orders: number;
+  invoices: number;
   designs: number;
   spendCents: number;
   lastActivity: string;
@@ -46,7 +49,8 @@ export function AdminCustomersList({ rows }: { rows: CustomerRow[] }) {
       if (segment === "buyers" && row.orders === 0) return false;
       if (segment === "repeat" && row.orders < 2) return false;
       if (segment === "leads" && (row.orders > 0 || row.designs === 0)) return false;
-      return !q || `${row.name} ${row.email} ${row.phone ?? ""}`.toLowerCase().includes(q);
+      const digits=q.replace(/\D/g,"");
+      return !q || `${row.name} ${row.email} ${row.phone ?? ""}`.toLowerCase().includes(q) || (digits.length>=4 && (row.phone ?? "").replace(/\D/g,"").includes(digits));
     });
     next.sort((a, b) => {
       if (sort === "value") return b.spendCents - a.spendCents;
@@ -135,17 +139,20 @@ export function AdminCustomersList({ rows }: { rows: CustomerRow[] }) {
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   {row.orders > 0 && <span className="rounded-full border border-green-400/30 bg-green-500/[0.06] px-2 py-1 text-green-300">{row.orders} order{row.orders === 1 ? "" : "s"}</span>}
                   {row.designs > 0 && <span className="rounded-full border border-sky-400/30 bg-sky-500/[0.06] px-2 py-1 text-sky-300">{row.designs} design{row.designs === 1 ? "" : "s"}</span>}
-                  {row.orders === 0 && row.designs === 0 && <span className="rounded-full border border-line px-2 py-1 text-muted">Portal only</span>}
+                  {row.invoices>0 && <span className="rounded-full border border-line px-2 py-1 text-muted">{row.invoices} invoice{row.invoices===1?"":"s"}</span>}
+                  {row.orders === 0 && row.designs === 0 && row.invoices===0 && <span className="rounded-full border border-line px-2 py-1 text-muted">Portal only</span>}
                 </div>
 
                 <div>
                   <p className={`display text-base tabular-nums ${row.spendCents > 0 ? "text-brand" : "text-muted"}`}>{row.spendCents > 0 ? money(row.spendCents) : "—"}</p>
-                  <p className="text-[10px] text-muted">payments recorded</p>
+                  <p className="text-[10px] text-muted">estimated pre-tax sales</p>
                 </div>
 
                 <div className="min-w-0">
                   <p className="text-xs text-muted">Active {fmtDate(row.lastActivity)}</p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
+                    <CustomerProfile email={row.email} />
+                    <AdminCustomerEditor email={row.email} onSaved={next => { if (search.trim()) setSearch(next); }} />
                     {row.phone && (
                       <Link href={`/admin/texts?to=${encodeURIComponent(row.phone)}&name=${encodeURIComponent(row.name)}`} className="rounded-md border border-brand/50 px-2.5 py-1.5 text-xs display text-brand hover:bg-brand/10">Text</Link>
                     )}
