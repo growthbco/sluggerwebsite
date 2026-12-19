@@ -1,46 +1,25 @@
-import { NextResponse } from "next/server";
 import { readPortalToken } from "@/lib/portal";
-import { updateContact } from "@/lib/customers";
 import { getDb } from "@/db";
-import { teamOrders } from "@/db/schema";
-import { sql, and, isNull, ne } from "drizzle-orm";
+import { changes, saveCustomer } from "@/lib/admin-customer-edit";
 
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
-  const token = typeof body?.token === "string" ? body.token : "";
-  const email = readPortalToken(token);
-  if (!email) return NextResponse.json({ error: "Your session expired. Request a fresh link." }, { status: 401 });
-
-  const name = typeof body?.name === "string" ? body.name.trim().slice(0, 120) : "";
-  const phone = typeof body?.phone === "string" ? body.phone.trim().slice(0, 40) : "";
-  const a = body?.address && typeof body.address === "object" ? body.address : null;
-  const address = a
-    ? {
-        line1: String(a.line1 ?? "").trim().slice(0, 120),
-        line2: String(a.line2 ?? "").trim().slice(0, 120),
-        city: String(a.city ?? "").trim().slice(0, 80),
-        state: String(a.state ?? "").trim().slice(0, 40),
-        postalCode: String(a.postalCode ?? "").trim().slice(0, 20),
-        country: "US",
-      }
-    : null;
-  const hasAddress = Boolean(address?.line1 && address?.city && address?.state && address?.postalCode);
-
-  if (!name && !phone && !hasAddress) return NextResponse.json({ error: "Nothing to update." }, { status: 400 });
-
-  if (name || phone) await updateContact(email, { name, phone });
-
-  if (hasAddress) {
-    // Apply the new address to every in-progress order (not shipped, not
-    // cancelled) so they go to the right place. Shipping is re-quoted from the
-    // zip on the final invoice, so a mid-flight change is safe.
-    await getDb()
-      .update(teamOrders)
-      .set({ shippingAddress: address, updatedAt: new Date() })
-      .where(and(sql`lower(${teamOrders.contactEmail}) = ${email}`, isNull(teamOrders.shippedAt), ne(teamOrders.status, "cancelled")));
-  }
-
-  return NextResponse.json({ ok: true });
+  const original = readPortalToken(typeof body?.token === "string" ? body.token : "");
+  if (!original) return Response.json({ error: "Request a fresh portal link." }, { status: 401 });
+  if (!body.version) return Response.json({ error: "Refresh the Address page before saving." }, { status: 409 });
+  // Whitelist portal fields. The signed link alone determines whose records can change.
+  const parsed = changes.safeParse({
+    original, version: body.version,
+    ...(body.name !== undefined && { name: body.name }),
+    ...(body.phone !== undefined && { phone: body.phone }),
+    ...(body.shipping !== undefined && { shipping: body.shipping }),
+  });
+  if (!parsed.success) return Response.json({ error: "Make a change and check the phone, two-letter state and ZIP code." }, {status:400});
+  const statement = saveCustomer(parsed.data, false);
+  if (!statement) return Response.json({error:"Invalid change."}, {status:403});
+  const {rows} = await getDb().execute<{result:string}>(statement);
+  if (rows[0]?.result !== "ok") return Response.json({error:"The order changed or shipping is locked. Refresh and check your order."}, {status:409});
+  return Response.json({ok:true});
 }
