@@ -1,3 +1,4 @@
+import { AdminCustomerEditor } from "@/components/admin-customer-editor";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -104,6 +105,7 @@ export default async function AdminOrderDetail({ params }: { params: Promise<{ i
           <Field label="Email">{o.customerEmail ? <a href={`mailto:${o.customerEmail}`} className="text-brand hover:underline break-all">{o.customerEmail}</a> : "-"}</Field>
           <Field label="Source">{o.source ?? "unknown (pre-tracking)"}</Field>
         </dl>
+        {o.customerEmail && <div className="mt-4"><AdminCustomerEditor email={o.customerEmail} orderId={o.id} /></div>}
         {o.customerNote && <p className="mt-3 text-sm text-muted border-l-2 border-brand/60 pl-3">{o.customerNote}</p>}
         {team?.token && (
           <p className="mt-3 text-sm"><a href={`/store/${team.token}`} target="_blank" rel="noopener noreferrer" className="text-brand hover:underline">Open team store </a></p>
