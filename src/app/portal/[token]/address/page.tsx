@@ -1,3 +1,5 @@
+import { getDb } from "@/db";
+import { readCustomer, type CustomerSnapshot } from "@/lib/admin-customer-edit";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { readPortalToken, getCustomerOrdersCached } from "@/lib/portal";
@@ -19,10 +21,12 @@ export default async function PortalAddressPage({ params }: { params: Promise<{ 
     );
   }
   const data = await getCustomerOrdersCached(email);
+  const { rows: [current] } = await getDb().execute<CustomerSnapshot>(readCustomer(email));
+  if (!current) return <p>Unable to load your contact information.</p>;
   return (
     <div className="space-y-6">
       <h2 className="display text-2xl text-foreground">Shipping &amp; contact</h2>
-      <ContactCard token={token} name={data.profile.name} phone={data.profile.phone} address={data.shippingAddress} />
+      <ContactCard key={current.version} version={current.version} destinations={current.destinations} token={token} name={data.profile.name} phone={data.profile.phone} address={data.shippingAddress} />
     </div>
   );
 }
