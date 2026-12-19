@@ -22,6 +22,9 @@ export async function createManualOrderAction(
   let result;
   try {
     result = await createManualTeamOrder({
+      reorderId: formData.get("reorderId") || undefined,
+      copyRoster: formData.get("copyRoster")==="on",
+      confirmReorder: formData.get("confirmReorder")==="on",
       teamName: String(formData.get("teamName") ?? ""),
       contactName: String(formData.get("contactName") ?? ""),
       contactEmail: String(formData.get("contactEmail") ?? ""),
@@ -36,7 +39,7 @@ export async function createManualOrderAction(
       customerDatePromised: formData.get("customerDatePromised") === "yes",
       promisedInHandDate: String(formData.get("promisedInHandDate") ?? ""),
       priorityFeeCents: Number.isFinite(priorityDollars) ? Math.round(priorityDollars * 100) : 0,
-    });
+    }, gate.session.name);
   } catch (error) {
     console.error("Manual order action failed:", error);
     return { error: "Could not create the manual order." };
