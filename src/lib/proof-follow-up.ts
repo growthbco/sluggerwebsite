@@ -1,7 +1,7 @@
 import type { FollowUpCandidate } from "@/lib/follow-ups";
 import { MAX_FOLLOW_UPS, recordFollowUp } from "@/lib/follow-ups";
 import { emailProofFollowUp } from "@/lib/email";
-import { sendFollowUpSms } from "@/lib/sms";
+import { smsIfConsented } from "@/lib/sms";
 import { postDesignThreadUpdate } from "@/lib/discord";
 
 function proofText(first: string, team: string, url: string, round: number): string {
@@ -27,7 +27,7 @@ export async function sendProofFollowUp(
   const first = (candidate.contactName || "").trim().split(/\s+/)[0] || "there";
 
   const [textSent, emailSent] = await Promise.all([
-    sendFollowUpSms({ phone: candidate.contactPhone, body: proofText(first, candidate.teamName, statusUrl, round) }),
+    smsIfConsented({ optInAt:candidate.smsOptInAt, phone: candidate.contactPhone, body: proofText(first, candidate.teamName, statusUrl, round) }),
     emailProofFollowUp({
       to: candidate.contactEmail,
       teamName: candidate.teamName,

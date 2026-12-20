@@ -1,3 +1,5 @@
+import { paused } from "@/lib/customer-crm";
+import type { InvoiceReminderCandidate, FollowUpCandidate } from "@/lib/follow-ups";
 import { NextResponse } from "next/server";
 import { healMissingSheets } from "@/lib/design-lab-assets";
 import { dbEnabled } from "@/db";
@@ -37,6 +39,41 @@ import { ensureTeamOrderDiscordThread } from "@/lib/team-orders";
 import { syncOutstandingDeliveries } from "@/lib/delivery-recording";
 
 export const runtime = "nodejs";
+
+// A unique claim per proof batch or payment link and round makes overlapping
+// cron runs safe. On ambiguous provider failures a human reviews before retry.
+async function claim(c:InvoiceReminderCandidate|FollowUpCandidate, round:number, dry:boolean) {
+  const email=c.contactEmail.trim().toLowerCase();
+  const pending="stage" in c
+    ? sql`SELECT id FROM team_orders WHERE id=${c.id} AND archived_at IS NULL
+        AND invoice_paid_at IS NULL AND status NOT IN ('cancelled','shipped')
+        AND invoice_reminders_sent=${round-1} AND contact_email=${c.contactEmail}
+        AND contact_phone IS NOT DISTINCT FROM ${c.contactPhone}
+        AND date_trunc('milliseconds',sms_opt_in_at) IS NOT DISTINCT FROM ${c.smsOptInAt?.toISOString()??null}::timestamptz
+        AND ${c.stage==="balance" ? sql`deposit_paid_at IS NOT NULL AND balance_invoice_url=${c.payUrl}` :
+          sql`deposit_paid_at IS NULL AND invoice_url=${c.payUrl}`}`
+    : sql`SELECT id FROM design_requests WHERE id=${c.id} AND status='proof_sent' AND archived_at IS NULL
+        AND follow_ups_sent=${round-1} AND contact_email=${c.contactEmail}
+        AND contact_phone IS NOT DISTINCT FROM ${c.contactPhone}
+        AND date_trunc('milliseconds',sms_opt_in_at) IS NOT DISTINCT FROM ${c.smsOptInAt?.toISOString()??null}::timestamptz
+        AND date_trunc('milliseconds',proof_sent_at)=${c.proofSentAt.toISOString()}::timestamptz
+        AND (follow_up_snoozed_until IS NULL OR follow_up_snoozed_until<=now())
+        AND NOT EXISTS(SELECT 1 FROM team_orders WHERE design_request_id=${c.id} AND
+          (deposit_paid_at IS NOT NULL OR invoice_paid_at IS NOT NULL OR status IN ('paid','in_production','shipped')))`;
+  const identity="stage" in c?c.stage+c.payUrl:c.proofSentAt.toISOString();
+  const key=sql`${c.id+"-"+round+"-"} || hashtextextended(${identity},0)::text`;
+  const guard=sql`SELECT ${key} AS key WHERE NOT ${paused(email)} AND EXISTS (${pending})`;
+  const result=await getDb().execute<{key:string}>(dry
+    ?sql`SELECT * FROM (${guard}) probe WHERE NOT EXISTS(SELECT 1 FROM crm_reminder_claims WHERE key=probe.key)`
+    :sql`INSERT INTO crm_reminder_claims(key) ${guard} ON CONFLICT DO NOTHING RETURNING key`);
+  return result.rows[0]?.key;
+}
+async function finished(c:InvoiceReminderCandidate|FollowUpCandidate,round:number,key:string,sent:boolean) {
+  await getDb().execute(sql`WITH retry AS (DELETE FROM crm_reminder_claims WHERE key=${key} AND NOT ${sent})
+    INSERT INTO crm_activity(email,actor,action,detail)
+    VALUES (${c.contactEmail.trim().toLowerCase()},'Daily automation',${sent?"Reminder sent":"Reminder failed"},
+      jsonb_build_object('order',${c.reference}::text,'note',${("stage" in c?c.stage:"proof")+" · round "+round}::text))`);
+}
 export const dynamic = "force-dynamic";
 
 // Daily Vercel Cron (see vercel.json). Sends proof reminders on days 2, 5,
@@ -61,12 +98,15 @@ export async function GET(req: Request) {
   const results: { reference: string; team: string; round: number; sent?: boolean }[] = [];
   for (const c of candidates) {
     const round = c.followUpsSent + 1;
+    const key=await claim(c,round,dryRun);
+    if(!key) continue;
     if (dryRun) {
       results.push({ reference: c.reference, team: c.teamName, round });
       continue;
     }
     try {
       const sent = await sendProofFollowUp(c, round);
+      await finished(c,round,key,sent.sent);
       results.push({ reference: c.reference, team: c.teamName, round, sent: sent.sent });
     } catch (e) {
       console.error(`Follow-up failed for ${c.reference}:`, e);
@@ -77,6 +117,7 @@ export async function GET(req: Request) {
   const closeoutCandidates = await findProofCloseoutCandidates();
   const closeoutResults: { reference: string; team: string; archived?: boolean; reason?: string }[] = [];
   for (const candidate of closeoutCandidates) {
+    if ((await getDb().execute(sql`SELECT 1 WHERE ${paused(candidate.contactEmail.trim().toLowerCase())}`)).rows.length) continue;
     if (dryRun) {
       closeoutResults.push({ reference: candidate.reference, team: candidate.teamName });
       continue;
@@ -100,6 +141,8 @@ export async function GET(req: Request) {
   const invoiceResults: { reference: string; team: string; stage: string; round: number; sent?: boolean }[] = [];
   for (const c of invoiceCandidates) {
     const round = c.remindersSent + 1;
+    const key=await claim(c,round,dryRun);
+    if(!key) continue;
     if (dryRun) {
       invoiceResults.push({ reference: c.reference, team: c.teamName, stage: c.stage, round });
       continue;
@@ -116,11 +159,12 @@ export async function GET(req: Request) {
       });
       if (sent) {
         await recordInvoiceReminder(c.id);
-        await sendFollowUpSms({
-          phone: c.contactPhone,
+        await smsIfConsented({
+          optInAt:c.smsOptInAt, phone: c.contactPhone,
           body: `Slugger Athletics reminder: the ${c.stage === "full" ? "required full payment for your Rush order" : c.stage === "deposit" ? "50% deposit" : "final balance"} for ${c.teamName} (${c.reference}) is still unpaid. Pay here: ${c.payUrl}\nReply STOP to opt out.`,
         });
       }
+      await finished(c,round,key,sent);
       invoiceResults.push({ reference: c.reference, team: c.teamName, stage: c.stage, round, sent });
     } catch (e) {
       console.error(`Invoice reminder failed for ${c.reference}:`, e);

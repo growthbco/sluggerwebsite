@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await createManualTeamOrder(body);
+    const result = await createManualTeamOrder(body,gate.session.name);
     if (!result.ok) return NextResponse.json(result, { status: 400 });
     return NextResponse.json(result, { status: 201 });
   } catch (error) {

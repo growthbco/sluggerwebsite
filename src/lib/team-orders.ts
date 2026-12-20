@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, and, ne, asc, isNull, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { teamOrders, teamOrderRoster, designRequests } from "@/db/schema";
+import { teamOrders, teamOrderRoster, designRequests, crmActivity } from "@/db/schema";
 import {
   notDesignerMade,
   defaultRequiresNames,
@@ -34,6 +34,8 @@ export type JerseyLine = {
 };
 
 export type NewTeamOrder = {
+  reorder?: { reference:string; actor:string; roster:(typeof teamOrderRoster.$inferSelect)[];
+    approvedDesignUrl:string|null; instructions:string; localPickup:boolean };
   teamName: string;
   contactName: string;
   contactEmail: string;
@@ -179,11 +181,16 @@ export async function createTeamOrder(input: NewTeamOrder) {
   const manageToken = randomUUID().replace(/-/g, "");
   const reference = ref();
 
-  const [row] = await db
+  const id=randomUUID();
+  const copy=input.reorder;
+  const insert=db
     .insert(teamOrders)
     .values({
-      reference,
-      status: "collecting",
+      id, reference,
+      status: copy ? "in_production" : "collecting",
+      approvedDesignUrl:copy?.approvedDesignUrl,
+      source:copy ? "Reorder "+copy.reference : undefined,
+      specialInstructions:copy?.instructions || undefined,
       teamName: input.teamName,
       contactName: input.contactName,
       contactEmail: input.contactEmail,
@@ -200,7 +207,7 @@ export async function createTeamOrder(input: NewTeamOrder) {
       whiteLabel: input.whiteLabel ?? false,
       discordThreadId: input.discordThreadId,
       rushShipping: input.rushShipping ?? false,
-      localPickup: input.localPickup ?? false,
+      localPickup: copy?.localPickup ?? input.localPickup ?? false,
       manualEntryAt: input.manualTimeline ? new Date() : undefined,
       timelineStartAt: input.manualTimeline?.startAt,
       turnaroundTier: input.manualTimeline?.tier,
@@ -213,11 +220,22 @@ export async function createTeamOrder(input: NewTeamOrder) {
       smsOptInAt: input.smsOptIn ? new Date() : undefined,
       selfEntryToken,
       manageToken,
-      selfEntryOpen: true,
+      selfEntryOpen: !copy,
     })
     .returning();
 
-  return { id: row.id, reference, selfEntryToken, manageToken };
+  if(copy){
+    const event=db.insert(crmActivity).values({email:input.contactEmail.trim().toLowerCase(),actor:copy.actor,
+      action:"Reorder created",detail:{order:reference,note:"Copied "+copy.reference+" · "+copy.roster.length+" roster rows"}});
+    if(copy.roster.length){
+      const rows=db.insert(teamOrderRoster).values(copy.roster.map(r=>({
+        teamOrderId:id,playerName:r.playerName,playerNumber:r.playerNumber,size:r.size,sizes:r.sizes,
+        style:r.style,notes:r.notes,design:r.design,quantity:r.quantity,position:r.position,filledBy:"coach"
+      })));
+      await db.batch([insert,rows,event]);
+    }else await db.batch([insert,event]);
+  }else await insert;
+  return { id, reference, selfEntryToken, manageToken };
 }
 
 /** Compatibility for older clients; do not turn an explicit Front into Back. */

@@ -170,7 +170,7 @@ export async function findInvoiceReminderCandidates(now = new Date()): Promise<I
 
   const due: InvoiceReminderCandidate[] = [];
   for (const o of rows) {
-    if (o.archivedAt || o.invoicePaidAt) continue;
+    if (o.archivedAt || o.invoicePaidAt || o.status==="cancelled" || o.status==="shipped") continue;
     const sent = o.invoiceRemindersSent ?? 0;
     if (sent >= MAX_INVOICE_REMINDERS) continue;
 
@@ -190,7 +190,7 @@ export async function findInvoiceReminderCandidates(now = new Date()): Promise<I
     const deposit = o.depositCents ?? Math.round(total / 2);
     const dueGoods = stage === "full" ? total : stage === "deposit" ? deposit : total - deposit;
     if (dueGoods <= 0) continue;
-    const dueCents = dueGoods + Math.round(dueGoods * 0.07); // + 7% FL tax
+    const dueCents = dueGoods + (o.taxExempt ? 0 : Math.round(dueGoods * 0.07)) + (stage==="balance" ? o.shippingChargedCents ?? 0 : 0);
 
     const since = o.lastInvoiceReminderAt ?? o.updatedAt;
     const waitDays = sent === 0 ? INVOICE_FIRST_AFTER_DAYS : INVOICE_NEXT_AFTER_DAYS;

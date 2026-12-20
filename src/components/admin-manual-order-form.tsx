@@ -14,13 +14,22 @@ function ErrorText({ errors }: { errors?: string[] }) {
   return errors?.[0] ? <p className="mt-1 text-xs text-red-400">{errors[0]}</p> : null;
 }
 
-export function AdminManualOrderForm() {
+type Source={id:string;reference:string;teamName:string;contactName:string;contactEmail:string;contactPhone:string;
+  sport:string;items:string[];localPickup:boolean;players:number;hasArt:boolean};
+export function AdminManualOrderForm({source}:{source?:Source}) {
   const [state, action, pending] = useActionState(createManualOrderAction, INITIAL_STATE);
   const [serviceLevel, setServiceLevel] = useState("standard");
   const [promised, setPromised] = useState(false);
 
   return (
     <form action={action} className="space-y-6">
+      {source && <div className="space-y-3 rounded-lg border border-brand/60 bg-brand/5 p-4">
+        <input type="hidden" name="reorderId" value={source.id}/>
+        <p>Copying {source.reference} · {source.players} roster rows · {source.hasArt?"Original design reference":"No linked artwork"}</p>
+        <p className="text-sm text-muted">Dates, payments, pricing, shipping, print approvals and links start fresh. Saving sends the new timeline to the customer.</p>
+        <label className="block"><input name="copyRoster" type="checkbox" defaultChecked /> Include roster</label>
+        <label className="block"><input name="confirmReorder" type="checkbox" required /> I reviewed the original design, roster and new service level.</label>
+      </div>}
       {state.error ? (
         <div role="alert" className="border border-red-500/50 bg-red-500/10 px-4 py-3 text-sm text-red-300">
           {state.error}
@@ -31,25 +40,25 @@ export function AdminManualOrderForm() {
         <h2 className="display text-xl text-foreground">Customer and order</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <label className="text-sm text-muted">Team name <span className="text-brand">*</span>
-            <input name="teamName" required className={INPUT} />
+            <input name="teamName" defaultValue={source?.teamName} required className={INPUT} />
             <ErrorText errors={state.fieldErrors?.teamName} />
           </label>
           <label className="text-sm text-muted">Contact name <span className="text-brand">*</span>
-            <input name="contactName" required className={INPUT} />
+            <input name="contactName" defaultValue={source?.contactName} required className={INPUT} />
             <ErrorText errors={state.fieldErrors?.contactName} />
           </label>
           <label className="text-sm text-muted">Contact email <span className="text-brand">*</span>
-            <input name="contactEmail" type="email" required className={INPUT} />
+            <input name="contactEmail" defaultValue={source?.contactEmail} readOnly={!!source} type="email" required className={INPUT} />
             <ErrorText errors={state.fieldErrors?.contactEmail} />
           </label>
           <label className="text-sm text-muted">Contact phone
-            <input name="contactPhone" type="tel" className={INPUT} />
+            <input name="contactPhone" defaultValue={source?.contactPhone} type="tel" className={INPUT} />
           </label>
           <label className="text-sm text-muted">Sport
-            <input name="sport" className={INPUT} placeholder="Baseball, softball, cheer…" />
+            <input name="sport" defaultValue={source?.sport} className={INPUT} placeholder="Baseball, softball, cheer…" />
           </label>
           <label className="flex items-center gap-2 self-end border border-line px-3 py-2.5 text-sm text-foreground">
-            <input name="localPickup" type="checkbox" className="accent-brand" />
+            <input name="localPickup" defaultChecked={source?.localPickup} type="checkbox" className="accent-brand" />
             Local pickup in Ocala
           </label>
         </div>
@@ -59,7 +68,7 @@ export function AdminManualOrderForm() {
           <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {ITEM_TYPES.map((item) => (
               <label key={item.key} className="flex items-center gap-2 border border-line px-3 py-2 text-sm text-foreground">
-                <input name="items" value={item.key} type="checkbox" defaultChecked={item.key === "jersey"} className="accent-brand" />
+                <input name="items" value={item.key} type="checkbox" defaultChecked={source?source.items.includes(item.key):item.key === "jersey"} className="accent-brand" />
                 {item.label}
               </label>
             ))}

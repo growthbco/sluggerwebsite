@@ -140,11 +140,15 @@ export async function attributeReferral(email: string, code: string): Promise<st
   const db = getDb();
   const clean = code.trim().toUpperCase();
   if (!clean) return null;
-  const [referrer] = await db.select().from(customers).where(eq(customers.referralCode, clean));
+  const [referrer] = await db.select().from(customers).where(sql`
+    ${customers.referralCode}=${clean} OR ${customers.email} = (
+      SELECT email FROM crm_activity WHERE action='Customer merged' AND detail->>'formerCode'=${clean}
+      ORDER BY created_at DESC LIMIT 1
+    ) ORDER BY (${customers.referralCode}=${clean}) DESC LIMIT 1`);
   if (!referrer) return null;
   const customer = await getOrCreateCustomer(email);
   if (customer.referredByCode || referrer.id === customer.id) return null;
-  await db.update(customers).set({ referredByCode: clean, updatedAt: new Date() }).where(eq(customers.id, customer.id));
+  await db.update(customers).set({ referredByCode: referrer.referralCode, updatedAt: new Date() }).where(eq(customers.id, customer.id));
   return referrer.email;
 }
 
