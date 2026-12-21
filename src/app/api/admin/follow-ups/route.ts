@@ -1,3 +1,4 @@
+import { getContactFollowUps } from "@/lib/contact-follow-ups";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
@@ -8,6 +9,7 @@ import { toE164 } from "@/lib/sms";
 export const runtime = "nodejs";
 
 const OUTCOMES = {
+  callback: { label: "Needs callback", status: "active", needsNext: false },
   no_answer: { label: "No answer", status: "scheduled", needsNext: true },
   voicemail: { label: "Left voicemail", status: "scheduled", needsNext: true },
   spoke_follow_up: { label: "Spoke — follow up", status: "scheduled", needsNext: true },
@@ -37,7 +39,7 @@ export async function POST(req: Request) {
   try { body = await req.json(); } catch {}
   const phone = toE164(body.phone);
   const outcome = body.outcome as Outcome;
-  const config = outcome === "note" ? null : OUTCOMES[outcome];
+  const config = outcome === "note" || !Object.hasOwn(OUTCOMES, outcome) ? null : OUTCOMES[outcome];
   const name = (body.name ?? "").trim().slice(0, 80);
   const note = (body.note ?? "").trim().slice(0, 1200);
   const references = (body.references ?? [])
@@ -48,6 +50,11 @@ export async function POST(req: Request) {
 
   if (!phone) return NextResponse.json({ error: "Valid phone number required." }, { status: 400 });
   if (outcome !== "note" && !config) return NextResponse.json({ error: "Choose a valid outcome." }, { status: 400 });
+  // A caller may update existing queue entries. Only staff can introduce
+  // arbitrary numbers through the call log.
+  if (gate.session.role === "follow_up" && !(await getContactFollowUps()).some(c => c.phone === phone)) {
+    return NextResponse.json({ error: "This number is outside your queue." }, { status: 403 });
+  }
   if (outcome === "note") {
     if (note.length < 2) return NextResponse.json({ error: "Write a short note before saving." }, { status: 400 });
     const now = new Date();
@@ -61,7 +68,7 @@ export async function POST(req: Request) {
         db
           .insert(smsContacts)
           .values({ phone, name: savedName })
-          .onConflictDoUpdate({ target: smsContacts.phone, set: { name: savedName } }),
+          .onConflictDoUpdate({ target: smsContacts.phone, set: { name: smsContacts.name } }),
         db
           .insert(smsMessages)
           .values({
@@ -108,7 +115,7 @@ export async function POST(req: Request) {
     .from(smsContacts)
     .where(eq(smsContacts.phone, phone))
     .limit(1);
-  if (existing?.doNotCallAt && outcome !== "reopen") {
+  if ((existing?.doNotCallAt || existing?.followUpStatus === "do_not_call") && outcome !== "reopen") {
     return NextResponse.json({ error: "This contact is on the do-not-call list." }, { status: 409 });
   }
   if (outcome === "restore" && existing?.followUpStatus !== "archived") {
@@ -118,13 +125,14 @@ export async function POST(req: Request) {
   const now = new Date();
   const state = {
     name: name || fallbackName(phone),
+    callOutcome: outcome === "reopen" ? null : outcome,
     followUpStatus: config.status,
     nextFollowUpAt: config.needsNext ? nextFollowUpAt : null,
     followUpUpdatedAt: now,
     followUpUpdatedBy: gate.session.name,
     ...(outcome === "do_not_call" ? { doNotCallAt: now } : outcome === "reopen" ? { doNotCallAt: null } : {}),
   };
-  const nextLine = nextFollowUpAt
+  const nextLine = config.needsNext && nextFollowUpAt
     ? `\nNext call: ${nextFollowUpAt.toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short" })} ET`
     : "";
   const refLine = references.length ? ` · ${references.join(", ")}` : "";
@@ -135,7 +143,7 @@ export async function POST(req: Request) {
       db
         .insert(smsContacts)
         .values({ phone, ...state })
-        .onConflictDoUpdate({ target: smsContacts.phone, set: state }),
+        .onConflictDoUpdate({ target: smsContacts.phone, set: { ...state, name: smsContacts.name } }),
       db.insert(smsMessages).values({
         phone,
         direction: "note",
