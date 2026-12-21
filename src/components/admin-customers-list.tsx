@@ -3,11 +3,13 @@
 import { AdminCustomerEditor } from "@/components/admin-customer-editor";
 import { CustomerProfile } from "@/components/customer-profile";
 import Link from "next/link";
+import "./workspace-lists.css";
 import { useMemo, useState } from "react";
 
 export type CustomerRow = {
   email: string;
   name: string;
+  team?: string;
   phone: string | null;
   orders: number;
   invoices: number;
@@ -22,6 +24,12 @@ type Segment = "all" | "buyers" | "repeat" | "leads";
 type Sort = "recent" | "value" | "orders" | "name";
 
 const PAGE_SIZE = 50;
+function CustomerAvatar({ row }: { row: CustomerRow }) {
+  const label = row.team || row.name || row.email;
+  const initials = label.trim().split(/\s+/).slice(0,2).map(part => Array.from(part)[0]).join("").toUpperCase();
+  return <span className="ws-avatar" aria-hidden="true" data-tone={["blue","green","gold","rose"][row.email.charCodeAt(0)%4]}>{initials}</span>;
+}
+
 const money = (c: number) => `$${(c / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric" });
@@ -50,7 +58,7 @@ export function AdminCustomersList({ rows }: { rows: CustomerRow[] }) {
       if (segment === "repeat" && row.orders < 2) return false;
       if (segment === "leads" && (row.orders > 0 || row.designs === 0)) return false;
       const digits=q.replace(/\D/g,"");
-      return !q || `${row.name} ${row.email} ${row.phone ?? ""}`.toLowerCase().includes(q) || (digits.length>=4 && (row.phone ?? "").replace(/\D/g,"").includes(digits));
+      return !q || `${row.name} ${row.email} ${row.phone ?? ""} ${row.team ?? ""}`.toLowerCase().includes(q) || (digits.length>=4 && (row.phone ?? "").replace(/\D/g,"").includes(digits));
     });
     next.sort((a, b) => {
       if (sort === "value") return b.spendCents - a.spendCents;
@@ -66,32 +74,21 @@ export function AdminCustomersList({ rows }: { rows: CustomerRow[] }) {
 
   return (
     <div>
-      <div className="rounded-xl border border-line bg-steel p-3 sm:p-4">
-        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
-          <div className="relative flex-1">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true">⌕</span>
-            <input
-              value={search}
-              onChange={(event) => { setSearch(event.target.value); setLimit(PAGE_SIZE); }}
-              placeholder="Search by name, email, or phone…"
-              aria-label="Search customers"
-              className="w-full rounded-lg bg-background border border-line pl-9 pr-3 py-2.5 text-sm text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none"
-            />
-          </div>
-          <select
-            value={sort}
-            onChange={(event) => { setSort(event.target.value as Sort); setLimit(PAGE_SIZE); }}
-            aria-label="Sort customers"
-            className="rounded-lg bg-background border border-line px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
-          >
+      <div className="ws-list-title">
+        <h2>Team directory</h2>
+        <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setLimit(PAGE_SIZE); }}
+          placeholder="Search team, contact, email or phone" aria-label="Search customers" className="ws-search"/>
+        <a className="ws-action" href="#customer-totals">Totals &amp; referrals ↓</a>
+      </div>
+      <div className="ws-list-filters">
+        <select value={sort} onChange={(event) => { setSort(event.target.value as Sort); setLimit(PAGE_SIZE); }}
+          aria-label="Sort customers">
             <option value="recent">Most recent</option>
             <option value="value">Highest value</option>
             <option value="orders">Most orders</option>
             <option value="name">Name A–Z</option>
           </select>
-        </div>
-
-        <div className="mt-3 flex flex-wrap gap-2" aria-label="Customer segments">
+        <div className="ws-segments" role="group" aria-label="Customer segments">
           {([
             ["all", "All", counts.all],
             ["buyers", "Ordered", counts.buyers],
@@ -102,25 +99,19 @@ export function AdminCustomersList({ rows }: { rows: CustomerRow[] }) {
               key={key}
               type="button"
               onClick={() => setSegmentAndReset(key)}
-              className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${segment === key ? "border-brand bg-brand/10 text-brand" : "border-line text-muted hover:border-brand/40 hover:text-foreground"}`}
+              aria-pressed={segment === key}
             >
               {label} <span className="ml-1 tabular-nums opacity-80">{count}</span>
             </button>
           ))}
         </div>
-      </div>
-
-      <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
-        <span>{filtered.length.toLocaleString()} customer{filtered.length === 1 ? "" : "s"}</span>
+        <span aria-live="polite">{filtered.length.toLocaleString()} customer{filtered.length === 1 ? "" : "s"}</span>
         {(search || segment !== "all") && (
           <button type="button" onClick={() => { setSearch(""); setSegment("all"); setLimit(PAGE_SIZE); }} className="text-brand hover:text-foreground">Clear filters</button>
         )}
       </div>
 
-      <section className="mt-3 overflow-hidden rounded-xl border border-line bg-steel/30">
-        <div className="hidden lg:grid grid-cols-[minmax(0,1.45fr)_10rem_9rem_13rem] gap-4 bg-steel px-4 py-3 text-[10px] display uppercase tracking-wider text-muted">
-          <span>Customer / contact</span><span>Relationship</span><span>Recorded value</span><span>Activity / actions</span>
-        </div>
+      <section aria-label="Customers" className="ws-directory">
         {visible.length === 0 ? (
           <div className="px-5 py-12 text-center">
             <p className="text-sm text-foreground">No customers match those filters.</p>
@@ -129,28 +120,26 @@ export function AdminCustomersList({ rows }: { rows: CustomerRow[] }) {
         ) : (
           <div className="divide-y divide-line">
             {visible.map((row) => (
-              <article key={row.email} className="grid gap-3 px-4 py-4 lg:grid-cols-[minmax(0,1.45fr)_10rem_9rem_13rem] lg:gap-4 lg:items-center hover:bg-steel/60">
-                <div className="min-w-0">
-                  <p className="font-medium text-foreground truncate">{row.name || row.email}</p>
-                  <a href={`mailto:${row.email}`} className="mt-0.5 block truncate text-xs text-muted hover:text-brand">{row.email}</a>
-                  {row.phone && <a href={`tel:${row.phone.replace(/\D/g, "")}`} className="mt-0.5 block text-xs text-muted hover:text-brand">{prettyPhone(row.phone)}</a>}
+              <article key={row.email} className="ws-customer">
+                <CustomerAvatar row={row}/>
+                <div className="ws-identity">
+                  <strong>{row.team || row.name || row.email}</strong>
+                  {row.team && row.name && row.team !== row.name && <p>{row.name}</p>}
+                  <a href={`mailto:${row.email}`}>{row.email}</a>
+                  {row.phone && <a href={`tel:${row.phone.replace(/\D/g, "")}`}>{prettyPhone(row.phone)}</a>}
                 </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  {row.orders > 0 && <span className="rounded-full border border-green-400/30 bg-green-500/[0.06] px-2 py-1 text-green-300">{row.orders} order{row.orders === 1 ? "" : "s"}</span>}
-                  {row.designs > 0 && <span className="rounded-full border border-sky-400/30 bg-sky-500/[0.06] px-2 py-1 text-sky-300">{row.designs} design{row.designs === 1 ? "" : "s"}</span>}
-                  {row.invoices>0 && <span className="rounded-full border border-line px-2 py-1 text-muted">{row.invoices} invoice{row.invoices===1?"":"s"}</span>}
-                  {row.orders === 0 && row.designs === 0 && row.invoices===0 && <span className="rounded-full border border-line px-2 py-1 text-muted">Portal only</span>}
+                <div className="ws-relationship">
+                  {row.orders > 0 && <span className="ws-tag" data-tone="green">{row.orders} order{row.orders === 1 ? "" : "s"}</span>}
+                  {row.designs > 0 && <span className="ws-tag" data-tone="violet">{row.designs} design{row.designs === 1 ? "" : "s"}</span>}
+                  {row.invoices>0 && <span className="ws-tag" data-tone="blue">{row.invoices} invoice{row.invoices===1?"":"s"}</span>}
+                  {row.orders === 0 && row.designs === 0 && row.invoices===0 && <span className="ws-tag">Portal only</span>}
                 </div>
-
-                <div>
-                  <p className={`display text-base tabular-nums ${row.spendCents > 0 ? "text-brand" : "text-muted"}`}>{row.spendCents > 0 ? money(row.spendCents) : "—"}</p>
-                  <p className="text-[10px] text-muted">estimated pre-tax sales</p>
+                <div className="ws-value">
+                  <strong>{row.spendCents > 0 ? money(row.spendCents) : "—"}</strong>
+                  <p>Est. pre-tax sales</p>
+                  <p>Active {fmtDate(row.lastActivity)}</p>
                 </div>
-
-                <div className="min-w-0">
-                  <p className="text-xs text-muted">Active {fmtDate(row.lastActivity)}</p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
+                <div className="ws-customer-actions">
                     <CustomerProfile email={row.email} />
                     <AdminCustomerEditor email={row.email} onSaved={next => { if (search.trim()) setSearch(next); }} />
                     {row.phone && (
@@ -159,7 +148,6 @@ export function AdminCustomersList({ rows }: { rows: CustomerRow[] }) {
                     <a href={`mailto:${row.email}`} className="rounded-md border border-line px-2.5 py-1.5 text-xs display text-muted hover:border-brand/40 hover:text-foreground">Email</a>
                     {row.latestOrderId && <Link href={`/admin/team-order/${row.latestOrderId}`} className="rounded-md border border-line px-2.5 py-1.5 text-xs display text-muted hover:border-brand/40 hover:text-foreground">Order</Link>}
                     {row.latestDesignId && <Link href={`/admin/design-requests/${row.latestDesignId}`} className="rounded-md border border-line px-2.5 py-1.5 text-xs display text-muted hover:border-brand/40 hover:text-foreground">Design</Link>}
-                  </div>
                 </div>
               </article>
             ))}

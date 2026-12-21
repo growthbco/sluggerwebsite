@@ -1,0 +1,85 @@
+/* Shared list and pipeline controls for the admin workspace. */
+.ws-list-page { padding:24px; min-width:0; font-size:14px }
+.ws-list-title,.ws-list-filters { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+.ws-list-title { margin-bottom:16px }
+.ws-list-title h2 { font-size:21px; line-height:1.3; font-weight:680; letter-spacing:-.035em; margin-right:auto }
+.ws-list-title .ws-search,.ws-list-filters select,.ws-list-title .ws-action {
+  background:var(--steel); border:1px solid var(--line); border-radius:9px; min-width:0;
+  padding:10px 12px; font-size:13px; color:var(--foreground); line-height:1.5;
+}
+.ws-list-title .ws-search { width:min(100%,300px) }
+.ws-list-title .ws-action { font-weight:560 }
+.ws-list-title .ws-action:hover { background:var(--steel-2) }
+.ws-list-title .ws-add { background:var(--brand-gold); color:var(--on-brand); border-color:var(--brand-gold); font-weight:650 }
+.ws-list-title .ws-add:hover { background:#f5ce82 }
+.ws-list-filters { margin:0 0 22px; gap:8px 18px; font-size:13px; color:var(--muted) }
+.ws-list-filters :is(select,label,button) { cursor:pointer }
+.ws-list-filters label { display:flex; align-items:center; gap:7px; min-height:38px }
+.ws-list-filters input { width:16px; height:16px; accent-color:var(--accent) }
+.ws-list-filters > span { margin-left:auto; font-size:12px }
+.ws-segments { display:flex; flex-wrap:wrap; gap:4px; padding:3px; border-radius:10px; background:var(--steel-2) }
+.ws-segments button { padding:7px 10px; border-radius:8px; font-weight:550; font-size:13px }
+.ws-segments button:is([aria-pressed=true],:hover) { background:var(--steel); color:var(--foreground); box-shadow:0 1px 4px #0001 }
+.ws-tag { display:inline-block; font-size:11px; font-weight:630; line-height:1.5; border-radius:24px; padding:4px 8px; background:var(--steel-2); color:var(--muted) }
+:is(.ws-avatar,.ws-tag)[data-tone=blue] { color:#245194; background:#deebff }
+:is(.ws-avatar,.ws-tag)[data-tone=green] { color:#13604e; background:#d6f4e8 }
+:is(.ws-avatar,.ws-tag)[data-tone=gold] { color:#725314; background:#ffefc5 }
+.ws-avatar[data-tone=rose] { color:#9f3844; background:#fbdde1 }
+.ws-tag[data-tone=violet] { color:#563e99; background:#ebe6fd }
+
+/* Keep each lane scrollable on larger displays. On phones use one page scroll. */
+.ws-stage-board { display:grid; align-items:start; gap:14px; overflow-x:auto; padding:3px 3px 16px; margin:0 -3px; scroll-snap-type:x proximity }
+.ws-stage { min-width:0; scroll-snap-align:start }
+.ws-stage h3 { display:flex; justify-content:space-between; gap:10px; align-items:center; margin-bottom:15px }
+.ws-tiles { display:grid; gap:12px; align-items:start; scrollbar-width:thin; max-height:max(360px,calc(100dvh - 298px)); overflow-y:auto; padding:3px; margin:-3px }
+.ws-stage[data-wide=true] { grid-column:1/-1 }
+.ws-stage[data-wide=true] .ws-tiles { grid-template-columns:repeat(auto-fill,minmax(min(100%,225px),1fr)); max-height:none }
+.ws-order-tile { background:var(--steel); border:1px solid var(--line); border-radius:13px; min-width:0; color:var(--muted); font-size:12px; overflow-wrap:anywhere }
+.ws-order-tile:hover { border-color:#c28e31 }
+.ws-order-tile > a { display:block; padding:14px; border-radius:inherit }
+.ws-order-tile img { display:block; aspect-ratio:1.52; width:100%; height:auto; object-fit:contain; background:white; margin-bottom:12px; border-radius:8px }
+.ws-order-tile h3 { display:block; margin:0 0 2px; color:var(--foreground); font-weight:680; letter-spacing:-.01em; font-size:14px }
+.ws-order-total { display:flex; align-items:baseline; gap:3px 7px; flex-wrap:wrap; justify-content:space-between; margin:12px 0 3px }
+.ws-order-total b { color:var(--foreground); font-size:13px; font-weight:600 }
+.ws-order-total time { white-space:nowrap }
+.ws-art-count { color:var(--accent); font-weight:600 }
+.ws-expedited { color:var(--negative) }
+.ws-received { color:var(--positive) }
+.ws-warning { color:var(--warn); margin-top:4px; font-weight:600 }
+
+.ws-directory { background:var(--steel); border:1px solid var(--line); border-radius:13px; overflow:hidden }
+.ws-customer { display:grid; grid-template-columns:40px minmax(0,1.5fr) minmax(110px,1fr) minmax(124px,.8fr) minmax(190px,1.4fr); gap:12px; align-items:center; padding:16px }
+.ws-customer:hover { background:color-mix(in srgb,var(--foreground) 2%,transparent) }
+.ws-avatar { display:grid; width:36px; height:36px; place-items:center; border-radius:50%; font-weight:680; font-size:12px }
+.ws-identity,.ws-value { color:var(--muted); font-size:12px; overflow-wrap:anywhere }
+.ws-identity strong,.ws-value strong { color:var(--foreground); font-weight:660; font-size:14px }
+.ws-identity a { display:block }
+.ws-identity a:hover { text-decoration:underline; color:var(--accent) }
+.ws-relationship,.ws-customer-actions { display:flex; flex-wrap:wrap; align-items:center; gap:5px }
+.ws-customer-actions { justify-content:flex-end }
+.ws-customer-actions > :is(a,button) { padding:6px 8px; font-size:12px; line-height:1.4 }
+.ws-customer-actions > :is(a,button):hover { border-color:var(--accent) }
+@media(max-width:900px) {
+  .ws-list-page { padding:16px }
+  .ws-customer { grid-template-columns:36px minmax(0,1fr) auto; align-items:start }
+  .ws-relationship { grid-column:2/-1 }
+  .ws-value { grid-area:1/3; text-align:right }
+  .ws-customer-actions { grid-column:1/-1; justify-content:flex-start }
+  .ws-customer-actions > :is(a,button) { padding:10px 12px }
+}
+@media(max-width:639px) {
+  .ws-list-page { padding:12px }
+  .ws-list-title { gap:8px }
+  .ws-list-title .ws-search { order:1; width:100% }
+  .ws-list-filters { gap:4px 12px; margin-bottom:16px }
+  .ws-segments { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100% }
+  .ws-segments button { padding:10px 4px }
+  .ws-stage-board { display:block; overflow:visible }
+  .ws-stage { margin-bottom:20px }
+  .ws-stage:has(.ws-tiles:empty) { display:none }
+  .ws-tiles { max-height:none; overflow:visible }
+  .ws-stage h3 { margin-bottom:10px }
+  .ws-customer { gap:9px; padding:12px }
+  .ws-value { max-width:109px }
+  .ws-relationship { grid-column:1/-1 }
+}

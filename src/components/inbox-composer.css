@@ -1,0 +1,56 @@
+.v2-compose {
+  background:var(--steel);
+  border:1px solid var(--line);
+  border-radius:15px;
+  margin:14px 20px 20px;
+  padding:13px;
+  box-shadow:0 3px 10px #00000005;
+  flex:0 0 auto;
+  min-width:0;
+  max-height:48dvh;
+  overflow:auto;
+}
+.v2-compose[data-private=true] {background:var(--crm-cream);border-color:var(--brand-gold)}
+.v2-compose-row {display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.v2-compose button,.v2-compose select {
+  font-size:13px;
+  font-weight:550;
+  color:var(--foreground);
+  padding:8px 12px;
+  border-radius:9px;
+  line-height:1.5;
+  cursor:pointer;
+  white-space:nowrap;
+}
+.v2-compose button:disabled {opacity:.5;cursor:default}
+.v2-compose button:hover:not(:disabled),.v2-compose button[aria-pressed=true] {background:var(--steel-2)}
+.v2-compose button[aria-pressed=true] {box-shadow:inset 0 -2px var(--brand-gold)}
+.v2-compose small {color:var(--muted);font-size:13px;padding-inline:8px}
+.v2-compose-via,.v2-compose-send {margin-left:auto}
+.v2-compose button.v2-compose-send {background:var(--brand-gold);color:var(--on-brand)}
+.v2-compose button.v2-compose-send:hover:not(:disabled) {background:var(--brand-gold-dark)}
+.v2-compose textarea {
+  display:block;
+  background:transparent;
+  font:inherit;
+  color:inherit;
+  width:100%;
+  resize:vertical;
+  min-height:75px;
+  max-height:25dvh;
+  padding:10px;
+  margin:5px 0;
+  border:0;
+  border-radius:7px;
+}
+.v2-compose textarea::placeholder {color:var(--muted)}
+.v2-compose [role=alert] {font-size:13px;color:var(--negative);margin:4px 8px;overflow-wrap:anywhere}
+.v2-compose-images {display:flex;gap:12px;overflow:auto;padding:10px}
+.v2-compose-images>div {position:relative;flex:none}
+.v2-compose-images img {object-fit:cover;border-radius:7px;width:42px;height:42px}
+.v2-compose-images button {position:absolute;top:-9px;right:-9px;width:24px;height:24px;padding:0;background:var(--steel);border:1px solid var(--line);font-size:16px;border-radius:50%}
+@media (max-width:1100px),(max-height:700px) {
+  .v2-compose {margin:6px 10px 10px;padding:8px}
+  .v2-compose textarea {min-height:60px;height:65px;margin:2px 0;padding:6px}
+  .v2-compose button,.v2-compose select {padding:9px 7px}
+}

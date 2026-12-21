@@ -6,6 +6,7 @@ import type { AssignmentBoard, AssignmentResult, InboxAssignment, InboxChannel }
 // A delayed poll cannot roll back an assignment saved while it was in flight.
 export function useInboxList<T>(channel: InboxChannel) {
   const [rows, setRows] = useState<T[]>([]);
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [assignments, setAssignments] = useState<AssignmentResult>();
   const reads = useRef(0);
   const reload = useCallback(async () => {
@@ -14,10 +15,12 @@ export function useInboxList<T>(channel: InboxChannel) {
       const sms = channel === "sms";
       const response = await fetch(sms ? "/api/admin/sms" : "/api/admin/emails");
       const data = await response.json();
-      if (!response.ok || read !== reads.current) return;
+      if (read !== reads.current) return;
+      if (!response.ok) { setState("error"); return; }
       setRows((sms ? data.conversations : data.threads) ?? []);
       setAssignments(data.assignments);
-    } catch { /* Keep the last successful list while the inbox is polling. */ }
+      setState("ready");
+    } catch { if (read === reads.current) setState("error"); }
   }, [channel]);
 
   function onSave(id: string, saved: InboxAssignment) {
@@ -25,7 +28,7 @@ export function useInboxList<T>(channel: InboxChannel) {
     setAssignments(previous => previous && "byThread" in previous
       ? { ...previous, byThread: { ...previous.byThread, [id]: saved } } : previous);
   }
-  return { rows, assignments, reload, onSave };
+  return { rows, assignments, reload, onSave, state };
 }
 
 export type WorkFilter = "mine" | "due";

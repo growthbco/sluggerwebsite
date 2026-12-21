@@ -39,7 +39,7 @@ function dueLabel(at: Date, now: Date): string {
 // The dashboard is a pure OVERVIEW now: money snapshot, the pipeline, and
 // what needs attention. Every list lives on its own sidebar page - Design
 // Requests, Team Orders, Awaiting Payment, Payments, Stores, Shop Orders.
-export default async function AdminPage() {
+export default async function AdminPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   if (!adminEnabled()) {
     return <div className="mx-auto max-w-lg px-4 py-24 text-center text-muted">Set ADMIN_PASSWORD to enable the dashboard.</div>;
   }
@@ -53,6 +53,7 @@ export default async function AdminPage() {
     return <DesignerDashboard userName={session.name} />;
   }
   if (session.role === "follow_up") redirect("/admin/follow-ups");
+  if ((await searchParams).view !== "today") redirect("/admin/inbox");
 
   const db = getDb();
   const now = new Date();

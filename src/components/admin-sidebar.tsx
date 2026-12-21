@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { WorkspaceControls } from "./workspace";
 import { usePathname } from "next/navigation";
 import { AdminIcon } from "@/components/admin-icons";
 
@@ -12,11 +13,17 @@ const GROUPS: { title: string; items: { href: string; label: string; icon: strin
   {
     title: "Workspace",
     items: [
-      { href: "/admin", label: "Today", icon: "grid" },
-      { href: "/admin/texts", label: "Inbox", icon: "chat" },
-      { href: "/admin/pipeline", label: "Pipeline", icon: "grid" },
+      { href: "/admin/inbox", label: "Inbox", icon: "chat" },
+      { href: "/admin/pipeline", label: "Pipeline", icon: "box" },
       { href: "/admin/customers", label: "Customers", icon: "users" },
-      { href: "/admin/payments", label: "Payments", icon: "swap" },
+      { href: "/admin/payments", label: "Payments", icon: "card" },
+    ],
+  },
+  {
+    title: "Daily work",
+    items: [
+      { href: "/admin", label: "Today", icon: "grid" },
+      { href: "/admin/texts", label: "Text & email tools", icon: "chat" },
       { href: "/admin/follow-ups", label: "Call Queue", icon: "phone" },
       { href: "/admin/calls", label: "Calls", icon: "phone" },
     ],
@@ -68,9 +75,24 @@ const OWNER_ONLY_HREFS = new Set(["/admin/settings"]);
 
 export function AdminSidebar({ role = "staff", userName }: { role?: "owner" | "staff" | "designer" | "follow_up"; userName?: string }) {
   const pathname = usePathname();
-  const [navOpen, setNavOpen] = useState(false);
-  // The login page gets no chrome; everything else under /admin does.
-  if (pathname === "/admin/login") return null;
+  const controls = useContext(WorkspaceControls);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [inboxCount, setInboxCount] = useState(0);
+
+  // Reuse the inbox's actual count without polling a second time from the rail.
+  useLayoutEffect(() => {
+    const update = (event: Event) => {
+      const count = (event as CustomEvent<number>).detail;
+      if (Number.isSafeInteger(count) && count >= 0) setInboxCount(count);
+    };
+    window.addEventListener("slugger:inbox-count", update);
+    return () => window.removeEventListener("slugger:inbox-count", update);
+  }, []);
+
+  if (pathname === "/admin/login" || !controls) return null;
+  const { compact, dark, toggleRail, changeTheme } = controls;
+  const staff = role === "owner" || role === "staff";
+  const home = staff ? "/admin/inbox" : role === "designer" ? "/admin" : "/admin/follow-ups";
 
   const visible = (href: string) => {
     if (OWNER_ONLY_HREFS.has(href)) return role === "owner";
@@ -83,102 +105,68 @@ export function AdminSidebar({ role = "staff", userName }: { role?: "owner" | "s
     items: g.items.filter((it) => (role === "designer" ? visible(it.href) : !it.designerOnly && visible(it.href))),
   })).filter((g) => g.items.length > 0);
 
-  const isActive = (href: string) => !href.includes("#") && pathname === href;
-  const initial = (userName?.trim()?.[0] ?? "S").toUpperCase();
-  const allItems = groups.flatMap((g) => g.items);
-  const currentLabel = allItems.find((it) => isActive(it.href))?.label ?? "Admin";
+  const current = pathname.startsWith("/admin/team-order/") ? "/admin/team-orders"
+    : pathname.startsWith("/admin/order/") ? "/admin/shop-orders"
+    : pathname.replace(/^(\/admin\/(?:customers|design-requests|order-issues|stores))\/.+$/, "$1");
+  const allItems = groups.flatMap(g => g.items);
+  const currentLabel = allItems.find(it => it.href === current)?.label ?? "Workspace";
+  const primary = staff ? groups[0].items : allItems;
+  const name = userName?.trim() || "Staff";
+  const initials = name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
+  const roleName = { owner: "Owner", designer: "Designer", staff: "Staff", follow_up: "Follow-up VA" }[role];
 
-  return (
-    <>
-      {/* Desktop: fixed left rail - pinned to the viewport so it never scrolls
-          with the page. The outer nav is just a width spacer. */}
-      <nav className="hidden lg:block w-52 shrink-0">
-        <div className="fixed inset-y-0 left-0 z-30 w-52 flex flex-col border-r border-line bg-steel/95 backdrop-blur">
-          <Link href="/admin" className="flex items-center h-16 px-5 shrink-0">
-            <Image src="/slugger-logo.png" alt="Slugger Athletics" width={120} height={72} className="h-12 w-auto" />
-          </Link>
+  function link(item: typeof allItems[number]) {
+    const count = item.href === "/admin/inbox" ? inboxCount : 0;
+    return <Link key={item.href} href={staff && item.href === "/admin" ? "/admin?view=today" : item.href}
+      onClick={() => dialog.current?.close()} aria-current={item.href === current ? "page" : undefined}
+      className="crm-destination">
+      <AdminIcon name={item.icon} /><span>{item.label}</span>
+      {count > 0 && <b className="crm-count" title={String(count)}>{count > 99 ? "99+" : count}</b>}
+    </Link>;
+  }
 
-          <div className="crm-profile order-last mx-4 mb-5 flex items-center gap-3 rounded-xl border border-line bg-background/40 p-2.5">
-            <span className="w-8 h-8 rounded-lg bg-brand text-on-brand flex items-center justify-center text-sm display shrink-0">{initial}</span>
-            <div className="min-w-0">
-              <p className="text-sm text-foreground truncate">{userName ?? "Staff"}</p>
-              <p className="text-[10px] uppercase tracking-wide text-brand">{role === "follow_up" ? "Follow-up VA" : role}</p>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto px-3 pb-5">
-            {groups.map((g) => (
-              <div key={g.title} className="mb-5">
-                <p className="px-2 text-[10px] display uppercase tracking-[0.18em] text-muted mb-1.5">{g.title}</p>
-                <div className="space-y-0.5">
-                  {g.items.map((it) => {
-                    const on = isActive(it.href);
-                    return (
-                      <Link
-                        title={it.label}
-                        aria-label={it.label}
-                        key={it.href}
-                        href={it.href}
-                        aria-current={isActive(it.href) ? "page" : undefined}
-                        className={`flex items-center gap-3 rounded-md px-2.5 py-2 text-sm transition-colors ${
-                          on
-                            ? "bg-brand/10 text-brand display border-l-2 border-brand rounded-l-none"
-                            : "text-foreground/75 hover:text-foreground hover:bg-background/40"
-                        }`}
-                      >
-                        <AdminIcon name={it.icon} className={`w-[17px] h-[17px] shrink-0 ${on ? "text-brand" : "text-muted"}`} />
-                        <span>{it.label}</span>
-                      </Link>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+  return <>
+    <nav className="crm-rail" aria-label="Workspace">
+      <Link className="crm-logo" href={home}>
+        <Image src="/slugger-logo.png" alt="Slugger Athletics" width={112} height={70} priority />
+      </Link>
+      <div className="crm-nav-links" id="workspace-links">
+        <p>Workspace</p>
+        {primary.map(link)}
+        {staff && <div className="crm-tools">
+          {groups.slice(1).map(g => (
+            <details key={g.title} open={g.items.some(it => it.href === current)}>
+              <summary>{g.title}</summary>
+              {g.items.map(link)}
+            </details>
+          ))}
+        </div>}
+      </div>
+      <button className="crm-theme" type="button" onClick={changeTheme} aria-label="Dark mode" aria-pressed={dark}>
+        <span aria-hidden="true">{dark ? "☀" : "☾"}</span> {dark ? "Light" : "Dark"} mode
+      </button>
+      <div className="crm-profile" title={name + " · " + roleName}>
+        <b aria-hidden="true">{initials}</b>
+        <div>{name}<small>{roleName}</small></div>
+      </div>
+    </nav>
+    <header className="crm-page-bar" data-inbox={pathname === "/admin/inbox"}>
+      <button className="crm-collapse" type="button" onClick={toggleRail} aria-controls="workspace-links"
+        aria-expanded={!compact} aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}>☰</button>
+      <strong>{currentLabel}</strong>
+      <button className="crm-menu" type="button" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>☰ Menu</button>
+    </header>
+    <dialog ref={dialog} className="crm-route-menu" aria-label="Workspace menu">
+      <div>
+        <strong>{name} · {roleName}</strong>
+        <button type="button" onClick={() => dialog.current?.close()}>Close ×</button>
+      </div>
+      <button type="button" onClick={changeTheme} aria-label="Dark mode" aria-pressed={dark}>
+        {dark ? "☀ Light mode" : "☾ Dark mode"}
+      </button>
+      <nav aria-label="All destinations">
+        {groups.map(g => <section key={g.title}><h2>{g.title}</h2>{g.items.map(link)}</section>)}
       </nav>
-
-      {/* Mobile: a compact bar showing where you are + a Menu toggle that opens
-          the full destination list as a tap grid - no sideways scrolling to
-          reach a page. */}
-      <nav className="lg:hidden sticky top-0 z-40 border-b border-line bg-steel/95 backdrop-blur">
-        <div className="flex items-center justify-between gap-2 px-3 py-2">
-          <Link href="/admin" className="flex items-center gap-2 min-w-0" onClick={() => setNavOpen(false)}>
-            <Image src="/slugger-logo.png" alt="Slugger Athletics" width={90} height={54} className="h-7 w-auto shrink-0" />
-            <span className="display text-sm text-foreground/90 truncate">{currentLabel}</span>
-          </Link>
-          <button
-            type="button"
-            onClick={() => setNavOpen((v) => !v)}
-            aria-expanded={navOpen}
-            aria-label="Menu"
-            className="display text-sm text-foreground border border-line px-3 min-h-[44px] inline-flex items-center gap-2 hover:border-brand/50"
-          >
-            {navOpen ? "✕" : "☰"} Menu
-          </button>
-        </div>
-        {navOpen && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 px-3 pb-3 max-h-[70dvh] overflow-y-auto">
-            {allItems.map((it) => {
-              const on = isActive(it.href);
-              return (
-                <Link
-                  key={it.href}
-                  href={it.href}
-                        aria-current={isActive(it.href) ? "page" : undefined}
-                  onClick={() => setNavOpen(false)}
-                  className={`flex items-center gap-2 text-sm display px-3 min-h-[44px] rounded-md border ${
-                    on ? "bg-brand text-on-brand border-brand" : "border-line text-foreground/85 hover:border-brand/50"
-                  }`}
-                >
-                  <AdminIcon name={it.icon} className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{it.label}</span>
-                </Link>
-              );
-            })}
-          </div>
-        )}
-      </nav>
-    </>
-  );
+    </dialog>
+  </>;
 }

@@ -31,55 +31,222 @@
 .crm tr:hover td {background:color-mix(in srgb,var(--foreground) 3%,transparent)}
 .crm .crm-toolbar {background:#16191b;color:#f5f5f2;display:flex;align-items:center;justify-content:space-between;padding:6px clamp(14px,3vw,36px);gap:8px;font-size:13px;font-weight:560}
 .crm-toolbar button {border:1px solid #505457;border-radius:9px;padding:7px 12px;white-space:nowrap;cursor:pointer}
-.crm.admin-shell {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto 1fr;align-content:start}
-.crm.admin-shell>nav {align-self:start}
-.crm.admin-shell>nav a[aria-current=page] {background:var(--steel-2);color:var(--foreground);font-weight:650}
-.crm.admin-shell>nav a[href="/admin"]:first-child:has(img) {background:#16191b;color:#fff;margin-bottom:12px}
 .crm [role=tablist] {border-radius:12px;background:var(--steel);border:1px solid var(--line);padding:5px}
 .crm [role=tab] {border:0;border-radius:8px;margin:0}
 .crm [role=tab][aria-selected=true] {background:var(--steel-2);color:var(--foreground)}
 .crm-customer .clip-slant,.crm-customer label:has(input[type=checkbox]) {min-height:44px}
-@media(min-width:1024px) {
- .crm.admin-shell {grid-template-columns:14rem minmax(0,1fr);grid-template-rows:auto 1fr}
- .crm.admin-shell>.crm-toolbar {grid-column:2}
- .crm.admin-shell>nav:first-of-type {grid-area:1/1/3/2}
- .crm.admin-shell>nav:first-of-type,.crm.admin-shell>nav:first-of-type>div {width:14rem}
- .crm.admin-shell>.crm-main {grid-area:2/2}
-}
+
 @media(max-width:1023px){
- .crm.admin-shell [role=tablist] {top:60px}
- .crm.admin-shell>nav a[href="/admin"]:has(img){border-radius:8px;padding:6px;margin:0}
  .crm :is(input,textarea,select):not([type=checkbox],[type=radio]) {font-size:16px}
 }
-@media print { .crm-toolbar {display:none!important} .crm.admin-shell {display:block} }
 
-/* Workspace V2 */
-.crm.admin-shell[data-theme=light] {
- --ink:#f6f7f8; --steel-2:#eef0f3; --foreground:#171c23; --muted:#606874; --line:#e1e4e9;
+/* Match the V2 desktop shell. Customer pages keep their separate toolbar. */
+.crm.admin-shell {
+  --rail:190px;
+  --crm-chrome:68px;
+  --brand-gold:#e9be63;
+  display:grid;
+  grid-template-columns:var(--rail) minmax(0,1fr);
+  grid-template-rows:var(--crm-chrome) minmax(0,1fr);
+  font-size:14px;
+  min-height:100dvh;
 }
-.crm.admin-shell[data-theme=dark] {--steel:#20242b;--ink:#16191e;--muted:#b3bbc9;--steel-2:#303741;--line:#3b4149}
-.crm.admin-shell>.crm-toolbar {background:var(--steel);color:var(--foreground);border-bottom:1px solid var(--line);min-height:62px}
-.crm.admin-shell>.crm-toolbar span {flex:1}
-.crm.admin-shell>.crm-toolbar button {border-color:var(--line)}
-.crm.admin-shell>nav {--steel:#15191e;--steel-2:#282e37;--foreground:#fafafa;--background:#353941;--line:#343940;--muted:#aab1be;--accent:#e9be63;--info:#9bc6fa;color:#e5e8ed;background:#15191e;color-scheme:dark}
-.crm.admin-shell>nav:first-of-type>div {background:#15191e}
-.crm.admin-shell>nav a[aria-current=page] {background:#e9be63;color:#15191e;border:0;border-radius:8px}
-.crm.admin-shell>nav a[aria-current=page] svg {color:inherit}
-.crm.admin-shell>nav a[href="/admin"]:first-child:has(img) {background:transparent;margin-bottom:0}
-.crm.admin-shell>nav a:hover:not([aria-current]) {background:#282e37}
-.crm.admin-shell>nav a span {line-height:1.3}
-.crm.admin-shell>nav .overflow-y-auto {scrollbar-width:thin}
-.crm.admin-shell .crm-collapse {display:none}
-.crm.admin-shell .crm-inbox {border-radius:15px;box-shadow:0 4px 14px #10182008}
-@media(min-width:1024px){
- .crm.admin-shell {--rail:13rem;grid-template-columns:var(--rail) minmax(0,1fr)}
- .crm.admin-shell>nav:first-of-type,.crm.admin-shell>nav:first-of-type>div {width:var(--rail)}
- .crm.admin-shell:has(>nav) .crm-collapse {display:block}
- .crm.admin-shell:not(:has(>nav)) {--rail:0px}
- .crm.admin-shell[data-compact=true]:has(>nav) {--rail:4.5rem}
- .crm.admin-shell[data-compact=true]>nav:first-of-type :is(p,a span,.crm-profile div) {display:none}
- .crm.admin-shell[data-compact=true]>nav:first-of-type :is(a,.crm-profile) {justify-content:center;padding:12px 4px}
- .crm.admin-shell[data-compact=true]>nav:first-of-type img {width:56px;height:auto}
+.crm.admin-shell[data-theme=light] {
+  --ink:#f6f7f8; --steel-2:#eef0f3; --foreground:#171c23; --muted:#656d79; --line:#e1e4e9;
+  --crm-cream:#fff6dc;
+}
+.crm.admin-shell[data-theme=dark] {
+  --steel:#20242b; --ink:#16191e; --foreground:#f5f5f5; --muted:#b3bbc9; --steel-2:#303741; --line:#3b4149;
+  --crm-cream:#41361e;
+}
+.crm.admin-shell:not(:has(>.crm-rail)) {display:block}
+.crm.admin-shell>.crm-main {grid-area:2/2; min-height:0}
+.crm.admin-shell:has(>.crm-page-bar[data-inbox=true])>.crm-main {padding-bottom:0}
+.crm-page-bar {
+  grid-area:1/2;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  padding:0 22px;
+  background:var(--steel);
+  border-bottom:1px solid var(--line);
+}
+.crm-page-bar strong {
+  font-size:20px;
+  font-weight:680;
+  line-height:1.25;
+  letter-spacing:-.035em;
+  min-width:0;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  overflow:hidden;
+}
+.crm-page-bar button,.crm-route-menu button {
+  cursor:pointer;
+  min-height:42px;
+  padding:8px 12px;
+  border-radius:9px;
+  font-weight:550;
+  white-space:nowrap;
+}
+.crm-page-bar button:hover,.crm-route-menu button:hover {background:var(--steel-2)}
+.crm-menu {display:none}
+.crm-rail {
+  --info:#9bc6fa;
+  position:sticky;
+  top:0;
+  z-index:30;
+  align-self:start;
+  height:100dvh;
+  display:flex;
+  flex-direction:column;
+  grid-area:1/1/3/2;
+  padding:18px 12px;
+  gap:5px;
+  background:#15191e;
+  color:#d0d6de;
+  color-scheme:dark;
+}
+.crm-logo {width:112px; margin:0 10px 24px; flex:none}
+.crm-logo img {width:100%; height:auto}
+.crm-nav-links {
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  gap:5px;
+  overflow:auto;
+  scrollbar-width:thin;
+}
+.crm-nav-links>p,.crm-route-menu h2 {
+  font-size:10px;
+  text-transform:uppercase;
+  letter-spacing:.13em;
+  margin:0 12px 7px;
+  color:#a9b1bc;
+}
+.crm-destination,.crm-theme,.crm-profile {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  min-height:44px;
+  padding:8px 12px;
+  border-radius:9px;
+  font-weight:550;
+  line-height:1.4;
+  flex:none;
+}
+.crm-destination svg {width:19px; height:19px; flex:none}
+.crm-rail :is(button,summary) {cursor:pointer}
+.crm-rail :is(a,button,summary):focus-visible {outline-offset:-3px}
+.crm-rail :is(.crm-destination,button,summary):hover {background:#222931}
+.crm-rail .crm-destination[aria-current=page] {background:#35332e; color:#f6ce7e}
+.crm-count,.crm-profile b {
+  font-size:12px;
+  font-weight:700;
+  background:#f1cb7f;
+  color:#201f1d;
+  margin-left:auto;
+  padding:1px 7px;
+  border-radius:6px;
+}
+.crm-tools {border-top:1px solid #393c42; margin-top:16px; padding-top:12px}
+.crm-tools summary {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  min-height:39px;
+  padding:5px 12px;
+  color:#bdc5d1;
+  border-radius:8px;
+  font-weight:500;
+  font-size:13px;
+  line-height:1.35;
+  list-style:none;
+}
+.crm-tools summary::-webkit-details-marker {display:none}
+.crm-tools summary::after {
+  content:"";
+  width:7px;
+  height:7px;
+  border-right:1.5px solid currentColor;
+  border-bottom:1.5px solid currentColor;
+  transform:rotate(-45deg);
+  flex:none;
+}
+.crm-tools [open] summary::after {transform:rotate(45deg)}
+.crm-tools .crm-destination {min-height:38px; font-size:13px}
+.crm-profile {margin:10px 0 0; border-top:1px solid #393c42; padding:18px 5px 0; border-radius:0; font-weight:400}
+.crm-profile b {margin:0; border-radius:50%; display:grid; place-items:center; width:34px; height:34px; flex:none}
+.crm-profile div {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.crm-profile small {display:block; color:#abb1bd; font-size:12px}
+.crm-route-menu {
+  background:var(--steel); color:var(--foreground);
+  margin:auto; padding:0 14px 14px;
+  width:min(440px,94vw); max-height:90dvh;
+  border-radius:18px; border:1px solid var(--line);
+  overscroll-behavior:contain;
+}
+.crm-route-menu::backdrop {background:#080e19a8}
+.crm-route-menu>div {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  overflow-wrap:anywhere;
+  padding:6px 0 6px 12px;
+  position:sticky;
+  top:0;
+  background:var(--steel);
+  border-bottom:1px solid var(--line);
+}
+.crm-route-menu h2 {color:var(--muted); margin-top:18px; font-weight:650}
+.crm-route-menu .crm-destination[aria-current=page] {background:var(--crm-cream); color:var(--accent)}
+.crm-route-menu .crm-destination:hover {background:var(--steel-2)}
+/* Dock the minimized dialer in the inbox title bar, away from the composer. */
+.crm.admin-shell:has(>.crm-page-bar[data-inbox=true])>.fixed.right-4:has(>button:only-child) {
+  position:absolute;
+  top:12px;
+  bottom:auto;
+}
+@media(min-width:1041px) {
+  .crm.admin-shell[data-compact=true] {--rail:120px}
+  .crm.admin-shell[data-compact=true] .crm-logo {width:80px; margin-inline:8px}
+  .crm.admin-shell[data-compact=true] .crm-rail :is(.crm-destination svg,.crm-nav-links>p,.crm-profile div,.crm-theme span) {display:none}
+  .crm.admin-shell[data-compact=true] .crm-rail :is(.crm-destination,.crm-theme,summary) {padding:5px; font-size:12px; gap:5px}
+  .crm.admin-shell[data-compact=true] .crm-profile {justify-content:center}
+}
+@media(max-width:1040px) {
+  .crm.admin-shell {--crm-chrome:108px; grid-template-columns:minmax(0,1fr); grid-template-rows:52px 56px minmax(0,1fr)}
+  .crm.admin-shell>.crm-main {grid-area:3/1}
+  .crm-rail {grid-area:1/1; height:52px; flex-direction:row; align-items:center; padding:4px 12px}
+  .crm-rail :is(.crm-profile,.crm-theme,.crm-tools,.crm-nav-links>p),.crm-collapse {display:none}
+  .crm-logo {width:65px; margin:0 12px 0 0}
+  .crm-nav-links {flex-direction:row; min-width:0; overflow:auto; white-space:nowrap; scrollbar-width:none}
+  .crm-page-bar {grid-area:2/1; justify-content:space-between; padding:0 12px; position:sticky; top:52px; z-index:29}
+  .crm-menu {display:block; border:1px solid var(--line)}
+  .crm.admin-shell [role=tablist] {top:var(--crm-chrome)}
+  .crm.admin-shell:has(>.crm-page-bar[data-inbox=true])>.fixed.right-4:has(>button:only-child) {
+    position:fixed;
+    top:59px;
+    right:112px;
+    display:block;
+  }
+  .crm.admin-shell:has(>.crm-page-bar[data-inbox=true])>.fixed.right-4>button:only-child {padding-inline:9px; box-shadow:none}
+}
+@media(max-width:600px) {
+  .crm-rail {padding:4px}
+  .crm-nav-links {gap:0}
+  .crm-rail .crm-destination {font-size:12px; padding:6px; gap:4px}
+  .crm-rail :is(.crm-logo,.crm-destination svg) {display:none}
+  .crm-count {padding-inline:5px}
+  .crm-page-bar {padding:0 8px; gap:6px}
+  .crm-page-bar strong {font-size:18px}
+}
+@media print {
+  .crm-toolbar,.crm-rail,.crm-page-bar,.crm-route-menu {display:none!important}
+  .crm.admin-shell {display:block}
 }
 
 .crm.admin-shell .crm-inbox button[aria-pressed=true] {background:var(--brand-gold);color:var(--on-brand)}
@@ -88,8 +255,6 @@
 .crm.admin-shell .crm-inbox textarea {max-height:26dvh}
 .crm.admin-shell .crm-main:has(.crm-inbox-page) {padding-bottom:12px}
 @media(max-width:1023px){
- .crm.admin-shell:has(.crm-inbox-page)>.crm-toolbar {min-height:0;padding:3px 12px}
- .crm.admin-shell:has(.crm-inbox-page)>.crm-toolbar button {padding:4px 8px}
  .crm.admin-shell .crm-inbox {height:max(34rem,calc(100dvh - 12rem))}
  .crm.admin-shell .crm-inbox>section,.crm.admin-shell .crm-inbox>aside {height:100%}
 }

@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { AdminPageHeader } from "@/components/admin-page-header";
 import { redirect } from "next/navigation";
 import { dbEnabled, getDb } from "@/db";
 import { customers, teamOrders, designRequests, teamOrderAddons, orders as shopOrders, customInvoices } from "@/db/schema";
@@ -28,6 +27,7 @@ export default async function AdminCustomersPage() {
     db
       .select({
         id: teamOrders.id,
+        teamName: teamOrders.teamName,
         contactEmail: teamOrders.contactEmail,
         contactName: teamOrders.contactName,
         contactPhone: teamOrders.contactPhone,
@@ -43,6 +43,7 @@ export default async function AdminCustomersPage() {
     db
       .select({
         id: designRequests.id,
+        teamName: designRequests.teamName,
         contactEmail: designRequests.contactEmail,
         contactName: designRequests.contactName,
         contactPhone: designRequests.contactPhone,
@@ -118,7 +119,7 @@ export default async function AdminCustomersPage() {
     else if (o.depositPaidAt) a.spendCents += o.depositCents ?? Math.round((o.quotedTotalCents ?? 0) / 2);
     a.spendCents += paidAddonsByOrder.get(o.id) ?? 0;
     const t = (o.updatedAt ?? o.createdAt).getTime();
-    if (t > a._last) { a._last = t; a.latestOrderId = o.id; }
+    if (t > a._last) { a._last = t; a.latestOrderId = o.id; a.team = o.teamName; }
   }
   for (const d of designs) {
     const a = get(d.contactEmail, d.contactName, d.contactPhone);
@@ -128,7 +129,7 @@ export default async function AdminCustomersPage() {
     // designFeePaidAt but never charged, so gate on designFeePaymentId.
     if (d.designFeePaymentId) a.spendCents += d.designFeeAmountCents;
     const t = (d.updatedAt ?? d.createdAt).getTime();
-    if (t > a._last) a._last = t;
+    if (t > a._last) { a._last = t; a.team = d.teamName; }
     if (t > a._latestDesign) { a._latestDesign = t; a.latestDesignId = d.id; }
   }
   for (const o of shop) {
@@ -157,6 +158,7 @@ export default async function AdminCustomersPage() {
     .map((row) => ({
       email: row.email,
       name: row.name,
+      team: row.team,
       phone: row.phone,
       orders: row.orders,
       invoices: row.invoices,
@@ -188,11 +190,11 @@ export default async function AdminCustomersPage() {
   const recordedSpendCents = rows.reduce((sum, row) => sum + row.spendCents, 0);
 
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-10">
-      <AdminPageHeader eyebrow="Customer CRM" title={`Customers (${rows.length.toLocaleString()})`} />
-      <p className="-mt-3 text-sm text-muted">Find anyone, understand the relationship, and jump straight into the next conversation or job.</p>
-
-      <section className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div className="ws-list-page">
+      <AdminCustomersList rows={rows} />
+      <section id="customer-totals" className="mt-7 scroll-mt-24">
+        <h2 className="text-lg font-semibold">Customer totals</h2>
+      <div className="mt-2 grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
           { label: "Customers who ordered", value: buyers.toLocaleString(), detail: `${repeatBuyers} repeat buyers`, tone: "text-green-300" },
           { label: "Design leads", value: designLeads.toLocaleString(), detail: "No order yet", tone: "text-sky-300" },
@@ -205,7 +207,7 @@ export default async function AdminCustomersPage() {
             <p className="mt-0.5 text-[11px] text-muted">{item.detail}</p>
           </div>
         ))}
-      </section>
+      </div>
       {/* Referral activity - proof the /r/<code> links are converting. */}
       <details open={referred.length > 0} className="mt-4 rounded-xl border border-line bg-foreground/[0.02] group">
         <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3">
@@ -236,9 +238,7 @@ export default async function AdminCustomersPage() {
         </div>
       </details>
 
-      <div className="mt-6">
-        <AdminCustomersList rows={rows} />
-      </div>
+      </section>
     </div>
   );
 }
