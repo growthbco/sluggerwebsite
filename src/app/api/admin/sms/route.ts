@@ -143,7 +143,12 @@ export async function POST(req: Request) {
   if (!dbEnabled()) return NextResponse.json({ error: "Database not configured" }, { status: 503 });
   let body: { phone?: string; body?: string; channel?: string; name?: string; note?: boolean; mediaUrls?: string[]; wordingReviewed?: boolean } = {};
   try { body = await req.json(); } catch {}
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   const phone = toE164(body.phone ?? "");
+  // Never silently treat a scheduling request as an immediate send.
+  if ("sendAt" in body || "scheduledAt" in body || "schedule" in body) {
+    return NextResponse.json({ error: "Use the scheduled SMS endpoint." }, { status: 400 });
+  }
   const original = (body.body ?? "").trim();
   if (original && body.note !== true && needsTextReview(gate.session)) {
     if (body.wordingReviewed !== true) {
