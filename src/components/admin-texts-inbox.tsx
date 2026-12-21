@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AssignmentEditor, AssignmentLabel, assignmentView, useInboxList, type WorkFilter } from "./inbox-assignment";
+import { SmsSchedule, useSmsSchedule } from "./sms-schedule";
 import { useThreadState } from "./use-thread-state";
 import { CustomerTextReview } from "./customer-text-review";
 import { OrderSnapshot } from "./workspace-orders";
@@ -168,6 +169,7 @@ export function AdminTextsInbox({
   const recipient = active ?? "new:" + newPhone.replace(/\D/g, "");
   const [mode, setMode] = useThreadState<"sms" | "whatsapp" | "note">(recipient, "sms");
   const composerKey = recipient + "/" + mode;
+  const schedule = useSmsSchedule(composerKey);
   const [draft, setDraft] = useThreadState(composerKey, "");
   // Composer auto-grows with the message (up to ~half the screen) so long
   // replies - like an AI draft - are fully visible to proofread before sending.
@@ -196,7 +198,7 @@ export function AdminTextsInbox({
   const [review, setReview] = useState<string | null>(null);
   const reviewRequired = reviewTexts && mode !== "note" && Boolean(draft.trim());
   // Bind a review to the exact destination, channel, text and attachment set.
-  const reviewKey = reviewRequired ? JSON.stringify([composerKey, draft, pendingImages]) : null;
+  const reviewKey = reviewRequired ? JSON.stringify([composerKey, draft, pendingImages, schedule.slot]) : null;
   const sending = useRef(new Set<string>());
   const threadRef = useRef<HTMLDivElement>(null);
 
@@ -237,11 +239,15 @@ export function AdminTextsInbox({
     }
     const imgs = Array.from(files).filter((f) => f.type.startsWith("image/"));
     if (imgs.length === 0) return;
+    if (imgs.length + pendingImages.length > 10) {
+      setError("Attach up to 10 images per reply.");
+      return;
+    }
     setUploading(true);
     setError("");
     try {
       const urls: string[] = [];
-      for (const f of imgs.slice(0, 10)) {
+      for (const f of imgs) {
         if (f.size > 5 * 1024 * 1024)
           throw new Error(
             `${f.name || "Image"} is over 5MB - carriers reject large MMS.`,
@@ -454,6 +460,10 @@ export function AdminTextsInbox({
     const phone = active ?? newPhone;
     if (!phone || busy || uploading || drafting || sending.current.has(composerKey)) return;
     if (!draft.trim() && pendingImages.length === 0) return;
+    if (!schedule.valid) {
+      setError("Choose a future Eastern time.");
+      return;
+    }
     if (reviewRequired) {
       if (draft.trim().length > 1500) {
         setError("Please shorten the message to 1,500 characters before review.");
@@ -472,26 +482,36 @@ export function AdminTextsInbox({
     setBusy(true);
     setError("");
     try {
-      const res = await fetch("/api/admin/sms", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          phone,
-          body: confirmedText ?? draft.trim(),
-          wordingReviewed: confirmedText !== undefined ? true : undefined,
-          channel: mode === "whatsapp" ? "whatsapp" : "sms",
-          note: mode === "note" ? true : undefined,
-          mediaUrls: mode === "note" ? undefined : pendingImages,
-          name: !active && newName.trim() ? newName.trim() : undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Send failed");
+      const message = {
+        phone,
+        body: confirmedText ?? draft.trim(),
+        wordingReviewed: confirmedText !== undefined ? true : undefined,
+        name: !active && newName.trim() ? newName.trim() : undefined,
+      };
+      let sentTo: string;
+      if (schedule.slot) {
+        const queued = await schedule.enqueue({ ...message, mediaUrls: pendingImages });
+        sentTo = queued.phone;
+      } else {
+        const res = await fetch("/api/admin/sms", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...message,
+            channel: mode === "whatsapp" ? "whatsapp" : "sms",
+            note: mode === "note" ? true : undefined,
+            mediaUrls: mode === "note" ? undefined : pendingImages,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? "Send failed");
+        sentTo = data.message.phone;
+      }
       if (reviewRequired) setReview(null);
       setDraft("");
       setPendingImages([]);
       if (!active) {
-        setActive(current => current ?? data.message.phone);
+        setActive(current => current ?? sentTo);
         setNewPhone("");
         setNewName("");
       } else if (selectedPhone.current === active) void loadThread(active);
@@ -572,6 +592,7 @@ export function AdminTextsInbox({
           channel={mode === "sms" ? "SMS" : "WhatsApp"}
           recipient={[activeConvo?.name || (!active && newName.trim()), active ?? newPhone].filter(Boolean).join(" · ")}
           attachments={pendingImages.length}
+          scheduledFor={schedule.label}
           busy={busy}
           error={error}
           onCancel={() => {setReview(null); setError("");}}
@@ -971,7 +992,7 @@ export function AdminTextsInbox({
         </div>
 
         <div
-          className={`border-t p-3 lg:pr-28 xl:pr-3 ${mode === "note" ? "border-amber-500/30 bg-amber-500/[0.04]" : "border-line bg-background/20"}`}
+          className={`max-h-[60dvh] overflow-y-auto border-t p-3 lg:pr-28 xl:pr-3 ${mode === "note" ? "border-amber-500/30 bg-amber-500/[0.04]" : "border-line bg-background/20"}`}
         >
           {error && <p className="mb-2 text-sm text-red-400">{error}</p>}
           <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
@@ -1035,6 +1056,10 @@ export function AdminTextsInbox({
               </button>
             )}
           </div>
+          {mode === "sms" && (
+            <SmsSchedule schedule={schedule} phone={active ?? newPhone}
+              disabled={busy || uploading || drafting} onChoose={() => setError("")} />
+          )}
           {(pendingImages.length > 0 || uploading) && (
             <div className="mb-2 flex flex-wrap gap-2">
               {pendingImages.map((u, i) => (
@@ -1053,6 +1078,7 @@ export function AdminTextsInbox({
                       setPendingImages((p) => p.filter((_, j) => j !== i))
                     }
                     className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-red-500 text-white text-xs leading-none"
+                    disabled={busy || uploading}
                     aria-label="Remove"
                   >
                     ×
@@ -1120,13 +1146,14 @@ export function AdminTextsInbox({
                 onClick={() => void send()}
                 disabled={
                   busy ||
-                  uploading || drafting ||
+                  uploading || drafting || !schedule.valid ||
                   (!draft.trim() && pendingImages.length === 0) ||
                   (!active && !newPhone.trim())
                 }
                 className="display min-h-[44px] flex-1 rounded-md bg-brand px-5 text-on-brand hover:bg-brand-dark disabled:opacity-50"
               >
                 {busy ? "…" : mode === "note" ? "Save note" :
+                  schedule.slot ? reviewRequired ? "Review schedule" : "Schedule SMS" :
                   (reviewRequired ? "Review " : "Send ") + (mode === "sms" ? "SMS" : "WhatsApp")}
               </button>
             </div>

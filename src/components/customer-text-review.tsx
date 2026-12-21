@@ -8,6 +8,7 @@ type ReviewProps = {
   channel: "SMS" | "WhatsApp" | "Design reply";
   recipient: string;
   attachments: number;
+  scheduledFor?: string;
   busy: boolean;
   error: string;
   onCancel: () => void;
@@ -17,7 +18,7 @@ type ReviewProps = {
 // The caller mounts a fresh review for each draft. Nothing in this component
 // can send a message except the explicit confirmation button.
 export function CustomerTextReview({
-  original, channel, recipient, attachments, busy, error, onCancel, onSend,
+  original, channel, recipient, attachments, scheduledFor, busy, error, onCancel, onSend,
 }: ReviewProps) {
   const modal = useRef<HTMLDialogElement>(null);
   const [suggestion, setSuggestion] = useState<string | null>(null);
@@ -81,6 +82,7 @@ export function CustomerTextReview({
           <p className="mt-1 break-words text-sm text-muted">
             {channel} to {recipient}{attachments > 0 && " · " + attachments + (attachments === 1 ? " attachment" : " attachments")}
           </p>
+          {scheduledFor && <p className="mt-1 text-sm font-medium">Scheduled for {scheduledFor}</p>}
         </header>
         <div className="rounded-xl bg-background p-3">
           <h3 className="mb-1 text-xs font-semibold text-muted">Your draft</h3>
@@ -116,7 +118,7 @@ export function CustomerTextReview({
           <button type="button" className={secondary} disabled={busy} onClick={onCancel}>Cancel</button>
           {ready && <button type="button" className="min-h-11 rounded-lg bg-brand px-5 py-2 text-sm font-semibold text-on-brand hover:bg-brand-dark disabled:opacity-50"
             disabled={busy || !edited.trim() || tooLong} onClick={() => onSend(edited.trim())}>
-            {busy ? "Sending…" : design ? "Send reply" : "Send " + channel}
+            {scheduledFor ? busy ? "Scheduling…" : "Schedule SMS" : busy ? "Sending…" : design ? "Send reply" : "Send " + channel}
           </button>}
         </footer>
       </div>

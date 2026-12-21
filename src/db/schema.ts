@@ -1075,6 +1075,21 @@ export const smsMessages = pgTable(
   (t) => [index("sms_messages_phone_idx").on(t.phone, t.createdAt)],
 );
 
+// Pending texts stay separate from history until the provider accepts them.
+export const scheduledSms = pgTable("scheduled_sms", {
+  id: uuid("id").primaryKey(), // Stable client request ID for safe submission retries
+  phone: text("phone").notNull(),
+  body: text("body").notNull(),
+  mediaUrls: jsonb("media_urls").$type<string[]>().notNull(),
+  staff: text("staff").notNull(),
+  sendAt: timestamp("send_at", { withTimezone: true }).notNull(),
+  status: text("status").notNull().default("pending"),
+  detail: text("detail"),
+  twilioSid: text("twilio_sid"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("scheduled_sms_due_idx").on(t.status, t.sendAt)]);
+
 // Back-office logins with roles. Each person has their OWN password (no
 // usernames - the password identifies them at login). Roles gate what the
 // sidebar shows and which pages load:

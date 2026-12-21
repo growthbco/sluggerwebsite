@@ -4,6 +4,7 @@ import { useRef } from "react";
 import Image from "next/image";
 import { upload } from "@vercel/blob/client";
 import { DropZone } from "./drop-zone";
+import { SmsSchedule, useSmsSchedule } from "./sms-schedule";
 import { useThreadState } from "./use-thread-state";
 import "./inbox-composer.css";
 
@@ -38,6 +39,7 @@ export function InboxComposer({ channel, id, contact, manageToken, sender, prefe
   const [delivery, setDelivery] = useThreadState<Delivery | null>(thread, null);
   const via = delivery ?? preferred;
   const key = thread + ":" + (note ? "note" : channel === "email" ? "email" : via);
+  const schedule = useSmsSchedule(key);
   const [draft, setDraft] = useThreadState(key, "");
   const [images, setImages] = useThreadState<string[]>(key, []);
   const [pending, setPending] = useThreadState<Action | null>(key, null);
@@ -49,7 +51,7 @@ export function InboxComposer({ channel, id, contact, manageToken, sender, prefe
   const unavailable = !id || (email && !note && !manageToken);
   const limit = email ? 2000 : 1500;
   const body = draft.trim();
-  const canSend = !unavailable && !pending && draft.length <= limit && (body || images.length);
+  const canSend = schedule.valid && !unavailable && !pending && draft.length <= limit && (body || images.length);
   const destination = email ? "email" : via === "whatsapp" ? "WhatsApp" : "SMS";
 
   // Capture all destinations and setters from the initiating render. Keep other
@@ -73,7 +75,9 @@ export function InboxComposer({ channel, id, contact, manageToken, sender, prefe
   function send() {
     if (!canSend) return;
     void run("send", async () => {
-      if (email && note) {
+      if (schedule.slot) {
+        await schedule.enqueue({ phone: id, body, mediaUrls: images });
+      } else if (email && note) {
         await post("/api/admin/inbox-state", { channel, id, body });
       } else if (email) {
         await post(design + "/message", { text: body, name: sender, attachments: images });
@@ -166,6 +170,12 @@ export function InboxComposer({ channel, id, contact, manageToken, sender, prefe
           ))}
         </div>
       )}
+      {!email && !note && via === "sms" && id && (
+        <SmsSchedule schedule={schedule} phone={id} disabled={!!pending} onChoose={() => {
+          setDelivery("sms");
+          setError("");
+        }} />
+      )}
       {unavailable && <p role="status">Waiting for conversation details to enable replies…</p>}
       {error && <p role="alert">{error}</p>}
       {draft.length > limit && <p role="alert">Shorten this message by {draft.length - limit} characters.</p>}
@@ -188,7 +198,8 @@ export function InboxComposer({ channel, id, contact, manageToken, sender, prefe
           </>
         )}
         <button key={key} type="button" className="v2-compose-send" disabled={!canSend} onClick={send}>
-          {pending === "send" ? note ? "Saving…" : "Sending…" : note ? "Save note" : "Send " + destination}
+          {schedule.slot ? pending === "send" ? "Scheduling…" : "Schedule SMS" :
+            pending === "send" ? note ? "Saving…" : "Sending…" : note ? "Save note" : "Send " + destination}
         </button>
       </div>
     </section>
