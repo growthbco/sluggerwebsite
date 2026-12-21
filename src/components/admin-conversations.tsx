@@ -16,6 +16,7 @@ export function AdminConversations({
   initialEmail,
   initialOpen,
   currentUserName,
+  reviewTexts = false,
   restricted = false,
 }: {
   initialTab?: Tab;
@@ -24,6 +25,7 @@ export function AdminConversations({
   initialEmail?: string;
   initialOpen?: string;
   currentUserName: string;
+  reviewTexts?: boolean;
   restricted?: boolean;
 }) {
   const [tab, setTab] = useState<Tab>(initialTab);
@@ -63,6 +65,7 @@ export function AdminConversations({
           the active one is shown. */}
       <div className={tab === "texts" ? "" : "hidden"}>
         <AdminTextsInbox
+          reviewTexts={reviewTexts}
           initialPhone={initialPhone}
           initialName={initialName}
           restricted={restricted}

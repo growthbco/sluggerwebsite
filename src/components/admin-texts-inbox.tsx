@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AssignmentEditor, AssignmentLabel, assignmentView, useInboxList, type WorkFilter } from "./inbox-assignment";
 import { useThreadState } from "./use-thread-state";
+import { CustomerTextReview } from "./customer-text-review";
 import { OrderSnapshot } from "./workspace-orders";
 import Link from "next/link";
 import Image from "next/image";
@@ -146,7 +147,8 @@ export function AdminTextsInbox({
   initialPhone,
   initialName,
   restricted = false,
-}: { initialPhone?: string; initialName?: string; restricted?: boolean } = {}) {
+  reviewTexts = false,
+}: { initialPhone?: string; initialName?: string; restricted?: boolean; reviewTexts?: boolean } = {}) {
   const { rows: convos, assignments, reload: loadConvos, onSave } = useInboxList<Conversation>("sms");
   const [active, setActive] = useState<string | null>(null);
   // Mobile is master-detail: the list OR the open thread, never both cramped
@@ -191,6 +193,11 @@ export function AdminTextsInbox({
   const [pendingImages, setPendingImages] = useThreadState<string[]>(composerKey, []);
   const [uploading, setUploading] = useThreadState(composerKey, false);
   const [error, setError] = useThreadState(composerKey, "");
+  const [review, setReview] = useState<string | null>(null);
+  const reviewRequired = reviewTexts && mode !== "note" && Boolean(draft.trim());
+  // Bind a review to the exact destination, channel, text and attachment set.
+  const reviewKey = reviewRequired ? JSON.stringify([composerKey, draft, pendingImages]) : null;
+  const sending = useRef(new Set<string>());
   const threadRef = useRef<HTMLDivElement>(null);
 
   // AI draft: reads the whole thread + the customer's real orders and puts a
@@ -443,10 +450,25 @@ export function AdminTextsInbox({
     setEditingName(false);
   }
 
-  async function send() {
+  async function send(confirmedText?: string) {
     const phone = active ?? newPhone;
-    if (!phone || busy || uploading || drafting) return;
+    if (!phone || busy || uploading || drafting || sending.current.has(composerKey)) return;
     if (!draft.trim() && pendingImages.length === 0) return;
+    if (reviewRequired) {
+      if (draft.trim().length > 1500) {
+        setError("Please shorten the message to 1,500 characters before review.");
+        return;
+      }
+      if (confirmedText === undefined) {
+        setError("");
+        setReview(reviewKey);
+        return;
+      }
+      if (!review || review !== reviewKey || !confirmedText.trim() || confirmedText.length > 1500) return;
+    } else if (confirmedText !== undefined) {
+      return;
+    }
+    sending.current.add(composerKey);
     setBusy(true);
     setError("");
     try {
@@ -455,7 +477,8 @@ export function AdminTextsInbox({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           phone,
-          body: draft.trim(),
+          body: confirmedText ?? draft.trim(),
+          wordingReviewed: confirmedText !== undefined ? true : undefined,
           channel: mode === "whatsapp" ? "whatsapp" : "sms",
           note: mode === "note" ? true : undefined,
           mediaUrls: mode === "note" ? undefined : pendingImages,
@@ -464,6 +487,7 @@ export function AdminTextsInbox({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Send failed");
+      if (reviewRequired) setReview(null);
       setDraft("");
       setPendingImages([]);
       if (!active) {
@@ -475,6 +499,7 @@ export function AdminTextsInbox({
     } catch (e) {
       setError(e instanceof Error ? e.message : "Send failed");
     } finally {
+      sending.current.delete(composerKey);
       setBusy(false);
     }
   }
@@ -541,6 +566,18 @@ export function AdminTextsInbox({
 
   return (
     <div className={`crm-inbox relative flex min-h-[32rem] flex-col overflow-hidden border border-line bg-steel shadow-[0_18px_60px_rgba(0,0,0,0.18)] lg:grid lg:h-[calc(100dvh-10.5rem)] lg:max-h-[52rem] lg:min-h-0 lg:grid-cols-[20rem_minmax(0,1fr)] ${restricted ? "" : "xl:grid-cols-[19rem_minmax(28rem,1fr)_18rem]"}`}>
+      {review && review === reviewKey && mode !== "note" && (
+        <CustomerTextReview
+          original={draft.trim()}
+          channel={mode === "sms" ? "SMS" : "WhatsApp"}
+          recipient={[activeConvo?.name || (!active && newName.trim()), active ?? newPhone].filter(Boolean).join(" · ")}
+          attachments={pendingImages.length}
+          busy={busy}
+          error={error}
+          onCancel={() => {setReview(null); setError("");}}
+          onSend={send}
+        />
+      )}
       {/* ── Conversations ─────────────────────────────────────────── */}
       <aside
         className={`min-w-0 flex-col overflow-hidden bg-steel lg:h-full lg:min-h-0 lg:border-r lg:border-line ${mobileView === "thread" ? "hidden lg:flex" : "flex h-[calc(100dvh-9rem)]"}`}
@@ -1041,7 +1078,7 @@ export function AdminTextsInbox({
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  send();
+                  if (!e.repeat) void send();
                 }
               }}
               onPaste={(e) => {
@@ -1080,7 +1117,7 @@ export function AdminTextsInbox({
               )}
               <button
                 type="button"
-                onClick={send}
+                onClick={() => void send()}
                 disabled={
                   busy ||
                   uploading || drafting ||
@@ -1089,7 +1126,8 @@ export function AdminTextsInbox({
                 }
                 className="display min-h-[44px] flex-1 rounded-md bg-brand px-5 text-on-brand hover:bg-brand-dark disabled:opacity-50"
               >
-                {busy ? "…" : mode === "note" ? "Save note" : mode === "sms" ? "Send SMS" : "Send WhatsApp"}
+                {busy ? "…" : mode === "note" ? "Save note" :
+                  (reviewRequired ? "Review " : "Send ") + (mode === "sms" ? "SMS" : "WhatsApp")}
               </button>
             </div>
           </DropZone>

@@ -7,6 +7,7 @@ import { loadAssignments, forThreads } from "@/lib/inbox-assignments";
 import { requireApiRole } from "@/lib/admin-auth";
 import { sendSms, toE164 } from "@/lib/sms";
 import { customerContext, namesByPhone } from "@/lib/sms-crm";
+import { needsTextReview } from "@/lib/customer-text-review";
 
 export const runtime = "nodejs";
 
@@ -140,10 +141,19 @@ export async function POST(req: Request) {
   const gate = await requireApiRole("conversations");
   if (!gate.ok) return NextResponse.json({ error: gate.status === 403 ? "Forbidden" : "Unauthorized" }, { status: gate.status });
   if (!dbEnabled()) return NextResponse.json({ error: "Database not configured" }, { status: 503 });
-  let body: { phone?: string; body?: string; channel?: string; name?: string; note?: boolean; mediaUrls?: string[] } = {};
+  let body: { phone?: string; body?: string; channel?: string; name?: string; note?: boolean; mediaUrls?: string[]; wordingReviewed?: boolean } = {};
   try { body = await req.json(); } catch {}
   const phone = toE164(body.phone ?? "");
-  const text = (body.body ?? "").trim().slice(0, 1500);
+  const original = (body.body ?? "").trim();
+  if (original && body.note !== true && needsTextReview(gate.session)) {
+    if (body.wordingReviewed !== true) {
+      return NextResponse.json({ error: "Refresh Texts and review your message before sending. Nothing was sent." }, { status: 409 });
+    }
+    if (original.length > 1500) {
+      return NextResponse.json({ error: "Please shorten the message to 1,500 characters." }, { status: 400 });
+    }
+  }
+  const text = original.slice(0, 1500);
   // Only our own public Blob URLs may be attached (no arbitrary MediaUrl).
   const mediaUrls = (body.mediaUrls ?? [])
     .filter((u): u is string => typeof u === "string" && /^https:\/\/[^ ]+\.public\.blob\.vercel-storage\.com\//.test(u))

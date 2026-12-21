@@ -4,6 +4,7 @@ import { dbEnabled, getDb } from "@/db";
 import { smsContacts, smsMessages, teamOrders } from "@/db/schema";
 import { requireApiRole } from "@/lib/admin-auth";
 import { sendSms, toE164 } from "@/lib/sms";
+import { needsTextReview } from "@/lib/customer-text-review";
 
 export const runtime = "nodejs";
 
@@ -14,6 +15,9 @@ export async function POST(req: Request) {
       { error: gate.status === 403 ? "Forbidden" : "Unauthorized" },
       { status: gate.status },
     );
+  }
+  if (needsTextReview(gate.session)) {
+    return NextResponse.json({ error: "Open Texts to review this message before sending." }, { status: 409 });
   }
   if (!dbEnabled()) return NextResponse.json({ error: "Database not configured" }, { status: 503 });
 

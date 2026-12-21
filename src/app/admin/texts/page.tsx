@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { adminEnabled, canAccess, getAdminSession } from "@/lib/admin-auth";
 import { AdminConversations } from "@/components/admin-conversations";
+import { needsTextReview } from "@/lib/customer-text-review";
 
 export const metadata: Metadata = {
   title: "Conversations",
@@ -41,6 +42,7 @@ export default async function AdminTextsPage({
           initialEmail={email}
           initialOpen={open}
           currentUserName={session.name}
+          reviewTexts={needsTextReview(session)}
           restricted={restricted}
         />
       </div>
