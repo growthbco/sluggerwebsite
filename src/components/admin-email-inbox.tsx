@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AssignmentEditor, AssignmentLabel, assignmentView, useInboxList, type WorkFilter } from "./inbox-assignment";
 import { useThreadState } from "./use-thread-state";
+import { useDesignReplyReview } from "./use-design-reply-review";
 import { OrderSnapshot } from "./workspace-orders";
 import Link from "next/link";
 import Image from "next/image";
@@ -86,8 +87,9 @@ export function AdminEmailInbox({
   initialOpen,
   initialEmail,
   currentUserName,
+  reviewReplies = false,
   restricted = false,
-}: { initialOpen?: string; initialEmail?: string; currentUserName: string; restricted?: boolean }) {
+}: { initialOpen?: string; initialEmail?: string; currentUserName: string; restricted?: boolean; reviewReplies?: boolean }) {
   const { rows: threads, assignments, reload: loadThreads, onSave } = useInboxList<Thread>("email");
   const [thread, setActive] = useState<Active | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -232,9 +234,8 @@ export function AdminEmailInbox({
     }
   }
 
-  async function send() {
-    if (!active || busy || uploading || drafting) return;
-    if (!draft.trim() && pendingImages.length === 0) return;
+  async function deliver(text: string, reviewed: boolean) {
+    if (!active) return false;
     setBusy(true);
     setError("");
     try {
@@ -247,7 +248,8 @@ export function AdminEmailInbox({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            text: draft.trim(),
+            text,
+            wordingReviewed: reviewed || undefined,
             name: sender,
             attachments: pendingImages,
           }),
@@ -261,12 +263,22 @@ export function AdminEmailInbox({
         a?.id === active.id ? { ...a, messages: data.messages ?? a.messages } : a,
       );
       loadThreads();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Send failed");
+      return false;
     } finally {
       setBusy(false);
     }
   }
+
+  const { required, dialog, send } = useDesignReplyReview({
+    enabled: reviewReplies,
+    requestKey: active?.manageToken ?? "",
+    recipient: [active?.teamName, active?.reference].filter(Boolean).join(" · "),
+    draft, attachments: pendingImages, busy: !active || busy || uploading || drafting,
+    error, setError, deliver,
+  });
 
   const q = search.trim().toLowerCase();
   const work = assignmentView(assignments, threads.filter(row => !row.archived).map(row => row.id));
@@ -302,6 +314,7 @@ export function AdminEmailInbox({
 
   return (
     <div className={`crm-inbox relative flex min-h-[32rem] flex-col overflow-hidden border border-line bg-steel shadow-[0_18px_60px_rgba(0,0,0,0.18)] lg:grid lg:h-[calc(100dvh-10.5rem)] lg:max-h-[52rem] lg:min-h-0 lg:grid-cols-[22rem_minmax(0,1fr)] ${restricted ? "" : "xl:grid-cols-[19rem_minmax(0,1fr)_18rem]"}`}>
+      {dialog}
       {/* ── Threads ───────────────────────────────────────────────── */}
       <aside
         className={`min-w-0 flex-col overflow-hidden bg-steel lg:h-full lg:min-h-0 lg:border-r lg:border-line ${mobileView === "thread" ? "hidden lg:flex" : "flex h-[calc(100dvh-9rem)]"}`}
@@ -640,7 +653,7 @@ export function AdminEmailInbox({
                     }
                     className="display min-h-[44px] flex-1 rounded-md bg-brand px-5 text-on-brand hover:bg-brand-dark disabled:opacity-50"
                   >
-                    {busy ? "…" : "Send"}
+                    {busy ? "…" : required ? "Review reply" : "Send"}
                   </button>
                 </div>
               </DropZone>

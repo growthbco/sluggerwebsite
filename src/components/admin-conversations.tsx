@@ -73,6 +73,7 @@ export function AdminConversations({
       </div>
       <div className={tab === "email" ? "" : "hidden"}>
         <AdminEmailInbox
+          reviewReplies={reviewTexts}
           initialOpen={initialOpen}
           initialEmail={initialEmail}
           currentUserName={currentUserName}

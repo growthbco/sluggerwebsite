@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { DESIGN_REPLY_LIMIT, TEXT_LIMIT } from "@/lib/customer-text-review";
 
 type ReviewProps = {
   original: string;
-  channel: "SMS" | "WhatsApp";
+  channel: "SMS" | "WhatsApp" | "Design reply";
   recipient: string;
   attachments: number;
   busy: boolean;
@@ -25,7 +26,9 @@ export function CustomerTextReview({
   const [attempt, retry] = useState(0);
   const waiting = status === "waiting";
   const ready = status === "ready" || status === "manual";
-  const tooLong = edited.length > 1500;
+  const design = channel === "Design reply";
+  const limit = design ? DESIGN_REPLY_LIMIT : TEXT_LIMIT;
+  const tooLong = edited.length > limit;
 
   useEffect(() => {
     const dialog = modal.current!;
@@ -39,7 +42,7 @@ export function CustomerTextReview({
     let abandoned = false;
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch("/api/admin/sms/polish", {
+        const response = await fetch(design ? "/api/admin/design-request/polish" : "/api/admin/sms/polish", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: original }),
@@ -47,7 +50,7 @@ export function CustomerTextReview({
         });
         if (!response.ok) throw Error();
         const { suggestion: copy } = await response.json();
-        if (typeof copy !== "string" || !copy.trim() || copy.length > 1500) throw Error();
+        if (typeof copy !== "string" || !copy.trim() || copy.length > limit) throw Error();
         if (abandoned) return;
         setSuggestion(copy);
         setEdited(copy);
@@ -64,7 +67,7 @@ export function CustomerTextReview({
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [original, attempt]);
+  }, [original, attempt, design, limit]);
 
   const secondary = "min-h-11 rounded-lg border border-line px-3 py-2 text-sm font-medium hover:bg-steel-2 disabled:opacity-50";
   return (
@@ -95,7 +98,7 @@ export function CustomerTextReview({
           <label htmlFor="review-text" className="block text-sm font-semibold">Message to send</label>
           <p className="mt-1 text-xs text-muted" id="review-reminder">
             {suggestion === original ? "No changes suggested. " : suggestion ? "AI suggestion. " : ""}
-            Check names, prices, sizes and dates before sending.
+            {design ? "Check names, colors, placement and dates before sending." : "Check names, prices, sizes and dates before sending."}
           </p>
           <textarea id="review-text" value={edited} rows={5} disabled={busy} aria-describedby="review-reminder"
             className="mt-2 w-full resize-y rounded-xl border border-line bg-background px-3 py-2 text-base leading-relaxed"
@@ -105,7 +108,7 @@ export function CustomerTextReview({
               onClick={() => setEdited(edited === original ? suggestion : original)}>
               {edited === original ? "Restore suggestion" : "Use original"}
             </button>}
-            <span className={"ml-auto text-xs " + (tooLong ? "text-red-500" : "text-muted")}>{edited.length} / 1500</span>
+            <span className={"ml-auto text-xs " + (tooLong ? "text-red-500" : "text-muted")}>{edited.length} / {limit}</span>
           </div>
         </div>}
         {error && <p className="text-sm text-red-500" role="alert">{error}</p>}
@@ -113,7 +116,7 @@ export function CustomerTextReview({
           <button type="button" className={secondary} disabled={busy} onClick={onCancel}>Cancel</button>
           {ready && <button type="button" className="min-h-11 rounded-lg bg-brand px-5 py-2 text-sm font-semibold text-on-brand hover:bg-brand-dark disabled:opacity-50"
             disabled={busy || !edited.trim() || tooLong} onClick={() => onSend(edited.trim())}>
-            {busy ? "Sending…" : "Send " + channel}
+            {busy ? "Sending…" : design ? "Send reply" : "Send " + channel}
           </button>}
         </footer>
       </div>

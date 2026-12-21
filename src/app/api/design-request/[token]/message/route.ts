@@ -9,14 +9,13 @@ import { emailDesignerMessage } from "@/lib/email";
 import { postDesignThreadUpdate } from "@/lib/discord";
 import { smsIfConsented, textedRecently } from "@/lib/sms";
 import { requireApiRole, type AdminSession } from "@/lib/admin-auth";
+import { DESIGN_REPLY_LIMIT, needsTextReview } from "@/lib/customer-text-review";
 
 export const runtime = "nodejs";
 // Headroom for the human-like reply pause below (client's own message still
 // returns instantly - the AI answer is posted after the delay in the
 // background via waitUntil).
 export const maxDuration = 300;
-
-const MAX_MESSAGE_LENGTH = 2000;
 
 // The token doubles as auth AND identity: the private manage link belongs to
 // the designer, the status link to the client.
@@ -63,13 +62,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   }
   const { request, from } = resolved;
 
-  let body: { text?: string; name?: string; attachments?: string[] } = {};
+  let body: { text?: string; name?: string; attachments?: string[]; wordingReviewed?: boolean } = {};
   try {
     body = await req.json();
   } catch {}
-  const text = (body.text ?? "").trim().slice(0, MAX_MESSAGE_LENGTH);
+  const draft = typeof body?.text === "string" ? body.text.trim() : "";
+  if (authenticatedSender && needsTextReview(authenticatedSender) && draft) {
+    if (body.wordingReviewed !== true) {
+      return NextResponse.json({ error: "Review your reply before sending. Refresh this page if the preview is missing." }, { status: 409 });
+    }
+    if (draft.length > DESIGN_REPLY_LIMIT) {
+      return NextResponse.json({ error: "Shorten your reply to 2,000 characters." }, { status: 400 });
+    }
+  }
+  const text = draft.slice(0, DESIGN_REPLY_LIMIT);
   // Only accept our own Blob URLs, cap the count. A message can be just files.
-  const attachments = (body.attachments ?? [])
+  const attachments = (Array.isArray(body?.attachments) ? body.attachments : [])
     .filter((u): u is string => typeof u === "string" && /^https:\/\/[^ ]+\.public\.blob\.vercel-storage\.com\//.test(u))
     .slice(0, 10);
   if (!text && attachments.length === 0) {

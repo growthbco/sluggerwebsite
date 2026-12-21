@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useDesignReplyReview } from "./use-design-reply-review";
 import Image from "next/image";
 import { upload } from "@vercel/blob/client";
 import type { DesignMessage } from "@/components/design-messages";
@@ -56,6 +57,8 @@ export function DesignConversation({
   phone,
   name,
   currentUserName,
+  reviewReplies,
+  recipient,
   restricted = false,
   initialDesignMessages,
 }: {
@@ -63,6 +66,8 @@ export function DesignConversation({
   phone: string | null;
   name?: string | null;
   currentUserName: string;
+  reviewReplies: boolean;
+  recipient: string;
   restricted?: boolean;
   initialDesignMessages: DesignMessage[];
 }) {
@@ -155,13 +160,11 @@ export function DesignConversation({
     }
   }
 
-  async function send() {
-    const text = draft.trim();
-    if (!text && pending.length === 0) return;
+  async function deliver(text: string, reviewed: boolean) {
     const effectiveSenderName = restricted ? currentUserName : senderName;
     if (channel === "email" && !effectiveSenderName) {
       setError("Pick who's replying first.");
-      return;
+      return false;
     }
     setBusy("sending");
     setError("");
@@ -171,7 +174,10 @@ export function DesignConversation({
         const res = await fetch(`/api/design-request/${token}/message`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, ...(!restricted ? { name: effectiveSenderName } : {}), attachments: pending }),
+          body: JSON.stringify({
+            text, wordingReviewed: reviewed || undefined,
+            ...(!restricted ? { name: effectiveSenderName } : {}), attachments: pending,
+          }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Could not send");
@@ -188,12 +194,20 @@ export function DesignConversation({
       }
       setDraft("");
       setPending([]);
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       setBusy("");
     }
   }
+
+  const { required, dialog, send } = useDesignReplyReview({
+    enabled: reviewReplies && channel === "email",
+    requestKey: token, recipient, draft, attachments: pending, busy: !!busy || uploading,
+    error, setError, deliver,
+  });
 
   async function suggestReply() {
     if (channel !== "email") return;
@@ -238,6 +252,7 @@ export function DesignConversation({
 
   return (
     <section>
+      {dialog}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="display text-xl text-foreground">Messages</h2>
         <div className="flex items-center gap-2">
@@ -350,12 +365,12 @@ export function DesignConversation({
           </div>
         )}
 
-        <div className="mt-3 flex gap-2 items-end">
+        <div className="mt-3 flex flex-wrap gap-2 items-end">
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             placeholder={channel === "text" ? "Type a text to the customer..." : "Message the client (emailed with a link back)..."}
-            className="flex-1 bg-steel border border-line px-3 py-2.5 text-sm text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none min-h-16"
+            className="min-w-0 basis-full sm:flex-1 bg-steel border border-line px-3 py-2.5 text-sm text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none min-h-16"
             disabled={busy === "sending"}
           />
           <label
@@ -374,7 +389,7 @@ export function DesignConversation({
             disabled={busy !== "" || uploading || (!draft.trim() && pending.length === 0)}
             className="clip-slant bg-brand text-on-brand display text-sm px-5 py-3 hover:bg-brand-dark disabled:opacity-50"
           >
-            {busy === "sending" ? "Sending..." : channel === "text" ? "Send Text" : "Send Email"}
+            {busy === "sending" ? "Sending..." : required ? "Review reply" : channel === "text" ? "Send Text" : "Send Email"}
           </button>
         </div>
         {error && <p className="mt-2 text-sm text-brand">{error}</p>}

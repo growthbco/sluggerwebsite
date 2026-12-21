@@ -14,6 +14,7 @@ import { AdminPageHeader } from "@/components/admin-page-header";
 import { ManageTabs, type ManageTab } from "@/components/manage-tabs";
 import { DesignManagePanel } from "@/components/design-manage-panel";
 import { DesignConversation } from "@/components/design-conversation";
+import { needsTextReview } from "@/lib/customer-text-review";
 import { AiDesignStudio } from "@/components/ai-design-studio";
 import { DesignProgress } from "@/components/design-progress";
 import { PrintFileThumbs } from "@/components/print-file-thumbs";
@@ -404,6 +405,9 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
       label: `Messages (${request.messages?.length ?? 0})`,
       content: (
         <DesignConversation
+          key={request.id}
+          reviewReplies={needsTextReview(session)}
+          recipient={[request.teamName, request.reference].filter(Boolean).join(" · ")}
           token={token}
           phone={smsPhone}
           name={restricted ? null : request.contactName}
