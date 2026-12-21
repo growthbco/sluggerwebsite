@@ -729,6 +729,13 @@
       "when": 1797854400000,
       "tag": "0103_call_results",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1797940800000,
+      "tag": "0104_scheduled_sms",
+      "breakpoints": true
     }
   ]
 }
