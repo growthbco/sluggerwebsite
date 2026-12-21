@@ -1,6 +1,7 @@
 // Auto-pricing for quote-first team orders: roster rows x the public price
 // list. Jersey price follows the order's jersey style; rush uses billable piece-count tiers.
 
+import { PRACTICE_JERSEY_CENTS } from "@/lib/pricing";
 import { itemKeyForSizeField, itemLabel } from "@/lib/order-items";
 import { rushFeeCentsForPieces } from "@/lib/rush-pricing";
 
@@ -9,7 +10,7 @@ const ITEM_PRICES: Record<string, number> = {
   jersey: 2800, // crew default; V-neck and premium cuts are overridden below
   hockey_jersey: 5500, // ice-hockey sweater; ~2.3x the $24 designer cost
   flag_football_jersey: 2800, // sleeveless compression game shirt
-  practice_jersey: 2000,
+  practice_jersey: PRACTICE_JERSEY_CENTS,
   polo: 3500,
   polo_pin_dot: 3500,
   knickers: 4000,
