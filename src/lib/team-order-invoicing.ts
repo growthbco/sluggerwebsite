@@ -6,12 +6,15 @@
 // Each is a one-time Stripe Payment Link (checkout sessions expire in 24h;
 // payment links don't).
 
-import { eq } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { recordInvoiceEmail } from "@/lib/order-history";
+import { getRecordedProduction, getRequestedProducts, reviewTeamPricing, teamInvoiceCredit, type ProfitReview } from "@/lib/team-order-profit";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { getDb } from "@/db";
-import { teamOrders } from "@/db/schema";
+import { crmActivity, teamOrders } from "@/db/schema";
 import { getRoster, invoiceRosterEntries, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
-import { computeTeamOrderQuote, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
+import { computeTeamOrderPricing, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
 import { taxCents, SALES_TAX_LABEL } from "@/lib/pricing";
 import { emailTeamOrderInvoice } from "@/lib/email";
 import { getStripe } from "@/lib/stripe";
@@ -50,12 +53,43 @@ async function deactivateSupersededPaymentLinks(
   }
 }
 
-export async function sendTeamOrderInvoice(opts: {
+type InvoiceOptions = {
   teamOrderId: string;
   stage: "deposit" | "balance";
   ship?: "auto" | "pickup";
   shipWeightOz?: number;
-}): Promise<InvoiceResult> {
+};
+
+export type InvoiceReview = {
+  revision: string;
+  profit: ProfitReview;
+  recipient: string;
+  stage: "deposit" | "full" | "balance";
+  dueCents: number;
+  creditCents: number;
+  taxCents: number;
+  taxExempt: boolean;
+  shippingCents: number;
+  fullPaymentCents: number | null;
+  localPickup: boolean;
+  rush: boolean;
+};
+type PreviewResult = { ok: true; review: InvoiceReview } | Extract<InvoiceResult, { ok: false }>;
+type ReviewDecision = { actor: string; revision: string; reason: string };
+
+/** Only the money-authorized staff endpoint may request private review data.
+ * The preview takes the very same path as send up to the first write. */
+export function previewTeamOrderInvoice(opts: InvoiceOptions): Promise<PreviewResult> {
+  return processInvoice(opts, "preview");
+}
+
+export function sendTeamOrderInvoice(opts: InvoiceOptions, decision?: ReviewDecision): Promise<InvoiceResult> {
+  return processInvoice(opts, "send", decision);
+}
+
+function processInvoice(opts: InvoiceOptions, mode: "preview"): Promise<PreviewResult>;
+function processInvoice(opts: InvoiceOptions, mode: "send", decision?: ReviewDecision): Promise<InvoiceResult>;
+async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", decision?: ReviewDecision): Promise<PreviewResult | InvoiceResult> {
   const stage = opts.stage === "balance" ? "balance" : "deposit";
   const db = getDb();
   const [order] = await db.select().from(teamOrders).where(eq(teamOrders.id, opts.teamOrderId)).limit(1);
@@ -99,18 +133,19 @@ export async function sendTeamOrderInvoice(opts: {
       ));
     for (const s of sibs) {
       if (hasHats(await getRoster(s.id))) {
-        await db.update(teamOrders).set({ embroideryFeeWaived: true }).where(eq(teamOrders.id, order.id));
+        // Save the waiver only with a successful invoice, never during preview.
         order.embroideryFeeWaived = true;
         break;
       }
     }
   }
 
+  const pricing = computeTeamOrderPricing(order, roster);
   let totalCents = order.quotedTotalCents ?? 0;
   let quoteLines: { label: string; quantity: number; unitPriceCents: number; totalCents: number }[] = [];
   if (stage === "deposit") {
     if (roster.length === 0) return { ok: false as const, error: "Roster is empty - nothing to invoice.", status: 400 };
-    const quote = computeTeamOrderQuote(order, roster);
+    const quote = pricing.quote;
     if (quote.totalCents <= 0) return { ok: false as const, error: "Could not price this roster - quote it manually.", status: 400 };
     totalCents = quote.totalCents;
     quoteLines = quote.lines;
@@ -191,10 +226,71 @@ export async function sendTeamOrderInvoice(opts: {
   // the tax on them. Capped so at least $1 is still charged, and decremented
   // from the balance in the webhook when the link is actually paid.
   const bankedCredit = (await getCustomer(order.contactEmail))?.referralCreditCents ?? 0;
-  const creditFor = (goods: number) => (bankedCredit > 0 ? Math.max(0, Math.min(bankedCredit, goods - 100)) : 0);
-  const creditForFull = stage === "deposit" ? creditFor(totalCents) : 0;
-  const creditForBalance = stage === "balance" ? creditFor(dueCents) : 0;
+  const creditForFull = stage === "deposit" ? teamInvoiceCredit(bankedCredit, totalCents) : 0;
+  const creditForBalance = stage === "balance" ? teamInvoiceCredit(bankedCredit, dueCents) : 0;
   const creditAppliedNow = rushRequiresFullPayment ? creditForFull : creditForBalance;
+
+  const [production, request] = await Promise.all([
+    getRecordedProduction(order.id), getRequestedProducts(order.designRequestId),
+  ]);
+  const profit = reviewTeamPricing(order, pricing, {
+    production, request, bankedCredit, locked: stage === "balance",
+  });
+  // Keep an exception scoped to the reviewed product mix and rates. Delivery
+  // changes alone may reissue a link, but new pieces need a fresh decision.
+  const pricingKey = createHash("sha256").update(JSON.stringify([
+    order.id, pricing.quote, profit.lines, profit.costCents, profit.holds, profit.material,
+  ])).digest("hex");
+  if (mode === "send" && !decision && stage === "deposit" && profit.holds.length) {
+    const [last] = await db.select({ action: crmActivity.action, detail: crmActivity.detail }).from(crmActivity)
+      .where(and(
+        eq(sql`${crmActivity.detail}->>'teamOrderId'`, order.id),
+        sql`${crmActivity.action} IN ('Invoice held for review', 'Invoice pricing reviewed')`,
+      )).orderBy(desc(crmActivity.createdAt)).limit(1);
+    const same = (last?.detail as { pricingKey?: string } | undefined)?.pricingKey === pricingKey;
+    if (!(same && last.action === "Invoice pricing reviewed" && order.invoiceUrl && order.quotedTotalCents === totalCents)) {
+      if (!same || last.action !== "Invoice held for review") {
+        await db.insert(crmActivity).values({
+          email: order.contactEmail.trim().toLowerCase(), actor: "Invoicing", action: "Invoice held for review",
+          detail: { teamOrderId: order.id, order: order.reference, pricingKey, stage: rushRequiresFullPayment ? "full" : stage,
+            warnings: profit.holds },
+        });
+      }
+      // This error can reach a customer-facing delivery route or a designer
+      // thread. Only authorized staff should see margins and cost details.
+      return { ok: false, status: 409, error: "The order needs a staff pricing review before an invoice can be issued." };
+    }
+  }
+  if (mode === "preview" || decision) {
+    const preview: Omit<InvoiceReview, "revision"> = {
+      recipient: order.contactEmail, profit, stage: rushRequiresFullPayment ? "full" : stage,
+      dueCents, creditCents: creditAppliedNow, taxCents: order.taxExempt ? 0 : taxCents(dueCents - creditAppliedNow),
+      taxExempt: order.taxExempt, shippingCents: shipCents, localPickup: !!order.localPickup, rush: order.rushShipping,
+      fullPaymentCents: stage === "deposit" && !rushRequiresFullPayment
+        ? totalCents - creditForFull + (order.taxExempt ? 0 : taxCents(totalCents - creditForFull)) + fullShipCents : null,
+    };
+    const revision = createHash("sha256").update(JSON.stringify([
+      order.id, order.teamName, order.reference, order.shippingAddress, order.contactPhone, supersededUrls,
+      pricing.quote, totalCents, preview,
+    ])).digest("hex");
+    if (mode === "preview") return { ok: true, review: { ...preview, revision } };
+    if (!decision || decision.revision !== revision) {
+      return { ok: false, status: 409, error: "Invoice details changed. Review the updated amounts before sending." };
+    }
+    if (profit.warnings.length) {
+      const reason = decision.reason.trim();
+      if (!reason || reason.length > 500) {
+        return { ok: false, status: 400, error: "Enter a short internal reason for the pricing exception." };
+      }
+      // Record the decision separately from delivery. A later transport failure
+      // must never appear as a successful invoice in the order history.
+      await db.insert(crmActivity).values({
+        email: order.contactEmail.trim().toLowerCase(), actor: decision.actor, action: "Invoice pricing reviewed",
+        detail: { teamOrderId: order.id, order: order.reference, stage: preview.stage, reason, revision, pricingKey,
+          warnings: profit.warnings, goodsCents: profit.goodsCents, productionCents: profit.costCents, totalCents },
+      });
+    }
+  }
 
   // Plain-English summary shown under the amount on the Stripe checkout page,
   // so the coach sees what the payment buys and how the two stages work - not
@@ -328,6 +424,7 @@ export async function sendTeamOrderInvoice(opts: {
         ...(stage === "deposit"
           ? { status: "quoted", quotedTotalCents: totalCents, depositCents, invoiceUrl: link.url, fullInvoiceUrl: rushRequiresFullPayment ? link.url : fullLink?.url ?? null }
           : { balanceInvoiceUrl: link.url, shippingChargedCents: shipCents, localPickup: order.localPickup }),
+        ...(order.embroideryFeeWaived ? { embroideryFeeWaived: true } : {}),
         invoiceRemindersSent: 0,
         lastInvoiceReminderAt: null,
         updatedAt: new Date(),
@@ -373,6 +470,7 @@ export async function sendTeamOrderInvoice(opts: {
       payFullCents: fullLink ? (totalCents - creditForFull) + (order.taxExempt ? 0 : taxCents(totalCents - creditForFull)) + fullShipCents : undefined,
     });
 
+    await recordInvoiceEmail(order, rushRequiresFullPayment ? "full" : stage, emailed);
     return { ok: true as const, stage: rushRequiresFullPayment ? "full" : stage, totalCents, dueCents, shipCents, creditAppliedCents: creditAppliedNow || creditForFull, taxDueCents: order.taxExempt ? 0 : taxCents(dueCents - creditAppliedNow), invoiceUrl: link.url, fullInvoiceUrl: rushRequiresFullPayment ? link.url : fullLink?.url ?? undefined, emailed, teamName: order.teamName, reference: order.reference };
   } catch (e) {
     console.error("send invoice failed:", e);

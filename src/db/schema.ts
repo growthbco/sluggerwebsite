@@ -6,8 +6,9 @@ import {
   integer,
   boolean,
   timestamp,
+  date,
+  primaryKey,
   jsonb,
-  numeric,
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
@@ -1329,3 +1330,15 @@ export const crmReminderClaims = pgTable("crm_reminder_claims", {
   key: text("key").primaryKey(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }).enableRLS();
+
+// Internal reminders only. Phone threads share an owner across SMS and WhatsApp.
+// Dates are shop calendar dates, independent of call scheduling and opt-outs.
+export const inboxAssignments = pgTable("inbox_assignments", {
+  channel: text("channel").$type<"sms" | "email">().notNull(),
+  thread: text("thread").notNull(), // exact phone or design request UUID
+  assignee: text("assignee"), // admin_users UUID or the built-in "owner" login
+  due: date("due"),
+  revision: uuid("revision").defaultRandom().notNull(),
+  updatedBy: text("updated_by").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [primaryKey({columns: [t.channel, t.thread]})]).enableRLS();

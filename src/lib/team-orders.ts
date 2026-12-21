@@ -1,3 +1,5 @@
+import { approvedDesignOptions } from "@/lib/approved-design-options";
+import { approvedMockupImages } from "@/lib/design-requests";
 import { randomUUID } from "node:crypto";
 import { eq, and, ne, asc, isNull, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -45,6 +47,7 @@ export type NewTeamOrder = {
   jerseyMaterial?: string;
   items?: string[];
   designRequestId?: string;
+  approvedDesignUrl?: string | null;
   /** Staff-confirmed paid upgrade: omit all Slugger branding from production. */
   whiteLabel?: boolean;
   /** Discord home for this order. Usually the linked design's forum thread. */
@@ -83,6 +86,7 @@ export type RosterInput = {
 
 type ApprovedDesignOrderInput = {
   id: string;
+  approvedDesignUrl?: string | null;
   teamName: string;
   contactName: string;
   contactEmail: string;
@@ -135,6 +139,7 @@ export async function provisionTeamOrderForApprovedDesign(request: ApprovedDesig
     ),
     items: itemsForDesignRequest(request),
     designRequestId: request.id,
+    approvedDesignUrl: request.approvedDesignUrl,
     whiteLabel: Boolean(request.whiteLabel),
     discordThreadId: request.discordThreadId ?? undefined,
     rushShipping: Boolean(request.rush),
@@ -188,7 +193,7 @@ export async function createTeamOrder(input: NewTeamOrder) {
     .values({
       id, reference,
       status: copy ? "in_production" : "collecting",
-      approvedDesignUrl:copy?.approvedDesignUrl,
+      approvedDesignUrl: copy ? copy.approvedDesignUrl : input.approvedDesignUrl,
       source:copy ? "Reorder "+copy.reference : undefined,
       specialInstructions:copy?.instructions || undefined,
       teamName: input.teamName,
@@ -617,7 +622,7 @@ export async function getSiblingChecklists(designRequestId: string, excludeId: s
  *  change clears that jersey's print-file verification so QA re-checks it, and
  *  recomputes the order's overall print gate. Scoped to the order so a token
  *  can only touch its own rows. */
-export async function updateRosterRow(teamOrderId: string, rowId: string, patch: RosterInput): Promise<boolean> {
+export async function updateRosterRow(teamOrderId: string, rowId: string, patch: RosterInput, options: { replaceSizes?: boolean } = {}): Promise<boolean> {
   const db = getDb();
   const [existing] = await db
     .select()
@@ -625,14 +630,17 @@ export async function updateRosterRow(teamOrderId: string, rowId: string, patch:
     .where(and(eq(teamOrderRoster.id, rowId), eq(teamOrderRoster.teamOrderId, teamOrderId)))
     .limit(1);
   if (!existing) return false;
-  const sizes = patch.sizes ? { ...(existing.sizes ?? {}), ...patch.sizes } : existing.sizes;
+  // The customer editor posts every field, including deselected items. Staff
+  // corrections are partial patches and must retain the other garments.
+  const replacing = options.replaceSizes && patch.sizes !== undefined;
+  const sizes = replacing ? patch.sizes : patch.sizes ? { ...(existing.sizes ?? {}), ...patch.sizes } : existing.sizes;
   await db
     .update(teamOrderRoster)
     .set({
       playerName: patch.playerName ?? existing.playerName,
       playerNumber: patch.playerNumber ?? existing.playerNumber,
       sizes,
-      size: sizes?.jersey ?? patch.size ?? existing.size,
+      size: sizes?.jersey ?? patch.size ?? (replacing ? null : existing.size),
       notes: patch.notes ?? existing.notes,
       design: patch.design ?? existing.design,
       quantity: patch.quantity != null ? Math.max(1, patch.quantity) : existing.quantity,
@@ -738,6 +746,27 @@ export async function addRosterRow(teamOrderId: string, input: RosterInput, fill
   return row;
 }
 
+/** Add a reviewed batch in one statement. Re-check payment and submission
+ * while locking the order so a stale tab cannot add any rows after payment. */
+export async function importCoachRoster(id: string, rows: RosterInput[], source: "coach" | "self" = "coach") {
+  const result = await getDb().execute(sql`
+    with target as (
+      select id from team_orders where id = ${id} and status in ('draft', 'collecting')
+        and deposit_paid_at is null and invoice_paid_at is null and archived_at is null
+        and (${source} = 'coach' or self_entry_open)
+      for update
+    )
+    insert into team_order_roster
+      (team_order_id, player_name, player_number, size, sizes, notes, design, quantity, filled_by, position)
+    select target.id, entry->>'playerName', entry->>'playerNumber', coalesce(entry->'sizes'->>'jersey', entry->>'size'),
+      entry->'sizes', entry->>'notes', entry->>'design', coalesce((entry->>'quantity')::integer, 1), ${source},
+      coalesce((select max(position) + 1 from team_order_roster where team_order_id = target.id), 0) + n::integer - 1
+    from target cross join jsonb_array_elements(${JSON.stringify(rows)}::jsonb) with ordinality as batch(entry, n)
+    returning id
+  `);
+  return result.rows.length;
+}
+
 export type LinkedDesignPreview = {
   reference: string;
   status: string;
@@ -767,10 +796,7 @@ export async function getLinkedDesignPreview(designRequestId: string | null | un
   const colors = [d.colors?.trim(), (d.colorHexes ?? []).join(", ")].filter(Boolean).join(" · ") || null;
   // All approved colorways players can pick from - labeled from proofLabels
   // when set, otherwise "Design 1/2/…".
-  const approvedList = d.approvedDesignUrls?.length ? d.approvedDesignUrls : approved ? [approved] : [];
-  const labels = d.proofLabels ?? {};
-  const skuMap = d.designSkus ?? {};
-  const designs = approvedList.map((url, i) => ({ label: (labels[url] || `Design ${i + 1}`).trim(), image: url, sku: skuMap[url] ?? null }));
+  const designs = approvedDesignOptions(approvedMockupImages(d), d.proofLabels, d.designSkus);
   return {
     reference: d.reference,
     status: d.status,

@@ -26,9 +26,11 @@ type Props = {
   source?: string | null;
   inspirationImages: string[];
   proofImages: string[];
+  reviewUrls?: string[];
   proofLabels?: Record<string, string>;
   designSkus?: Record<string, string>;
   approvedUrls: string[];
+  orderProofMode?: "review" | "final" | "missing" | "locked";
   statusUrl: string;
   revisionsUsed: number;
   maxRevisions: number;
@@ -63,9 +65,11 @@ export function DesignManagePanel({
   source,
   inspirationImages,
   proofImages,
+  reviewUrls = proofImages,
   proofLabels = {},
   designSkus = {},
   approvedUrls,
+  orderProofMode = "review",
   statusUrl,
   revisionsUsed,
   maxRevisions,
@@ -81,12 +85,15 @@ export function DesignManagePanel({
 }: Props) {
   const showOverview = view !== "proofs";
   const showProofs = view !== "overview";
+  const [activeProofs, setActiveProofs] = useState(reviewUrls);
   const [proofs, setProofs] = useState<string[]>(proofImages);
   const [labels, setLabels] = useState<Record<string, string>>(proofLabels);
   const [skus, setSkus] = useState<Record<string, string>>(designSkus);
   const [savingMeta, setSavingMeta] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [approved, setApproved] = useState<string[]>(approvedUrls);
+  const lockedArtwork = orderProofMode === "locked" || (orderProofMode === "missing" && approved.length > 0);
+  const finalOnly = orderProofMode !== "review";
   const [settingApproved, setSettingApproved] = useState<string | null>(null);
   const [approvedMessage, setApprovedMessage] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -123,6 +130,10 @@ export function DesignManagePanel({
 
   async function handleFiles(files: FileList | null) {
     if (!files?.length) return;
+    if (finalOnly && (files.length !== 1 || !files[0].type.startsWith("image/"))) {
+      setMessage("Choose one approved image.");
+      return;
+    }
     setUploading(true);
     setMessage("");
     try {
@@ -135,8 +146,8 @@ export function DesignManagePanel({
         });
         newUrls.push(blob.url);
       }
-      setPending((p) => [...p, ...newUrls]);
-      setPendingLabels((l) => [...l, ...newUrls.map(() => "")]);
+      setPending((p) => finalOnly ? newUrls : [...p, ...newUrls]);
+      setPendingLabels((l) => finalOnly ? [""] : [...l, ...newUrls.map(() => "")]);
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
@@ -144,7 +155,27 @@ export function DesignManagePanel({
     }
   }
 
+  async function changeAvailability(url: string, available: boolean) {
+    setRemoving(url);
+    setApprovedMessage("");
+    try {
+      const response = await fetch(`/api/design-request/${token}/proof`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, available }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setActiveProofs(data.current);
+      setApprovedMessage(available ? "Proof restored to the customer link." : "Proof retired. It remains in history.");
+    } catch (error) {
+      setApprovedMessage((error as Error).message);
+    } finally {
+      setRemoving(null);
+    }
+  }
+
   async function removeProof(url: string) {
+    if (!window.confirm("Delete this proof from history? To keep a copy, cancel and retire it instead.")) return;
     setRemoving(url);
     setMessage("");
     try {
@@ -154,6 +185,7 @@ export function DesignManagePanel({
         body: JSON.stringify({ url }),
       });
       if (!res.ok) throw new Error((await res.json()).error || "Could not remove proof.");
+      setActiveProofs(p => p.filter(u => u !== url));
       setProofs((p) => p.filter((u) => u !== url));
       setApproved((a) => a.filter((u) => u !== url));
       setLabels((l) => { const n = { ...l }; delete n[url]; return n; });
@@ -178,7 +210,10 @@ export function DesignManagePanel({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not send proof.");
-      setProofs((p) => [...p, ...pending]);
+      setProofs((p) => [...new Set([...p, ...pending])]);
+      setActiveProofs(p => [...new Set([...(replaceCurrentReview ? [] : p), ...pending])]);
+      setLabels(p => ({ ...p, ...labels }));
+      setReplaceCurrentReview(false);
       setPending([]);
       setPendingLabels([]);
       // Show the REAL delivery outcome (email/text/failed), not a fixed message.
@@ -206,7 +241,9 @@ export function DesignManagePanel({
     }
   }
 
-  async function toggleApproved(url: string, next: boolean) {
+  async function toggleApproved(url: string, next: boolean, attach = false) {
+    const label = attach ? pendingLabels[0]?.trim() : labels[url];
+    if (attach && !window.confirm("Confirm the customer already approved this exact artwork. Attach it to the existing order and notify the design team in Discord?")) return;
     setSettingApproved(url);
     setApprovedMessage("");
     try {
@@ -214,18 +251,28 @@ export function DesignManagePanel({
         // include the current label so the server can enforce naming on approve
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, approved: next, label: labels[url] ?? "" }),
+        body: JSON.stringify({ url, approved: next, label: label ?? "", attachFinal: attach }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not update the approved designs.");
       setApproved(data.urls ?? []);
+      if (data.sku) setSkus(previous => ({ ...previous, [url]: data.sku }));
+      if (attach) {
+        setProofs(previous => [...previous, url]);
+        setActiveProofs(previous => [...previous, url]);
+        setLabels(previous => ({ ...previous, [url]: label ?? "" }));
+        setPending([]);
+        setPendingLabels([]);
+        setMessage("");
+      }
       setApprovedMessage(
         next
           ? "Added to approved designs. The Discord thread was pinged with this exact image."
           : "Removed from approved designs. The Discord thread was updated.",
       );
     } catch (e) {
-      setApprovedMessage((e as Error).message);
+      if (attach) setMessage((e as Error).message);
+      else setApprovedMessage((e as Error).message);
     } finally {
       setSettingApproved(null);
     }
@@ -451,6 +498,7 @@ export function DesignManagePanel({
                   <div>
                     <label className="text-[10px] display text-muted">Name</label>
                     <input
+                      disabled={lockedArtwork}
                       value={labels[u] ?? ""}
                       onChange={(e) => setLabels((l) => ({ ...l, [u]: e.target.value }))}
                       placeholder={`e.g. Home Black`}
@@ -473,7 +521,7 @@ export function DesignManagePanel({
                       className="flex-1 text-xs display text-on-brand bg-brand hover:bg-brand-dark px-2 py-1.5 rounded disabled:opacity-50">
                       {savingMeta === u ? "Saving…" : "Save"}
                     </button>
-                    <button type="button" onClick={() => toggleApproved(u, false)} disabled={settingApproved !== null}
+                    <button type="button" onClick={() => toggleApproved(u, false)} disabled={lockedArtwork || settingApproved !== null}
                       className="text-xs display text-muted border border-line px-2 py-1.5 hover:text-red-400 disabled:opacity-50">
                       {settingApproved === u ? "…" : "Unapprove"}
                     </button>
@@ -506,11 +554,16 @@ export function DesignManagePanel({
                   maxLength={60}
                   className="w-full bg-ink border-t border-line px-2 py-1.5 text-sm text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none"
                 />
+                <button type="button" className="w-full border-t border-line text-sm text-brand py-3 disabled:opacity-50"
+                  disabled={lockedArtwork || orderProofMode === "missing" || posting || removing !== null || settingApproved !== null}
+                  onClick={() => changeAvailability(u, !activeProofs.includes(u))}>
+                  {activeProofs.includes(u) ? "Active · Retire proof" : "Retired · Restore proof"}
+                </button>
                 <div className="flex border-t border-line">
                   <button
                     type="button"
                     onClick={() => toggleApproved(u, true)}
-                    disabled={settingApproved !== null || removing !== null}
+                    disabled={lockedArtwork || !activeProofs.includes(u) || settingApproved !== null || removing !== null}
                     className="flex-1 text-[11px] display text-muted px-1 py-1.5 hover:text-foreground hover:bg-steel disabled:opacity-50"
                     title="Approve this design"
                   >
@@ -519,7 +572,7 @@ export function DesignManagePanel({
                   <button
                     type="button"
                     onClick={() => removeProof(u)}
-                    disabled={removing !== null || settingApproved !== null}
+                    disabled={lockedArtwork || orderProofMode === "missing" || removing !== null || settingApproved !== null}
                     className="text-[11px] display text-muted border-l border-line px-2 py-1.5 hover:text-red-400 hover:bg-steel disabled:opacity-50"
                     title="Remove this proof"
                   >
@@ -536,10 +589,13 @@ export function DesignManagePanel({
         </section>
       )}
 
-      {showProofs && (
+      {showProofs && lockedArtwork && <p className="text-sm text-muted">Order artwork is locked. You can still update the SKU.</p>}
+      {showProofs && !lockedArtwork && (
       <section>
-        <h2 className="display text-xl text-foreground">Upload a proof</h2>
-        <p className="text-sm text-muted mt-1">Add one or more proof images. When you click &quot;Send to Client,&quot; they&apos;re emailed a link to approve.</p>
+        <h2 className="display text-xl text-foreground">{finalOnly ? "Attach approved artwork" : "Upload a proof"}</h2>
+        <p className="text-sm text-muted mt-1">{finalOnly
+          ? "Choose one final image the customer already approved. This updates the existing order and Discord without emailing the customer."
+          : "Add one or more proof images. Sending them emails the customer a link to review them."}</p>
 
         <label
           onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
@@ -547,7 +603,7 @@ export function DesignManagePanel({
           onDrop={(e) => { e.preventDefault(); setDragOver(false); handleFiles(e.dataTransfer.files); }}
           className={`mt-3 block cursor-pointer border-2 border-dashed transition-colors p-8 text-center ${dragOver ? "border-brand bg-brand/10" : "border-line hover:border-brand/50 bg-steel"}`}
         >
-          <input type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={(e) => handleFiles(e.target.files)} />
+          <input type="file" accept={finalOnly ? "image/*" : "image/*,application/pdf"} multiple={!finalOnly} className="hidden" onChange={(e) => handleFiles(e.target.files)} />
           <span className="display text-foreground">{uploading ? "Uploading..." : dragOver ? "Drop to upload" : "Drag & drop proof files here, or click to browse"}</span>
         </label>
 
@@ -562,14 +618,14 @@ export function DesignManagePanel({
                   <input
                     value={pendingLabels[i] ?? ""}
                     onChange={(e) => setPendingLabels((l) => l.map((v, j) => (j === i ? e.target.value : v)))}
-                    placeholder={`Label (e.g. Practice Jersey ${i + 1})`}
+                    placeholder={finalOnly ? "Design name (required)" : `Label (e.g. Practice Jersey ${i + 1})`}
                     maxLength={60}
                     className="mt-1.5 w-full bg-steel border border-line px-2 py-1.5 text-sm text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none"
                   />
                 </div>
               ))}
             </div>
-            {proofs.length > 0 && (
+            {!finalOnly && proofs.length > 0 && (
               <fieldset className="mt-4 border border-line bg-foreground/[0.02] p-3">
                 <legend className="px-1 text-xs display text-foreground">Review behavior</legend>
                 <label className="flex cursor-pointer items-start gap-2 text-sm text-foreground">
@@ -586,11 +642,12 @@ export function DesignManagePanel({
                   <input
                     type="radio"
                     name="proof-review-behavior"
+                    disabled={approved.length > 0}
                     checked={replaceCurrentReview}
                     onChange={() => setReplaceCurrentReview(true)}
                     className="mt-0.5 accent-brand"
                   />
-                  <span><strong>Replace the current proof set</strong><br /><span className="text-xs text-muted">Use only when these files supersede every proof the client is still reviewing.</span></span>
+                  <span><strong>Replace the current proof set</strong><br /><span className="text-xs text-muted">Only available before approval. Retire individual proofs above to keep the other options.</span></span>
                 </label>
               </fieldset>
             )}
@@ -600,11 +657,11 @@ export function DesignManagePanel({
         {message && <p className="mt-3 text-sm text-brand">{message}</p>}
 
         <button
-          onClick={sendToClient}
-          disabled={pending.length === 0 || posting}
+          onClick={finalOnly ? () => toggleApproved(pending[0], true, true) : sendToClient}
+          disabled={pending.length === 0 || posting || uploading || settingApproved !== null || (finalOnly && !pendingLabels[0]?.trim())}
           className="mt-4 clip-slant bg-brand hover:bg-brand-dark text-on-brand display text-lg px-6 py-3 transition-colors disabled:opacity-60"
         >
-          {posting ? "Sending..." : `Send ${pending.length || ""} Proof${pending.length === 1 ? "" : "s"} to Client`}
+          {finalOnly ? settingApproved ? "Saving…" : "Attach approved artwork" : posting ? "Sending..." : `Send ${pending.length || ""} Proof${pending.length === 1 ? "" : "s"} to Client`}
         </button>
       </section>
       )}

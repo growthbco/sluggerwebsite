@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { dbEnabled } from "@/db";
+import { DESIGNER_INVOICE_LINE_LIMIT, INVOICE_LIMIT_MESSAGE } from "@/lib/designer-invoice-limits";
 import {
   isValidDesignerToken,
   createDesignerInvoice,
@@ -69,7 +70,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
 
-  const lines = Array.isArray(body.lines) ? body.lines.slice(0, 100) : [];
+  const lines = Array.isArray(body?.lines) ? body.lines : [];
+  if (lines.length > DESIGNER_INVOICE_LINE_LIMIT) {
+    return NextResponse.json({ error: INVOICE_LIMIT_MESSAGE }, { status: 400 });
+  }
   if (!lines.length) {
     return NextResponse.json({ error: "Add at least one line." }, { status: 400 });
   }
@@ -116,8 +120,11 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ token:
   } catch {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
-  if (!body.invoiceId) return NextResponse.json({ error: "Missing invoice id." }, { status: 400 });
-  const lines = Array.isArray(body.lines) ? body.lines.slice(0, 100) : [];
+  if (!body?.invoiceId) return NextResponse.json({ error: "Missing invoice id." }, { status: 400 });
+  const lines = Array.isArray(body.lines) ? body.lines : [];
+  if (lines.length > DESIGNER_INVOICE_LINE_LIMIT) {
+    return NextResponse.json({ error: INVOICE_LIMIT_MESSAGE }, { status: 400 });
+  }
   if (!lines.length) return NextResponse.json({ error: "Add at least one line." }, { status: 400 });
 
   try {

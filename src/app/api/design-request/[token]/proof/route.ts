@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { dbEnabled } from "@/db";
-import { getByManageToken, addProofImages, removeProofImage } from "@/lib/design-requests";
+import { getByManageToken, addProofImages, removeProofImage, setProofAvailability } from "@/lib/design-requests";
 import { customerRosterLockMessage, getByDesignRequestId } from "@/lib/team-orders";
 import { emailProofReady } from "@/lib/email";
+import { recordNotificationEmail } from "@/lib/order-notification";
 import { smsIfConsented } from "@/lib/sms";
 import { postDesignThreadUpdate } from "@/lib/discord";
 import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
@@ -35,7 +36,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   }
 
   try {
-    await addProofImages(request.id, urls, body.labels, { replaceCurrentReview: body.replaceCurrentReview === true });
+    let proofAt: string | undefined;
+    const saved = await addProofImages(request.id, urls, body.labels, {
+      replaceCurrentReview: body.replaceCurrentReview === true,
+      onSavedAt: at => { proofAt = at.toISOString(); },
+    });
+    if (!saved) return NextResponse.json({ error: "Check the current proofs before sending. Restore previous files individually and keep approved designs." }, { status: 409 });
     const SITE = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
     const statusUrl = `${SITE}/design/status/${request.statusToken}`;
 
@@ -43,8 +49,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     // they opted into texts, so a silent email failure = they got nothing.
     // Retry the email once, then surface the true outcome (a "proof_sent" flag
     // that isn't backed by a delivered notification is how clients slip through).
-    let emailed = await emailProofReady({ to: request.contactEmail, teamName: request.teamName, reference: request.reference, statusUrl });
-    if (!emailed) emailed = await emailProofReady({ to: request.contactEmail, teamName: request.teamName, reference: request.reference, statusUrl });
+    const sendProof = () => emailProofReady({
+      to: request.contactEmail, teamName: request.teamName, reference: request.reference, statusUrl,
+    }).catch(() => false);
+    const emailed = await sendProof() || await sendProof();
+    if (proofAt) await recordNotificationEmail(request.contactEmail, emailed, { designRequestId: request.id, proofAt });
     const texted = await smsIfConsented({
       phone: request.contactPhone,
       optInAt: request.smsOptInAt,
@@ -89,10 +98,23 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ token
   const url = (body.url ?? "").trim();
   if (!url) return NextResponse.json({ error: "No proof specified." }, { status: 400 });
   try {
-    await removeProofImage(request.id, url);
+    if (!await removeProofImage(request.id, url)) return NextResponse.json({ error: "This proof is locked or changed. Refresh and try again." }, { status: 409 });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("removeProofImage failed:", e);
     return NextResponse.json({ error: "Could not remove proof" }, { status: 500 });
   }
+}
+
+// Staff manage link only. Changing availability never sends a notification.
+export async function PATCH(req: Request, { params }: { params: Promise<{ token: string }> }) {
+  if (!dbEnabled()) return NextResponse.json({ error: "Database not configured" }, { status: 503 });
+  const request = await getByManageToken((await params).token);
+  if (!request) return NextResponse.json({ error: "Link not found" }, { status: 404 });
+  const body = await req.json().catch(() => null);
+  if (typeof body?.url !== "string" || typeof body.available !== "boolean")
+    return NextResponse.json({ error: "Choose a proof and its availability." }, { status: 400 });
+  const saved = await setProofAvailability(request, body.url, body.available);
+  if (!saved) return NextResponse.json({ error: "Keep one proof active. Approved designs and closed orders are locked. Refresh to check the current set." }, { status: 409 });
+  return NextResponse.json(saved);
 }

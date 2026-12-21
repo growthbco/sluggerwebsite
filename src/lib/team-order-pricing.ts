@@ -147,7 +147,7 @@ export type TeamOrderQuote = {
   totalCents: number;
 };
 
-type RosterRow = {
+export type RosterRow = {
   size?: string | null;
   sizes?: Record<string, string> | null;
   quantity?: number | null;
@@ -156,28 +156,32 @@ type RosterRow = {
   filledBy?: string | null;
 };
 
-/** Count what each player actually ordered (their per-item sizes) and price
- *  it. A row with only the legacy `size` field counts as one jersey. */
-export function computeTeamOrderQuote(
-  order: {
-    jerseyStyle?: string | null;
-    jerseyMaterial?: string | null;
-    items?: string[] | null;
-    rushShipping?: boolean | null;
-    /** Staff-owned fee exception. Null uses normal pricing; zero is a waiver. */
-    rushFeeOverrideCents?: number | null;
-    priorityFeeCents?: number | null;
-    localPricing?: boolean | null;
-    /** Owner-negotiated per-jersey price for this order - wins over all defaults. */
-    customJerseyCents?: number | null;
-    /** Set when this design's one-time embroidery fee was already paid on a
-     *  previous order (auto-detected at invoicing, or staff toggle). */
-    embroideryFeeWaived?: boolean | null;
-    /** Paid white-label upgrade: adds a per-piece fee and drops all Slugger branding. */
-    whiteLabel?: boolean | null;
-  },
-  roster: RosterRow[],
-): TeamOrderQuote {
+export type TeamPricingOrder = {
+  jerseyStyle?: string | null;
+  jerseyMaterial?: string | null;
+  items?: string[] | null;
+  rushShipping?: boolean | null;
+  /** Staff-owned fee exception. Null uses normal pricing; zero is a waiver. */
+  rushFeeOverrideCents?: number | null;
+  priorityFeeCents?: number | null;
+  localPricing?: boolean | null;
+  /** Owner-negotiated per-jersey price for this order - wins over all defaults. */
+  customJerseyCents?: number | null;
+  /** Set when this design's one-time embroidery fee was already paid on a
+   *  previous order (auto-detected at invoicing, or staff toggle). */
+  embroideryFeeWaived?: boolean | null;
+  /** Paid white-label upgrade: adds a per-piece fee and drops all Slugger branding. */
+  whiteLabel?: boolean | null;
+};
+
+/** The public quote deliberately excludes internal product keys and diagnostics. */
+export function computeTeamOrderQuote(order: TeamPricingOrder, roster: RosterRow[]): TeamOrderQuote {
+  return computeTeamOrderPricing(order, roster).quote;
+}
+
+/** Price and review exactly the same billable rows. Keep the matched item key
+ * alongside each merchandise line instead of inferring it from a display label. */
+export function computeTeamOrderPricing(order: TeamPricingOrder, roster: RosterRow[]) {
   // Exclude already-paid add-on pieces: they joined the roster via their own
   // paid checkout. Without this, the quote-drift warning tells staff to
   // "update" the locked quote to a total that double-bills the add-ons.
@@ -185,9 +189,14 @@ export function computeTeamOrderQuote(
   const orderItems = order.items?.length ? order.items : ["jersey"];
   const allowedItems = new Set(orderItems);
   const counts = new Map<string, number>();
+  const unmatched = new Set<string>();
   for (const row of billable) {
     const qty = Math.max(1, row.quantity ?? 1);
     const sized = Object.entries(row.sizes ?? {}).filter(([, v]) => (v ?? "").trim());
+    for (const [field] of sized) {
+      const key = itemKeyForSizeField(field);
+      if (!allowedItems.has(key)) unmatched.add(key);
+    }
     const matching = new Set(
       sized.map(([key]) => itemKeyForSizeField(key)).filter((key) => allowedItems.has(key)),
     );
@@ -202,10 +211,14 @@ export function computeTeamOrderQuote(
     } else if ((row.size ?? "").trim()) {
       const key = allowedItems.has("jersey") ? "jersey" : orderItems.length === 1 ? orderItems[0] : null;
       if (key) counts.set(key, (counts.get(key) ?? 0) + qty);
+      else unmatched.add("legacy size");
+    } else {
+      unmatched.add("missing size");
     }
   }
 
   const lines: QuoteLine[] = [];
+  const products: (QuoteLine & { key: string })[] = [];
   let pieces = 0;
   // Stable order: jersey first, then the rest alphabetically.
   const keys = Array.from(counts.keys()).sort((a, b) => (a === "jersey" ? -1 : b === "jersey" ? 1 : a.localeCompare(b)));
@@ -215,10 +228,15 @@ export function computeTeamOrderQuote(
       key === "jersey"
         ? order.customJerseyCents || jerseyPriceCents(order.jerseyStyle, order.localPricing, order.jerseyMaterial)
         : ITEM_PRICES[key];
-    if (!unit) continue; // unknown item type: leave for a manual quote
+    if (!unit) {
+      unmatched.add(key);
+      continue;
+    }
     const label =
       key === "jersey" && order.jerseyStyle ? `${order.jerseyStyle} Jersey` : itemLabel(key);
-    lines.push({ label, quantity, unitPriceCents: unit, totalCents: unit * quantity });
+    const line = { label, quantity, unitPriceCents: unit, totalCents: unit * quantity };
+    lines.push(line);
+    products.push({ key, ...line });
     pieces += quantity;
   }
 
@@ -253,5 +271,5 @@ export function computeTeamOrderQuote(
     : 0;
   const priorityFeeCents = pieces > 0 ? Math.max(0, order.priorityFeeCents ?? 0) : 0;
   const totalCents = lines.reduce((s, l) => s + l.totalCents, 0) + rushFeeCents + priorityFeeCents;
-  return { lines, pieces, rushFeeCents, priorityFeeCents, totalCents };
+  return { quote: { lines, pieces, rushFeeCents, priorityFeeCents, totalCents }, products, unmatched: [...unmatched].sort() };
 }

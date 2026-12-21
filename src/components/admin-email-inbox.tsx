@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AssignmentEditor, AssignmentLabel, assignmentView, useInboxList, type WorkFilter } from "./inbox-assignment";
+import { useThreadState } from "./use-thread-state";
+import { OrderSnapshot } from "./workspace-orders";
 import Link from "next/link";
 import Image from "next/image";
 import { upload } from "@vercel/blob/client";
@@ -37,7 +40,7 @@ type Active = {
   statusToken: string | null;
   messages: DesignMessage[];
 };
-type Filter = "all" | "needs" | "archived";
+type Filter = WorkFilter | "all" | "needs" | "archived";
 
 const STAFF_NAMES = ["Gary", "Justin", "Bonans"];
 const NAME_KEY = "slugger-sender-name";
@@ -85,29 +88,34 @@ export function AdminEmailInbox({
   currentUserName,
   restricted = false,
 }: { initialOpen?: string; initialEmail?: string; currentUserName: string; restricted?: boolean }) {
-  const [threads, setThreads] = useState<Thread[]>([]);
-  const [active, setActive] = useState<Active | null>(null);
+  const { rows: threads, assignments, reload: loadThreads, onSave } = useInboxList<Thread>("email");
+  const [thread, setActive] = useState<Active | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const active = thread?.id === activeId ? thread : null;
   // Mobile is master-detail: the thread list OR the open thread, never both at
   // once. Desktop (lg+) shows both side by side.
   const [mobileView, setMobileView] = useState<"list" | "thread">("list");
-  const [draft, setDraft] = useState("");
+  const [detailsFor, setDetailsFor] = useState<string | null>(null);
+  const composerKey = activeId ?? "none";
+  const [draft, setDraft] = useThreadState(composerKey, "");
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState(initialEmail ?? "");
   const [sender, setSender] = useState(restricted ? currentUserName : STAFF_NAMES[0]);
-  const [busy, setBusy] = useState(false);
-  const [drafting, setDrafting] = useState(false);
-  const [pendingImages, setPendingImages] = useState<string[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState("");
+  const [busy, setBusy] = useThreadState(composerKey, false);
+  const [drafting, setDrafting] = useThreadState(composerKey, false);
+  const [pendingImages, setPendingImages] = useThreadState<string[]>(composerKey, []);
+  const [uploading, setUploading] = useThreadState(composerKey, false);
+  const [error, setError] = useThreadState(composerKey, "");
   const threadRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (restricted) return;
     const timeout = window.setTimeout(() => {
-      const saved = window.localStorage.getItem(NAME_KEY);
-      if (saved) setSender(saved);
+      try {
+        const saved = window.localStorage.getItem(NAME_KEY);
+        if (saved && STAFF_NAMES.includes(saved)) setSender(saved);
+      } catch { /* Browser storage may be off. The sender is still editable. */ }
     }, 0);
     return () => window.clearTimeout(timeout);
   }, [restricted]);
@@ -118,19 +126,13 @@ export function AdminEmailInbox({
     el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.5))}px`;
   }, [draft]);
 
-  const loadThreads = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/emails");
-      const data = await res.json();
-      if (res.ok) setThreads(data.threads ?? []);
-    } catch {}
-  }, []);
-
+  const lastRead = useRef(0);
   const loadActive = useCallback(async (id: string) => {
+    const read = ++lastRead.current;
     try {
       const res = await fetch(`/api/admin/emails?id=${encodeURIComponent(id)}`);
       const data = await res.json();
-      if (res.ok) setActive(data);
+      if (res.ok && read === lastRead.current) setActive(data);
     } catch {}
   }, []);
 
@@ -176,6 +178,7 @@ export function AdminEmailInbox({
   }, [active?.messages.length, activeId]);
 
   async function uploadImages(files: FileList | File[]) {
+    if (busy || uploading) return;
     const imgs = Array.from(files).filter((f) => f.type.startsWith("image/"));
     if (imgs.length === 0) return;
     setUploading(true);
@@ -204,7 +207,7 @@ export function AdminEmailInbox({
   }
 
   async function draftReply() {
-    if (!active || drafting) return;
+    if (!active || busy || drafting) return;
     setDrafting(true);
     setError("");
     try {
@@ -221,7 +224,7 @@ export function AdminEmailInbox({
       );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Draft failed");
-      setDraft(data.draft ?? "");
+      setDraft(current => current === draft ? data.draft ?? "" : current);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Draft failed");
     } finally {
@@ -230,13 +233,14 @@ export function AdminEmailInbox({
   }
 
   async function send() {
-    if (!active || busy) return;
+    if (!active || busy || uploading || drafting) return;
     if (!draft.trim() && pendingImages.length === 0) return;
     setBusy(true);
     setError("");
     try {
-      if (!restricted && typeof window !== "undefined")
-        window.localStorage.setItem(NAME_KEY, sender);
+      if (!restricted) {
+        try { window.localStorage.setItem(NAME_KEY, sender); } catch { /* Optional preference */ }
+      }
       const res = await fetch(
         `/api/design-request/${active.manageToken}/message`,
         {
@@ -254,7 +258,7 @@ export function AdminEmailInbox({
       setDraft("");
       setPendingImages([]);
       setActive((a) =>
-        a ? { ...a, messages: data.messages ?? a.messages } : a,
+        a?.id === active.id ? { ...a, messages: data.messages ?? a.messages } : a,
       );
       loadThreads();
     } catch (e) {
@@ -265,7 +269,9 @@ export function AdminEmailInbox({
   }
 
   const q = search.trim().toLowerCase();
+  const work = assignmentView(assignments, threads.filter(row => !row.archived).map(row => row.id));
   const visible = threads.filter((t) => {
+    if (!work.matches(t.id, filter)) return false;
     if (filter === "archived") {
       if (!t.archived) return false;
     } else if (t.archived) return false;
@@ -279,12 +285,14 @@ export function AdminEmailInbox({
       return false;
     return true;
   });
+  if (filter === "due") visible.sort((a, b) => work.compare(a.id, b.id));
   const needsCount = threads.filter((t) => t.needsReply && !t.archived).length;
 
   const chip = (f: Filter, label: string) => (
     <button
       key={f}
       type="button"
+      aria-pressed={filter === f}
       onClick={() => setFilter(f)}
       className={`display inline-flex min-h-[36px] items-center rounded-full border px-3 py-1 text-[11px] transition-colors lg:min-h-0 ${filter === f ? "border-brand/70 bg-brand/15 text-brand" : "border-line text-muted hover:border-brand/40 hover:text-foreground"}`}
     >
@@ -293,7 +301,7 @@ export function AdminEmailInbox({
   );
 
   return (
-    <div className="flex min-h-[32rem] flex-col overflow-hidden border border-line bg-steel shadow-[0_18px_60px_rgba(0,0,0,0.18)] lg:grid lg:h-[calc(100dvh-10.5rem)] lg:max-h-[52rem] lg:min-h-0 lg:grid-cols-[22rem_minmax(0,1fr)]">
+    <div className={`crm-inbox relative flex min-h-[32rem] flex-col overflow-hidden border border-line bg-steel shadow-[0_18px_60px_rgba(0,0,0,0.18)] lg:grid lg:h-[calc(100dvh-10.5rem)] lg:max-h-[52rem] lg:min-h-0 lg:grid-cols-[22rem_minmax(0,1fr)] ${restricted ? "" : "xl:grid-cols-[19rem_minmax(0,1fr)_18rem]"}`}>
       {/* ── Threads ───────────────────────────────────────────────── */}
       <aside
         className={`min-w-0 flex-col overflow-hidden bg-steel lg:h-full lg:min-h-0 lg:border-r lg:border-line ${mobileView === "thread" ? "hidden lg:flex" : "flex h-[calc(100dvh-9rem)]"}`}
@@ -312,7 +320,12 @@ export function AdminEmailInbox({
               needsCount ? `Needs reply · ${needsCount}` : "Needs reply",
             )}
             {chip("archived", "Archived")}
+            {assignments && "byThread" in assignments && <>
+              {chip("mine", work.mine)}
+              {chip("due", work.due)}
+            </>}
           </div>
+          {assignments && "error" in assignments && <p className="text-xs text-muted">{assignments.error}</p>}
         </div>
         <div className="flex-1 overflow-y-auto overflow-x-hidden">
           {visible.length === 0 && (
@@ -326,7 +339,7 @@ export function AdminEmailInbox({
             <button
               key={t.id}
               type="button"
-              onClick={() => setActiveId(t.id)}
+              onClick={() => { setActiveId(t.id); setMobileView("thread"); }}
               className={`grid w-full min-w-0 grid-cols-[2.5rem_minmax(0,1fr)] gap-3 border-b border-l-2 border-line px-3 py-3 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-brand ${activeId === t.id ? "border-l-brand bg-brand/10" : "border-l-transparent hover:bg-background/45"}`}
             >
               <span
@@ -362,6 +375,7 @@ export function AdminEmailInbox({
                     {t.preview}
                   </span>
                 )}
+                <AssignmentLabel board={assignments} id={t.id}/>
               </span>
             </button>
           ))}
@@ -390,7 +404,7 @@ export function AdminEmailInbox({
         ) : (
           <>
             <div className="flex min-h-[64px] flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-background/20 px-4 py-2">
-              <span className="display text-foreground flex items-center gap-2 flex-1 min-w-0">
+              <span className="display text-foreground flex items-center gap-2 flex-1 min-w-0 max-sm:basis-full">
                 <span className="mx-0.5 grid h-10 w-10 place-items-center rounded-full border border-brand/40 bg-brand/15 text-xs text-brand">
                   {initials(active.teamName)}
                 </span>
@@ -412,6 +426,7 @@ export function AdminEmailInbox({
                   </span>
                 </span>
               </span>
+              {!restricted && <button type="button" className="xl:hidden text-sm border border-line px-3 py-2" onClick={() => setDetailsFor(active.id)}>Orders</button>}
               {active.contactPhone && (
                 <button
                   type="button"
@@ -432,10 +447,13 @@ export function AdminEmailInbox({
                 href={`/admin/design-requests/${active.id}`}
                 className="display inline-flex min-h-[36px] items-center rounded-md border border-line px-3 text-[10px] text-muted hover:border-brand/50 hover:text-foreground"
               >
-                Open order
+                View design
               </Link>
             </div>
 
+            {threads.some(t => t.id === active.id) && assignments && <AssignmentEditor
+              key={active.id} id={active.id} channel="email" restricted={restricted}
+              board={assignments} reload={loadThreads} onSave={onSave}/>}
             <div
               ref={threadRef}
               className="flex-1 space-y-3 overflow-y-auto bg-[linear-gradient(180deg,rgba(255,255,255,0.015),transparent_20%)] p-3 sm:p-5"
@@ -504,7 +522,7 @@ export function AdminEmailInbox({
               ))}
             </div>
 
-            <div className="border-t border-line bg-background/20 p-3 pr-20 lg:pr-28">
+            <div className="border-t border-line bg-background/20 p-3 lg:pr-28 xl:pr-3">
               {error && <p className="mb-2 text-sm text-red-400">{error}</p>}
               <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
                 <span className="display mr-1 text-[10px] uppercase tracking-wider text-muted">
@@ -529,14 +547,14 @@ export function AdminEmailInbox({
                 <button
                   type="button"
                   onClick={draftReply}
-                  disabled={drafting}
+                  disabled={busy || drafting}
                   title={restricted ? "AI reads this design conversation, then drafts a reply for you to edit" : "AI reads this thread and the customer's order, then drafts a reply for you to edit"}
                   className="display ml-auto inline-flex min-h-[34px] items-center rounded-md border border-brand/40 px-3 py-1 text-[10px] text-brand hover:bg-brand/10 disabled:opacity-50 lg:min-h-0"
                 >
                   {drafting ? "Drafting…" : "✦ Draft reply"}
                 </button>
               </div>
-              {pendingImages.length > 0 && (
+              {(pendingImages.length > 0 || uploading) && (
                 <div className="mb-2 flex flex-wrap gap-2">
                   {pendingImages.map((u, i) => (
                     <span key={i} className="relative">
@@ -569,15 +587,15 @@ export function AdminEmailInbox({
               )}
               <DropZone
                 onFiles={uploadImages}
-                disabled={uploading}
+                disabled={busy || uploading}
                 className="flex flex-col gap-2 rounded-lg lg:flex-row"
               >
                 <textarea
-                  ref={composerRef}
+                  ref={composerRef} disabled={busy}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       send();
                     }
@@ -601,7 +619,7 @@ export function AdminEmailInbox({
                     className={`grid min-h-[44px] cursor-pointer place-items-center rounded-md border border-line px-4 text-base hover:border-brand/50 ${uploading ? "opacity-50" : ""}`}
                   >
                     <input
-                      type="file"
+                      type="file" disabled={busy || uploading}
                       accept="image/*"
                       multiple
                       className="hidden"
@@ -617,7 +635,7 @@ export function AdminEmailInbox({
                     onClick={send}
                     disabled={
                       busy ||
-                      uploading ||
+                      uploading || drafting ||
                       (!draft.trim() && pendingImages.length === 0)
                     }
                     className="display min-h-[44px] flex-1 rounded-md bg-brand px-5 text-on-brand hover:bg-brand-dark disabled:opacity-50"
@@ -630,6 +648,14 @@ export function AdminEmailInbox({
           </>
         )}
       </section>
+      {!restricted && <aside className={`${active && detailsFor === active.id ? "absolute inset-0 z-20 xl:static xl:z-auto" : "hidden"} xl:block overflow-y-auto border-l border-line p-4 bg-background`}>
+        <button type="button" className="xl:hidden mb-4 text-brand py-2" onClick={() => setDetailsFor(null)}>‹ Back to email</button>
+        <h2 className="font-semibold mb-3">Linked orders</h2>
+        {active ? <>
+          <Link className="text-sm text-brand block mb-4" href={`/admin/design-requests/${active.id}`}>View design · {active.reference} →</Link>
+          <OrderSnapshot lookup={"design="+active.id}/>
+        </> : <p className="text-sm text-muted">Choose a conversation to see artwork and order activity.</p>}
+      </aside>}
     </div>
   );
 }

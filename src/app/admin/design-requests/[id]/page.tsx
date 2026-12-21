@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { dbEnabled } from "@/db";
-import { designNeedsAction, getById, formatProducts } from "@/lib/design-requests";
+import { customerProofs, designNeedsAction, getById, formatProducts } from "@/lib/design-requests";
 import { getDesignRevisionLimit } from "@/lib/design-revision-limits";
 import { getByDesignRequestId, getRoster, getPrintableJerseys, getSiblingChecklists } from "@/lib/team-orders";
 import { getPaidAddonBatches } from "@/lib/team-order-addons";
@@ -22,6 +22,7 @@ import { PrintChecklist } from "@/components/print-checklist";
 import { InboundTracking } from "@/components/inbound-tracking";
 import { FollowedUpButton } from "@/components/admin-followed-up-button";
 import { AdminDesignWhiteLabel } from "@/components/admin-design-white-label";
+import { AdminDiscordFeed } from "@/components/admin-discord-feed";
 import { AdminDiscordSummary } from "@/components/admin-discord-summary";
 import { whiteLabelFeeCents } from "@/lib/team-order-pricing";
 
@@ -81,6 +82,12 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
 
   // Linked-order production data (same derivation as the old manage page).
   const linkedOrder = await getByDesignRequestId(request.id);
+  const funded = linkedOrder && (linkedOrder.depositPaidAt || linkedOrder.invoicePaidAt || ["in_production", "paid"].includes(linkedOrder.status));
+  const orderProofMode = !linkedOrder ? "review"
+    : ["shipped", "cancelled"].includes(linkedOrder.status) ? "locked"
+    : funded ? linkedOrder.approvedDesignUrl ? "locked" : "missing"
+    : ["submitted", "quoted"].includes(linkedOrder.status) ? "final"
+    : "review";
   const linkedRoster = linkedOrder ? await getRoster(linkedOrder.id) : [];
   const printRoster = linkedRoster.filter(
     (r) =>
@@ -163,10 +170,12 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
       contact={restricted ? { name: "Customer", email: "", phone: null } : { name: request.contactName, email: request.contactEmail, phone: request.contactPhone }}
       source={restricted ? null : request.source ?? "Direct"}
       inspirationImages={request.inspirationImages ?? []}
-      proofImages={request.proofImages ?? []}
+      proofImages={[...customerProofs(request).current, ...customerProofs(request).history]}
+      reviewUrls={customerProofs(request).current}
       proofLabels={request.proofLabels ?? {}}
       designSkus={request.designSkus ?? {}}
-      approvedUrls={request.approvedDesignUrls ?? (request.approvedDesignUrl ? [request.approvedDesignUrl] : [])}
+      approvedUrls={request.approvedDesignUrls?.length ? request.approvedDesignUrls : (request.approvedDesignUrl ? [request.approvedDesignUrl] : [])}
+      orderProofMode={orderProofMode}
       statusUrl={statusUrl}
       revisionsUsed={request.revisionsUsed ?? 0}
       maxRevisions={getDesignRevisionLimit(request.maxRevisions)}
@@ -360,8 +369,35 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
     ]),
   ];
 
+  const activity = [
+    {at:request.createdAt, label:"Design requested"},
+    {at:request.proofSentAt, label:"Latest proof uploaded"},
+    {at:request.approvedAt, label:"Artwork approved"},
+    ...(!restricted && linkedOrder ? [
+      {at:linkedOrder.createdAt, label:"Order created · " + linkedOrder.reference},
+      {at:linkedOrder.depositPaidAt, label:"Deposit received"},
+      {at:linkedOrder.invoicePaidAt, label:"Invoice paid"},
+      {at:linkedOrder.shippedAt, label:"Order shipped"},
+    ] : []),
+    ...(request.messages ?? []).map(m=>({at:new Date(m.at),label:m.from==="client"?"Customer replied":"Team replied"})),
+    ...(request.changeRequests ?? []).map(m=>({at:new Date(m.at),label:"Changes requested"})),
+  ].filter(e=>e.at).sort((a,b)=>Number(b.at)-Number(a.at));
   const tabs: ManageTab[] = [
     { key: "overview", label: "Overview", content: overview },
+    { key:"activity", label:"Activity", content:<section className="bg-steel border border-line p-5">
+      <h2 className="display mb-4">Team activity</h2>
+      <ol className="divide-y divide-line">{activity.map((e,i)=><li key={i} className="py-3 flex flex-wrap justify-between gap-2">
+        <span>{e.label}</span><time className="text-sm text-muted" dateTime={e.at?.toISOString()}>{e.at?.toLocaleString("en-US",{dateStyle:"medium", timeStyle:"short", timeZone:"America/New_York"})} ET</time>
+      </li>)}</ol>
+    </section> },
+    ...(canAccessApi(session.role, "money") ? [{
+      key: "discord", label: "Discord",
+      content: <section className="bg-steel border border-line p-5">
+        <h2 className="display text-lg">Production conversation</h2>
+        <p className="text-sm text-muted mb-4 mt-1">Staff only · This thread may include several orders for this design.</p>
+        <AdminDiscordFeed key={request.id} designRequestId={request.id} />
+      </section>,
+    }] : []),
     { key: "proofs", label: `Proofs (${request.proofImages?.length ?? 0})`, content: managePanel("proofs") },
     ...[{
       key: "messages",
@@ -399,7 +435,7 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
         ← All design requests
       </Link>
       <AdminPageHeader
-        eyebrow={`Design Request · ${request.reference}`}
+        eyebrow={`Team record · ${request.reference}`}
         title={request.teamName}
       >
         <span className={`border px-3 py-1.5 text-xs ${STATUS_TONES[request.status] ?? "border-line bg-steel text-muted"}`}>

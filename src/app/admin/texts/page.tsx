@@ -31,24 +31,8 @@ export default async function AdminTextsPage({
   const initialTab = tab === "email" || open ? "email" : "texts";
 
   return (
-    <div className="mx-auto w-full max-w-[100rem] px-3 py-4 sm:px-5 sm:py-6">
-      <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <span className="text-[10px] uppercase tracking-[0.22em] text-muted">
-            Customer inbox
-          </span>
-          <h1 className="display mt-0.5 text-2xl text-foreground sm:text-3xl">
-            Conversations
-          </h1>
-        </div>
-        <div className="hidden items-center gap-2 text-xs text-muted sm:flex">
-          <span
-            className="h-2 w-2 rounded-full bg-emerald-400"
-            aria-hidden="true"
-          />
-          Shop line (352) 414-7270
-        </div>
-      </header>
+    <div className="crm-inbox-page mx-auto w-full max-w-[100rem] px-3 py-3 sm:px-5">
+      <h1 className="sr-only">Conversations</h1>
       <div>
         <AdminConversations
           initialTab={initialTab}

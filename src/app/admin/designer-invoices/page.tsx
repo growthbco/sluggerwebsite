@@ -52,7 +52,8 @@ export default async function DesignerInvoicesPage() {
       unitCents: line.unitCents,
       teamOrderId: line.teamOrderId,
       ourQty: line.ourQty,
-      ourUnitCents: line.teamOrderId ? expectedUnitByOrder.get(line.teamOrderId) : undefined,
+      chargeType: line.chargeType,
+      ourUnitCents: line.ourUnitCents ?? (line.teamOrderId ? expectedUnitByOrder.get(line.teamOrderId) : undefined),
     })),
   }));
   const paid: PaidInvoice[] = paidRows.map((invoice) => ({

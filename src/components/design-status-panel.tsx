@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { ProofAnnotator, type Annotation } from "@/components/proof-annotator";
+import { approvedDesignOptions } from "@/lib/approved-design-options";
 import { ProofLightbox } from "@/components/proof-lightbox";
 
 type Props = {
@@ -12,11 +14,13 @@ type Props = {
   productTypes?: string[];
   status: string;
   proofImages: string[];
+  canApprove?: boolean;
   supersededProofImages?: string[];
   proofLabels?: Record<string, string>;
   initialApprovedUrl: string | null;
   approvedUrls?: string[];
   teamOrderUrl: string;
+  rosterAvailable?: boolean;
   revisionsUsed: number;
   maxRevisions: number;
   whiteLabel?: boolean;
@@ -40,30 +44,26 @@ export function DesignStatusPanel({
   status,
   proofImages,
   supersededProofImages = [],
+  canApprove = true,
   proofLabels = {},
   initialApprovedUrl,
   approvedUrls = [],
   teamOrderUrl,
+  rosterAvailable = true,
   revisionsUsed,
   maxRevisions,
   whiteLabel = false,
   rush = false,
 }: Props) {
   const [currentStatus, setCurrentStatus] = useState(status);
-  // Multi-select: a project can have several finals (jersey, hat, pants, or a
-  // few practice jerseys), so the client can pick more than one to approve.
-  const [selected, setSelected] = useState<string[]>(() => {
-    const alreadyApproved = approvedUrls.filter((url) => proofImages.includes(url));
-    if (alreadyApproved.length) return alreadyApproved;
-    return initialApprovedUrl && proofImages.includes(initialApprovedUrl)
-      ? [initialApprovedUrl]
-      : proofImages.length === 1
-        ? [proofImages[0]]
-        : [];
-  });
+  const router = useRouter();
+  const [adding, setAdding] = useState(false);
+  const approvedShown = approvedUrls.length ? approvedUrls : initialApprovedUrl ? [initialApprovedUrl] : [];
+  const choices = proofImages.filter((url) => !approvedShown.includes(url));
+  const [selected, setSelected] = useState<string[]>([]);
   // The proof the change-request editor / lightbox act on (last one tapped).
   const [activeProof, setActiveProof] = useState<string>(
-    initialApprovedUrl ?? proofImages[proofImages.length - 1] ?? "",
+    choices[choices.length - 1] ?? "",
   );
   const [busy, setBusy] = useState<"" | "approving" | "requesting">("");
   const [message, setMessage] = useState("");
@@ -79,24 +79,33 @@ export function DesignStatusPanel({
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const baseCopy = STATUS_COPY[currentStatus] ?? { label: currentStatus, blurb: "" };
-  const copy = rush && currentStatus === "ordered"
+  const copy = !canApprove && ["approved", "ordered", "proof_sent", "changes_requested"].includes(currentStatus)
+    ? { label: "Order details", blurb: "" }
+    : rush && currentStatus === "ordered"
     ? { ...baseCopy, blurb: "Your roster is submitted. Full payment is the next step for Rush." }
     : baseCopy;
-  const isApproved = currentStatus === "approved" || currentStatus === "ordered";
+  const approved = approvedShown.length > 0 && (
+    currentStatus === "approved" || currentStatus === "ordered" ||
+    (!choices.length && ["proof_sent", "changes_requested"].includes(currentStatus))
+  );
+  const isApproved = approved && !adding;
   // When the roster lives on this same page (the unified hub passes a "#roster"
   // anchor), the post-approval CTA scrolls down instead of sending them to a
   // separate team-order form.
   const rosterInline = teamOrderUrl.startsWith("#");
-  // Which design(s) the client approved, to show on the approved screen.
-  const approvedShown = approvedUrls.length ? approvedUrls : initialApprovedUrl ? [initialApprovedUrl] : [];
+  const rosterLabels = new Map(approvedDesignOptions([...approvedShown, ...selected], proofLabels)
+    .map(({image, label}) => [image, label]));
   const hasProof = proofImages.length > 0;
+  const canChoose = canApprove && !isApproved;
+  const label = (url: string) => rosterLabels.get(url) || proofLabels[url] || (proofImages.includes(url)
+    ? `Proof ${proofImages.indexOf(url) + 1}` : `Earlier proof ${supersededProofImages.indexOf(url) + 1}`);
   const isJerseyProject = productTypes.some((p) => /jersey|shirt/i.test(p));
   const revisionsLeft = Math.max(0, maxRevisions - used);
   const maxedOut = revisionsLeft === 0;
 
   function toggleSelect(u: string) {
-    if (isApproved) return;
-    setActiveProof(u);
+    if (!canChoose || !choices.includes(u) || busy) return;
+    if (!showChanges) setActiveProof(u);
     setSelected((s) => (s.includes(u) ? s.filter((x) => x !== u) : [...s, u]));
   }
 
@@ -127,14 +136,14 @@ export function DesignStatusPanel({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not approve");
-      setCurrentStatus("approved");
       setConfirming(false);
-      // Reveal the next stage (roster & sizes) on this SAME page - the server
-      // renders it once the order is provisioned, so reload to bring it in.
-      if (rosterInline && typeof window !== "undefined") {
-        window.location.reload();
+      setAdding(false);
+      if (rosterInline) {
+        // Preserve the local roster preview across the server component refresh.
+        router.refresh();
         return;
       }
+      setCurrentStatus("approved");
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
@@ -192,18 +201,30 @@ export function DesignStatusPanel({
       {hasProof && (
         <section>
           <h2 className="display text-xl text-foreground">Your proof{proofImages.length > 1 ? "s" : ""}</h2>
-          {!isApproved && (
-            <p className="text-sm text-muted mt-1">
-              {proofImages.length > 1
-                ? "Tap each proof to select it for approval. Use the edit button below the item you want to mark up."
-                : "Tap the proof to select it, then approve or request changes."}
+          {approved && canApprove && choices.length > 0 && (
+            <button type="button" className="my-3 border border-brand px-4 py-3 text-brand"
+              onClick={() => { setSelected([]); setAdding(!adding); }}>
+              {adding ? "Cancel selection" : "Approve additional designs"}
+            </button>
+          )}
+          {canChoose && approvedShown.length > 0 && rosterAvailable && (
+            <Link href={teamOrderUrl} className="my-2 inline-block text-sm font-semibold text-brand underline">
+              Continue with approved designs ↓
+            </Link>
+          )}
+          {canChoose && (
+            <p className="mt-2 text-sm text-foreground">
+              Select every design you want to order. You can choose more than one.
+              {approvedShown.length > 0 && " Your previous approvals stay in place."}
             </p>
           )}
-          {!isApproved && approvedUrls.some((url) => proofImages.includes(url)) && (
-            <p className="mt-2 text-xs text-muted">
-              Earlier approved pieces are already selected. Choose any new proof you want to add, then confirm the full set below.
-            </p>
-          )}
+          {canChoose && choices.length > 1 && <div className="flex flex-wrap items-center justify-between gap-2 mt-4 mb-3">
+            <span className="font-medium" aria-live="polite">{selected.length} of {choices.length} selected</span>
+            <button type="button" disabled={!!busy} className="text-brand rounded-lg border border-line bg-steel px-4 py-2"
+              onClick={()=>setSelected(selected.length===choices.length?[]:choices)}>
+              {selected.length===choices.length?"Clear selection":"Select all designs"}
+            </button>
+          </div>}
           {isJerseyProject && (
             <p className={`text-xs mt-1 ${whiteLabel ? "text-amber-300" : "text-muted"}`}>
               {whiteLabel ? (
@@ -215,7 +236,7 @@ export function DesignStatusPanel({
           )}
           <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
             {proofImages.map((u) => {
-              const isSel = selected.includes(u);
+              const isSel = selected.includes(u) || approvedShown.includes(u);
               return (
                 <div
                   key={u}
@@ -225,18 +246,18 @@ export function DesignStatusPanel({
                 >
                   <div className="relative aspect-[4/3]">
                     <Image src={u} alt={proofLabels[u] || "Proof"} fill sizes="(max-width: 640px) 100vw, 50vw" className="object-contain p-2" unoptimized />
-                    {!isApproved && (
+                    {canChoose && choices.includes(u) && (
                       <button
                         type="button"
                         onClick={() => toggleSelect(u)}
                         aria-pressed={isSel}
-                        aria-label={`${isSel ? "Deselect" : "Select"} ${proofLabels[u] || "proof"} for approval`}
+                        aria-label={`${isSel ? "Deselect" : "Select"} ${label(u)} for approval`}
                         className="absolute inset-0 z-10 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand/70"
                       >
                         <span className="sr-only">{isSel ? "Selected" : "Not selected"}</span>
                       </button>
                     )}
-                    {!isApproved && (
+                    {canChoose && choices.includes(u) && (
                       <span className={`absolute top-2 right-2 grid place-items-center h-7 w-7 display text-sm rounded-full border-2 ${isSel ? "bg-brand text-on-brand border-brand" : "bg-white/90 text-muted border-line"}`}>
                         {isSel ? "✓" : ""}
                       </span>
@@ -254,7 +275,14 @@ export function DesignStatusPanel({
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" strokeLinecap="round" /></svg>
                     </button>
                   </div>
-                  {!isApproved && !maxedOut && (
+                  {(canChoose || approvedShown.includes(u)) && (
+                    <label className="flex items-center gap-2 cursor-pointer bg-steel text-foreground px-3 py-3 text-sm">
+                      <input type="checkbox" className="accent-brand h-5 w-5" checked={isSel}
+                        disabled={!choices.includes(u) || !!busy} onChange={() => toggleSelect(u)} />
+                      {approvedShown.includes(u) ? "Approved" : isSel ? "Selected" : "Select"} · {label(u)}
+                    </label>
+                  )}
+                  {canChoose && choices.includes(u) && !adding && !maxedOut && (
                     <button
                       type="button"
                       onClick={() => editProof(u)}
@@ -271,32 +299,23 @@ export function DesignStatusPanel({
       )}
 
       {supersededProofImages.length > 0 && (
-        <details open className="border border-line bg-foreground/[0.02]">
+        <details className="border border-line bg-foreground/[0.02]">
           <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-medium text-foreground">
-            Earlier and other product proofs ({supersededProofImages.length})
+            Proof history ({supersededProofImages.length})
           </summary>
           <div className="border-t border-line p-4">
             <p className="mb-3 text-xs text-muted">
-              These cannot be approved, but you can still request edits and place pins on any item that needs changes.
+              These proofs are for reference only. Contact us to restore an option.
             </p>
             <div className="grid gap-3 sm:grid-cols-3">
               {supersededProofImages.map((url) => (
                 <div key={url} className="overflow-hidden border border-line bg-white">
                   <button type="button" onClick={() => setExpanded(url)} className="relative block aspect-[4/3] w-full opacity-80 hover:opacity-100">
-                    <Image src={url} alt={`${proofLabels[url] || "Earlier proof"} — reference only`} fill sizes="(max-width: 640px) 100vw, 33vw" className="object-contain p-2" unoptimized />
+                    <Image src={url} alt={`${proofLabels[url] || "Earlier proof"}`} fill sizes="(max-width: 640px) 100vw, 33vw" className="object-contain p-2" unoptimized />
                     <span className="absolute bottom-2 left-2 right-2 bg-black/80 px-2 py-1 text-left text-[11px] text-white">
-                      {proofLabels[url] || "Earlier proof"} · Not available for approval
+                      {label(url)} · {approvedShown.includes(url) ? "Approved" : "Reference only"}
                     </span>
                   </button>
-                  {!isApproved && !maxedOut && (
-                    <button
-                      type="button"
-                      onClick={() => editProof(url)}
-                      className="w-full border-t border-line bg-ink px-3 py-2.5 text-left text-xs display text-brand hover:bg-brand/10"
-                    >
-                      Request edits and add pins
-                    </button>
-                  )}
                 </div>
               ))}
             </div>
@@ -304,7 +323,7 @@ export function DesignStatusPanel({
         </details>
       )}
 
-      {hasProof && !isApproved && (
+      {hasProof && canChoose && (
         <p className="text-sm text-foreground bg-brand/10 border border-brand/40 px-4 py-3">
           ⚠ <strong>Your approved design is what we produce.</strong> Every name, number, size, logo,
           and detail on the proof you approve prints exactly as shown. Not right yet? Request changes -
@@ -332,6 +351,7 @@ export function DesignStatusPanel({
               </div>
             </>
           )}
+          {rosterAvailable && <>
           <p className="mt-4 text-muted">
             {rosterInline
               ? "Next step: fill out your roster and sizes below. Your design and contact details are already attached."
@@ -343,12 +363,16 @@ export function DesignStatusPanel({
           >
             {rosterInline ? "Fill out your roster ↓" : "Submit Your Team Order →"}
           </Link>
+          </>}
         </section>
+      ) : !canApprove ? (
+        <p>Artwork changes are closed for this order. Please contact us for help.</p>
       ) : hasProof ? (
         <section className="flex flex-wrap gap-3">
           <p className="w-full text-sm text-muted">
             Need it faster? After artwork approval, choose <strong className="text-foreground">2-week Rush + shipping included</strong> under Production speed on this same order page. The total adds $100 for 1–49 pieces or $150 for 50+ pieces, with no additional shipping charge. Carrier transit follows production; availability must be confirmed.
           </p>
+          <p className="w-full text-foreground" aria-live="polite">{selected.length} selected{selected.length ? " · " + selected.map(label).join(", ") : ""}</p>
           <button
             onClick={() => { setAck(false); setConfirming(true); }}
             disabled={selected.length === 0 || busy !== ""}
@@ -358,6 +382,7 @@ export function DesignStatusPanel({
           </button>
           <button
             onClick={() => setShowChanges((v) => !v)}
+            hidden={adding}
             disabled={maxedOut}
             className="clip-slant border border-line text-foreground hover:bg-foreground/5 display text-lg px-8 py-4 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             title={maxedOut ? `You've used all ${maxRevisions} free revisions` : undefined}
@@ -373,8 +398,14 @@ export function DesignStatusPanel({
               aria-labelledby="approve-confirm-title"
               onClick={(e) => { if (e.target === e.currentTarget && busy === "") setConfirming(false); }}
             >
-              <div className="w-full max-w-md bg-steel border border-amber-500/50 p-6 text-left">
-                <h2 id="approve-confirm-title" className="display text-2xl text-foreground">⚠ Are you sure?</h2>
+              <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-steel border border-amber-500/50 p-6 text-left">
+                <h2 id="approve-confirm-title" className="display text-2xl text-foreground">Review your selection</h2>
+                {selected.map((url) => (
+                  <div key={url} className="flex gap-3 items-center mt-3 text-sm text-foreground">
+                    <Image src={url} alt={label(url)} width={104} height={78} unoptimized className="object-contain bg-white" />
+                    <span>{label(url)}</span>
+                  </div>
+                ))}
                 <p className="mt-3 text-sm text-foreground/90">
                   Approving locks {selected.length > 1 ? "these designs" : "this design"} as your final artwork. Every logo, color, and design detail will be produced as shown.
                 </p>
@@ -401,7 +432,7 @@ export function DesignStatusPanel({
                     disabled={!ack || busy !== ""}
                     className="clip-slant bg-brand hover:bg-brand-dark text-on-brand display px-6 py-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {busy === "approving" ? "Approving…" : "Approve design & continue"}
+                    {busy === "approving" ? "Approving…" : "Approve & continue"}
                   </button>
                   <button
                     onClick={() => setConfirming(false)}
@@ -428,7 +459,7 @@ export function DesignStatusPanel({
         </section>
       )}
 
-      {showChanges && !isApproved && !maxedOut && (
+      {showChanges && canChoose && !adding && !maxedOut && (
         <section id="change-request-editor" className="scroll-mt-6 bg-steel border border-line p-5 space-y-4">
           <div>
             <h3 className="display text-foreground">Tell us what to change</h3>

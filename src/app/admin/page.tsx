@@ -1,7 +1,9 @@
+import { paymentMonth, teamOrderReceipts } from "@/lib/team-order-payment-state";
+import { TodayQueue, type QueueTask } from "@/components/today-queue";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
 import { designRequests, teamOrders, teams, orders, assistantFacts, designLabVisitors, teamOrderAddons, customInvoices, operationalEvents } from "@/db/schema";
 import { adminEnabled, getAdminSession, canAccess } from "@/lib/admin-auth";
@@ -17,17 +19,7 @@ export const dynamic = "force-dynamic";
 
 const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
-type TodayTask = {
-  key: string;
-  priority: number;
-  sortAt: Date;
-  kind: "failure" | "design" | "order";
-  title: string;
-  detail: string;
-  href: string;
-  action: string;
-  eventId?: string;
-};
+type TodayTask = QueueTask & { priority: number; sortAt: Date };
 
 function ageLabel(at: Date, now: Date): string {
   const hours = Math.max(0, Math.floor((now.getTime() - at.getTime()) / 3_600_000));
@@ -63,6 +55,12 @@ export default async function AdminPage() {
   if (session.role === "follow_up") redirect("/admin/follow-ups");
 
   const db = getDb();
+  const now = new Date();
+  const currentMonth = paymentMonth(now);
+  const [year, month] = currentMonth.split("-").map(Number);
+  // Start a few hours before Eastern midnight and trim by month key below.
+  // A fixed row limit would lose receipts in busy months.
+  const chartStart = new Date(Date.UTC(year, month - 6, 1));
   const eventsPromise = session.role === "designer"
     ? Promise.resolve([])
     : db
@@ -109,6 +107,9 @@ export default async function AdminPage() {
       .select({
         id: teamOrders.id,
         reference: teamOrders.reference,
+        promised: teamOrders.promisedInHandAt,
+        requested: teamOrders.requestedInHandAt,
+        shippedAt: teamOrders.shippedAt,
         teamName: teamOrders.teamName,
         contactName: teamOrders.contactName,
         status: teamOrders.status,
@@ -130,8 +131,7 @@ export default async function AdminPage() {
     db
       .select({ status: orders.status, totalCents: orders.totalCents, createdAt: orders.createdAt })
       .from(orders)
-      .orderBy(desc(orders.createdAt))
-      .limit(200),
+      .where(and(gte(orders.createdAt, chartStart), inArray(orders.status, ["paid", "fulfilled"]))),
     db.select({ id: designLabVisitors.id, email: designLabVisitors.email, paidAt: designLabVisitors.paidAt }).from(designLabVisitors),
     db.select().from(assistantFacts),
     db
@@ -148,7 +148,6 @@ export default async function AdminPage() {
 
   const needsAction = activeDesigns.filter((d) => designNeedsAction(d));
 
-  const now = new Date();
 
   const todayTasks: TodayTask[] = [];
   for (const event of unresolvedEvents) {
@@ -180,6 +179,15 @@ export default async function AdminPage() {
   }
   if (session.role !== "designer") {
     for (const order of activeOrders) {
+      const date = order.promised ?? order.requested ?? (order.designRequestId ? designById.get(order.designRequestId)?.neededBy : null);
+      if (date && !order.shippedAt && !["cancelled", "shipped", "completed"].includes(order.status) && date.getTime() - now.getTime() <= 7 * 86400000) {
+        todayTasks.push({
+          key: "deadline:" + order.id, priority: order.promised ? 1 : 6, sortAt: date, kind: "deadline",
+          title: order.teamName,
+          detail: [order.reference, order.promised ? "Promised in hand" : "Requested in hand", date.toLocaleDateString("en-US",{month:"short",day:"numeric",timeZone:"UTC"}), order.status.replaceAll("_"," ")].join(" · "),
+          href: "/admin/team-order/" + order.id, action: "Check timeline",
+        });
+      }
       if (order.status === "submitted") {
         const linkedDesign = order.designRequestId ? designById.get(order.designRequestId) : null;
         const hasApprovedDesign = Boolean(
@@ -213,14 +221,14 @@ export default async function AdminPage() {
             action: "Create invoice",
           });
         }
-      } else if (order.status === "quoted" && order.invoiceUrl && !order.invoicePaidAt && now.getTime() - order.updatedAt.getTime() >= 48 * 3_600_000) {
+      } else if (order.status === "quoted" && order.invoiceUrl && !order.depositPaidAt && !order.invoicePaidAt && now.getTime() - order.updatedAt.getTime() >= 48 * 3_600_000) {
         todayTasks.push({
           key: `order-payment:${order.id}`,
           priority: 30,
           sortAt: order.updatedAt,
-          kind: "order",
+          kind: "payment",
           title: `${order.teamName.trim()} payment needs follow-up`,
-          detail: `${order.reference} · invoice sent ${ageLabel(order.updatedAt, now)}`,
+          detail: `${order.reference} · last updated ${ageLabel(order.updatedAt, now)}`,
           href: `/admin/team-order/${order.id}`,
           action: "Follow up",
         });
@@ -228,33 +236,30 @@ export default async function AdminPage() {
     }
   }
   todayTasks.sort((a, b) => a.priority - b.priority || a.sortAt.getTime() - b.sortAt.getTime());
-  const visibleTodayTasks = todayTasks.slice(0, 10);
 
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  // "Paid this month" counts EVERY dollar in: team-order deposits and
-  // balances (by their actual paid date), paid add-ons, paid custom invoices,
-  // and shop/store purchases - the old version only saw shop orders, so team
-  // payments were invisible here.
-  let paidThisMonthCents = 0;
+
+  // One pass for the chart and current-month KPI keeps their totals in sync.
+  const monthKeys = Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(Date.UTC(year, month - 6 + i, 1));
+    return { key: d.toISOString().slice(0, 7), label: d.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" }) };
+  });
+  const revByMonth: Record<string, number> = Object.fromEntries(monthKeys.map((m) => [m.key, 0]));
   let paidThisMonthCount = 0;
   const countPay = (at: Date | null | undefined, cents: number) => {
-    if (at && at >= monthStart && cents > 0) {
-      paidThisMonthCents += cents;
-      paidThisMonthCount += 1;
-    }
+    if (!at || cents <= 0 || at < chartStart) return;
+    const key = paymentMonth(at);
+    if (key in revByMonth) revByMonth[key] += cents;
+    if (key === currentMonth) paidThisMonthCount++;
   };
   for (const t of torders) {
-    const total = t.quotedTotalCents ?? 0;
-    const dep = t.depositCents ?? Math.round(total / 2);
-    const paidInFull = Boolean(t.invoicePaidAt && t.depositPaidAt && Math.abs(+t.invoicePaidAt - +t.depositPaidAt) < 60000);
-    if (t.depositPaidAt && !paidInFull) countPay(t.depositPaidAt, dep);
-    if (t.invoicePaidAt) countPay(t.invoicePaidAt, paidInFull ? total : Math.max(0, total - dep));
+    for (const receipt of teamOrderReceipts(t)) countPay(receipt.at, receipt.cents);
   }
   for (const a of paidAddons) countPay(a.paidAt, a.paidTotalCents ?? a.totalCents);
   for (const inv of cInvoices) if (inv.status === "paid") countPay(inv.paidAt, inv.totalCents);
-  for (const o of recentOrders) if (o.status === "paid" || o.status === "fulfilled") countPay(o.createdAt, o.totalCents);
+  for (const o of recentOrders) countPay(o.createdAt, o.totalCents);
+  const paidThisMonthCents = revByMonth[currentMonth];
   const outstanding = activeOrders
-    .filter((o) => o.invoiceUrl && !o.invoicePaidAt)
+    .filter((o) => o.status !== "cancelled" && o.invoiceUrl && !o.invoicePaidAt)
     .map((o) => {
       const total = o.quotedTotalCents ?? 0;
       const deposit = o.depositCents ?? Math.round(total / 2);
@@ -267,29 +272,6 @@ export default async function AdminPage() {
   const labLeads = labVisitors.filter((v) => v.email).length;
   const labPaid = labVisitors.filter((v) => v.paidAt).length;
 
-  // 6-month revenue trend for the chart. Same money sources as "paid this
-  // month", bucketed by the Eastern calendar month each payment landed in.
-  const monthKeys: { key: string; label: string }[] = [];
-  for (let i = 5; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    monthKeys.push({ key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`, label: d.toLocaleDateString("en-US", { month: "short" }) });
-  }
-  const revByMonth: Record<string, number> = Object.fromEntries(monthKeys.map((m) => [m.key, 0]));
-  const bucket = (at: Date | null | undefined, cents: number) => {
-    if (!at || cents <= 0) return;
-    const k = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}`;
-    if (k in revByMonth) revByMonth[k] += cents;
-  };
-  for (const t of torders) {
-    const total = t.quotedTotalCents ?? 0;
-    const dep = t.depositCents ?? Math.round(total / 2);
-    const paidInFull = Boolean(t.invoicePaidAt && t.depositPaidAt && Math.abs(+t.invoicePaidAt - +t.depositPaidAt) < 60000);
-    if (t.depositPaidAt && !paidInFull) bucket(t.depositPaidAt, dep);
-    if (t.invoicePaidAt) bucket(t.invoicePaidAt, paidInFull ? total : Math.max(0, total - dep));
-  }
-  for (const a of paidAddons) bucket(a.paidAt, a.paidTotalCents ?? a.totalCents);
-  for (const inv of cInvoices) if (inv.status === "paid") bucket(inv.paidAt, inv.totalCents);
-  for (const o of recentOrders) if (o.status === "paid" || o.status === "fulfilled") bucket(o.createdAt, o.totalCents);
   const revSeries = monthKeys.map((m) => ({ ...m, cents: revByMonth[m.key] }));
   const revMax = Math.max(1, ...revSeries.map((r) => r.cents));
 
@@ -348,8 +330,8 @@ export default async function AdminPage() {
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <span className="text-[11px] uppercase tracking-[0.2em] text-muted">Command center</span>
-          <h1 className="display text-4xl text-foreground mt-1">Overview</h1>
+          <span className="text-[11px] uppercase tracking-[0.2em] text-muted">Workspace</span>
+          <h1 className="display text-4xl text-foreground mt-1">Today</h1>
         </div>
         <div className="flex items-center gap-3">
           {showMoney && (
@@ -361,49 +343,7 @@ export default async function AdminPage() {
         </div>
       </header>
 
-      {/* One prioritized work queue: failures first, then customer/design and
-          order actions. This replaces the old design-only attention banner. */}
-      <section className="mt-6 rounded-xl border border-line bg-steel overflow-hidden">
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-line">
-          <div>
-            <h2 className="display text-sm text-foreground">Today</h2>
-            <p className="text-xs text-muted mt-0.5">What needs attention, in priority order</p>
-          </div>
-          <span className={`text-[10px] px-2.5 py-1 rounded-full ${todayTasks.length ? "text-amber-300 bg-amber-500/10" : "text-green-300 bg-green-500/10"}`}>
-            {todayTasks.length ? `${todayTasks.length} open` : "All caught up"}
-          </span>
-        </div>
-        {visibleTodayTasks.length === 0 ? (
-          <div className="px-5 py-8 text-center">
-            <p className="text-sm text-foreground">Nothing is waiting on you.</p>
-            <p className="text-xs text-muted mt-1">New customer replies, order actions, and checkout failures will appear here.</p>
-          </div>
-        ) : (
-          <div className="divide-y divide-line">
-            {visibleTodayTasks.map((task) => (
-              <div key={task.key} className="flex items-center gap-3 px-4 sm:px-5 py-3.5">
-                <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${task.kind === "failure" ? "bg-red-500/10 text-red-300" : task.kind === "design" ? "bg-amber-500/10 text-amber-300" : "bg-brand/10 text-brand"}`}>
-                  <AdminIcon name={task.kind === "failure" ? "warn" : task.kind === "design" ? "pen" : "box"} className="w-4 h-4" />
-                </span>
-                <Link href={task.href} className="min-w-0 flex-1 group">
-                  <p className="text-sm text-foreground group-hover:text-brand transition-colors truncate">{task.title}</p>
-                  <p className="text-[11px] text-muted mt-0.5 truncate capitalize">{task.detail}</p>
-                </Link>
-                <Link href={task.href} className="hidden sm:inline text-xs text-brand hover:text-foreground whitespace-nowrap">{task.action} →</Link>
-                {task.eventId && (
-                  <form action={resolveOperationalEvent}>
-                    <input type="hidden" name="id" value={task.eventId} />
-                    <button type="submit" className="text-[11px] text-muted hover:text-foreground whitespace-nowrap">Resolve</button>
-                  </form>
-                )}
-              </div>
-            ))}
-            {todayTasks.length > visibleTodayTasks.length && (
-              <div className="px-5 py-3 text-center text-[11px] text-muted">+{todayTasks.length - visibleTodayTasks.length} more lower-priority items</div>
-            )}
-          </div>
-        )}
-      </section>
+      <TodayQueue tasks={todayTasks} resolve={resolveOperationalEvent} />
 
       {/* Lead: revenue chart + KPI column */}
       {showMoney && (
@@ -447,7 +387,7 @@ export default async function AdminPage() {
           <div className="grid grid-rows-4 gap-4">
             {[
               { label: "Paid this month", value: money(paidThisMonthCents), sub: `${paidThisMonthCount} payment${paidThisMonthCount === 1 ? "" : "s"}`, href: "/admin/payments" },
-              { label: "Outstanding, unpaid", value: money(outstandingTotal), sub: `${outstanding.length} awaiting payment`, warn: outstanding.length > 0, href: "/admin/awaiting-payment" },
+              { label: "Estimated team payments due", value: money(outstandingTotal), sub: `${outstanding.length} awaiting payment`, warn: outstanding.length > 0, href: "/admin/awaiting-payment" },
               { label: "In production", value: String(inProduction), sub: "team orders", href: "/admin/team-orders?status=in_production" },
               { label: "Team stores live", value: String(stores.filter((s) => s.storeActive).length), sub: "open now", href: "/admin/stores" },
             ].map((t) => (

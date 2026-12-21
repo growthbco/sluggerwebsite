@@ -1,5 +1,6 @@
 "use client";
 
+import { DesignQuantities } from "./design-quantities";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { DeliveryTimingAcknowledgment } from "@/components/delivery-timing-acknowledgment";
@@ -257,6 +258,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
     }
   }
 
+  const gridFields = sizeFieldsForItems(items, sport);
   const collecting = status !== "done" && !locked;
   // Hard minimum only where the item demands it (cheer = 12); standard 6-piece
   // orders get a soft nudge but can still submit, matching the server.
@@ -279,6 +281,11 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
             Add everyone below, then submit. {nextStepCopy}
           </p>
         </header>
+      )}
+
+      {needsDesign && gridFields.length === 1 && items.length === 1 && hasJersey && (
+        <DesignQuantities labels={designs.map(d=>d.label)} field={gridFields[0]} roster={roster}
+          allowAdd={collecting && !needsNames && !placementBusy && status !== "sending"} onAdd={importRows} />
       )}
 
       {collecting ? (
@@ -352,7 +359,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
 
               {/* Paste / photograph a roster you were sent. */}
               <div className="mt-4">
-                <RosterImport itemKeys={items} sport={sport} onConfirm={importRows} />
+                <RosterImport teamRoster designs={needsDesign ? designs.map((d) => d.label) : []} itemKeys={items} sport={sport} onConfirm={importRows} />
               </div>
 
               {/* Type one player at a time. */}

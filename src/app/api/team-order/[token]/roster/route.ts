@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { dbEnabled } from "@/db";
-import { customerRosterLockMessage, getByManageToken, updateRosterRow, deleteRosterRow, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
-import { postDesignThreadUpdate } from "@/lib/discord";
-import { missingCheerSizeLabels } from "@/lib/order-items";
+import { customerRosterLockMessage, getByManageToken, updateRosterRow, deleteRosterRow, getLinkedDesignPreview } from "@/lib/team-orders";
+import { rosterRowIssue } from "@/lib/roster-validation";
 
 export const runtime = "nodejs";
 
@@ -21,8 +20,15 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ token:
   let body: { rowId?: string; playerName?: string; playerNumber?: string; sizes?: Record<string, string>; notes?: string; design?: string } = {};
   try { body = await req.json(); } catch {}
   if (!body.rowId) return NextResponse.json({ error: "Missing row" }, { status: 400 });
-  if (body.sizes && missingCheerSizeLabels(order.items ?? ["jersey"], body.sizes).length) {
-    return NextResponse.json({ error: "Choose both a cheer top size and skirt size." }, { status: 400 });
+  if (body.sizes !== undefined || body.design !== undefined) {
+    const designs = (await getLinkedDesignPreview(order.designRequestId))?.designs ?? [];
+    if (body.sizes !== undefined) {
+      const issue = rosterRowIssue({ sizes: body.sizes, design: body.design }, order.items ?? ["jersey"], order.sport, designs);
+      if (issue) return NextResponse.json({ error: issue }, { status: 400 });
+    }
+    if (body.design !== undefined && !designs.some(d => d.label === body.design)) {
+      return NextResponse.json({ error: "Choose an approved design." }, { status: 400 });
+    }
   }
 
   const patch = {
@@ -34,15 +40,13 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ token:
       ? {
           sizes: Object.fromEntries(
             Object.entries(body.sizes)
-              .filter(([, v]) => String(v ?? "").trim())
-              .slice(0, 10)
-              .map(([k, v]) => [String(k).slice(0, 64), String(v).trim().slice(0, 30)]),
+              .filter(([, value]) => value),
           ),
         }
       : {}),
   };
 
-  const ok = await updateRosterRow(order.id, body.rowId, patch);
+  const ok = await updateRosterRow(order.id, body.rowId, patch, { replaceSizes: true });
   if (!ok) return NextResponse.json({ error: "Player not found on this order" }, { status: 404 });
 
   return NextResponse.json({ ok: true });

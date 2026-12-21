@@ -110,6 +110,7 @@ export async function DesignerDashboard({ userName }: { userName: string }) {
           <h1 className="display text-4xl text-foreground mt-1">Welcome, {userName}</h1>
           <p className="mt-2 text-sm text-muted">Conversations, design, production, tracking, and your invoices—without customer financial or payment data.</p>
         </div>
+        <Link href="/admin/designer-invoices" className="rounded-lg bg-brand px-4 py-3 display">Create invoice</Link>
         <AdminLogout />
       </header>
 

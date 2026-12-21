@@ -6,10 +6,9 @@ import { taxCents as calcTax, SALES_TAX_LABEL } from "@/lib/pricing";
 import { emailCustomInvoice } from "@/lib/email";
 import { getStripe, stripeEnabled } from "@/lib/stripe";
 import { requireApiRole } from "@/lib/admin-auth";
+import { customInvoiceCredit, customInvoiceRows, type CustomInvoiceLineInput } from "@/lib/custom-invoice-review";
 
 export const runtime = "nodejs";
-
-type LineIn = { name?: string; description?: string; quantity?: number; unitPriceCents?: number };
 
 // Admin-only: build a free-form invoice from scratch (name items, price
 // them), create a one-time Stripe payment link, email it to the customer.
@@ -23,7 +22,7 @@ export async function POST(req: Request) {
   let body: {
     customerName?: string;
     customerEmail?: string;
-    lines?: LineIn[];
+    lines?: CustomInvoiceLineInput[];
     notes?: string;
     taxExempt?: boolean;
     ship?: { zip?: string; weightOz?: number } | null;
@@ -35,15 +34,7 @@ export async function POST(req: Request) {
   if (!customerName || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(customerEmail)) {
     return NextResponse.json({ error: "Customer name and a valid email are required." }, { status: 400 });
   }
-  const lines = (body.lines ?? [])
-    .map((l) => ({
-      name: (l.name ?? "").trim().slice(0, 120),
-      description: (l.description ?? "").trim().slice(0, 500) || undefined,
-      quantity: Math.max(1, Math.min(999, Math.round(Number(l.quantity) || 1))),
-      unitPriceCents: Math.round(Number(l.unitPriceCents) || 0),
-    }))
-    .filter((l) => l.name && l.unitPriceCents > 0)
-    .slice(0, 20);
+  const lines = customInvoiceRows(body.lines ?? []).map(({ line }) => line);
   if (lines.length === 0) {
     return NextResponse.json({ error: "Add at least one item with a name and a price." }, { status: 400 });
   }
@@ -56,7 +47,7 @@ export async function POST(req: Request) {
   try {
     const { getCustomer } = await import("@/lib/customers");
     const banked = (await getCustomer(customerEmail))?.referralCreditCents ?? 0;
-    if (banked > 0) creditCents = Math.max(0, Math.min(banked, subtotalCents - 100));
+    creditCents = customInvoiceCredit(subtotalCents, banked);
   } catch (e) { console.error("credit lookup failed:", e); }
   const netGoodsCents = subtotalCents - creditCents;
   const taxCents = body.taxExempt ? 0 : calcTax(netGoodsCents);

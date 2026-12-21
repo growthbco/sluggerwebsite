@@ -1,3 +1,4 @@
+import { approvedDesignOptions } from "@/lib/approved-design-options";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
@@ -63,7 +64,7 @@ export async function POST(req: Request) {
         requestedInHandAt: order.requestedInHandAt ?? design.neededBy,
         promisedInHandAt: order.promisedInHandAt,
         designImages: approvedMockupImages(design),
-        designProofs: approvedMockupImages(design).map((image, index) => ({ image, label: design.proofLabels?.[image] || `Approved design ${index + 1}` })),
+        designProofs: approvedDesignOptions(approvedMockupImages(design), design?.proofLabels),
         whiteLabel: order.whiteLabel,
         roster: roster.map((r) => ({
           name: r.playerName ?? undefined,

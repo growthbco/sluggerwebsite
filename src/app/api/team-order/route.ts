@@ -1,3 +1,4 @@
+import { approvedDesignOptions } from "@/lib/approved-design-options";
 import { NextResponse } from "next/server";
 import { customerServiceLocked } from "@/lib/customer-production-service";
 import { waitUntil } from "@vercel/functions";
@@ -7,9 +8,10 @@ import { dbEnabled, getDb } from "@/db";
 import { teamOrders } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getByStatusToken, findActiveDesignByEmail, markOrdered, approvedMockupImages } from "@/lib/design-requests";
-import { createTeamOrder, addRosterRow, submitTeamOrder, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
+import { createTeamOrder, importCoachRoster, submitTeamOrder, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
 import { autoInvoiceOnSubmit } from "@/lib/team-order-invoicing";
-import { missingCheerSizeLabels, resolveJerseyMaterial } from "@/lib/order-items";
+import { rosterRowIssue } from "@/lib/roster-validation";
+import { notDesignerMade, resolveJerseyMaterial } from "@/lib/order-items";
 import { computeTeamOrderQuote } from "@/lib/team-order-pricing";
 import { buildCustomerOrderSpec } from "@/lib/order-spec";
 
@@ -43,8 +45,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
 
-  const roster = (body.roster ?? []).filter(
-    (r) => r.name || r.number || r.size || (r.sizes && Object.keys(r.sizes).length),
+  const roster = (Array.isArray(body.roster) ? body.roster : []).filter(
+    (r) => r && (r.name || r.number || r.size || (r.sizes && Object.values(r.sizes).some(Boolean))),
   );
 
   // If a designToken is attached, the team/contact identity MUST come from the
@@ -95,10 +97,11 @@ export async function POST(req: Request) {
   // A roster can be prepared before artwork is ready, but it cannot become a
   // real submitted order until an approved mockup is attached. Keep this check
   // server-side so a stale page or direct API call cannot bypass the rule.
+  const designOptions = design ? approvedDesignOptions(approvedMockupImages(design), design.proofLabels) : [];
   const hasApprovedDesign = Boolean(
     design &&
       (design.status === "approved" || design.status === "ordered") &&
-      (design.approvedDesignUrls?.length || design.approvedDesignUrl),
+      designOptions.length,
   );
   if (!hasApprovedDesign) {
     return NextResponse.json(
@@ -119,8 +122,13 @@ export async function POST(req: Request) {
   if (items.includes("jersey") && !selectedMaterial) {
     return NextResponse.json({ error: "Choose and confirm the jersey material before submitting." }, { status: 400 });
   }
-  if (roster.some((r) => missingCheerSizeLabels(items, r.sizes).length)) {
-    return NextResponse.json({ error: "Every cheer uniform needs both a top size and skirt size." }, { status: 400 });
+  if (roster.length > 200) return NextResponse.json({ error: "Orders over 200 rows need separate roster uploads on your design approval page." }, { status: 400 });
+  for (const [index, row] of roster.entries()) {
+    // Hats, beanies and socks are separate bulk-size lines in this form.
+    const sized = Object.keys(row.sizes ?? {}).filter(k => row.sizes?.[k]);
+    const bulk = sized.length > 0 && sized.every(k => k === "socks" || notDesignerMade(k));
+    const issue = rosterRowIssue(row, bulk ? sized.filter(k => items.includes(k)) : items, design?.sport ?? body.sport, bulk ? [] : designOptions);
+    if (issue) return NextResponse.json({ error: `Row ${index + 1} — ${issue}` }, { status: 400 });
   }
 
   try {
@@ -170,31 +178,21 @@ export async function POST(req: Request) {
           jerseyMaterial: selectedMaterial,
           items,
           designRequestId: design?.id,
+          approvedDesignUrl: designOptions[0]?.image,
           whiteLabel: Boolean(design?.whiteLabel),
           discordThreadId: design?.discordThreadId ?? undefined,
           rushShipping: body.rushShipping ?? design?.rush ?? false,
           localPickup: body.localPickup === true,
           smsOptIn: (body.smsConsent === true && Boolean(contactPhone)) || Boolean(design?.smsOptInAt),
         });
-    for (const r of roster.slice(0, 200)) {
-      await addRosterRow(
-        created.id,
-        {
-          playerName: r.name,
-          playerNumber: r.number,
-          size: r.size,
-          sizes: r.sizes,
-          design: r.design,
-          notes: r.notes,
-          quantity: r.quantity,
-        },
-        "coach",
-      );
-    }
+    const added = await importCoachRoster(created.id, roster.map(r => ({
+      playerName: r.name, playerNumber: r.number, size: r.size,
+      sizes: r.sizes, design: r.design, notes: r.notes, quantity: r.quantity,
+    })));
+    if (!added) return NextResponse.json({ error: "The order has changed. Refresh and check the roster before continuing." }, { status: 409 });
     const persistedRoster = await (await import("@/lib/team-orders")).getRoster(created.id);
     const [persistedOrder] = await getDb().select().from(teamOrders).where(eq(teamOrders.id, created.id)).limit(1);
     if (!persistedOrder) throw new Error("Order disappeared before submission");
-    const designImages = design ? approvedMockupImages(design) : [];
     const spec = buildCustomerOrderSpec(
       persistedOrder,
       persistedRoster,
@@ -202,10 +200,7 @@ export async function POST(req: Request) {
         ? {
             neededBy: design.neededBy,
             colors: [design.colors?.trim(), (design.colorHexes ?? []).join(", ")].filter(Boolean).join(" · ") || null,
-            designs: designImages.map((image, index) => ({
-              image,
-              label: (design.proofLabels?.[image] || `Design ${index + 1}`).trim(),
-            })),
+            designs: designOptions,
           }
         : null,
       computeTeamOrderQuote(persistedOrder, persistedRoster),
@@ -221,16 +216,9 @@ export async function POST(req: Request) {
     // contacts would be a phishing relay. Tokenless/email-matched submissions
     // wait for a staff click ("Send invoice") instead.
     if (body.designToken && design) {
-      if (reuse) {
-        // Added pieces to an existing open job: (re)send the deposit invoice so
-        // it reflects the FULL roster including the just-added pieces. The
-        // on-submit auto-invoice skips an order that already has an invoice link,
-        // which would otherwise leave the new pieces unbilled.
-        const { sendTeamOrderInvoice } = await import("@/lib/team-order-invoicing");
-        waitUntil(sendTeamOrderInvoice({ teamOrderId: created.id, stage: "deposit" }));
-      } else {
-        waitUntil(autoInvoiceOnSubmit(created.id));
-      }
+      // Reused orders here are unquoted drafts (customerServiceLocked above).
+      // Give both paths the same review checks and staff notification on hold.
+      waitUntil(autoInvoiceOnSubmit(created.id));
     }
     // First-touch attribution: where this coach originally came from.
     try {
@@ -271,14 +259,14 @@ export async function POST(req: Request) {
       requestedInHandAt: persistedOrder.requestedInHandAt ?? design?.neededBy,
       promisedInHandAt: persistedOrder.promisedInHandAt,
       designImages: design ? approvedMockupImages(design) : undefined,
-      designProofs: design ? approvedMockupImages(design).map((image, index) => ({ image, label: design.proofLabels?.[image] || `Approved design ${index + 1}` })) : undefined,
-        roster: roster.map((r) => ({
-          name: r.name,
-          number: r.number,
-          size: r.sizes?.jersey ?? r.size,
-          sizes: r.sizes,
-          design: r.design,
-          notes: r.notes,
+      designProofs: design ? designOptions : undefined,
+        roster: persistedRoster.map((r) => ({
+          name: r.playerName ?? undefined,
+          number: r.playerNumber ?? undefined,
+          size: r.sizes?.jersey ?? r.size ?? undefined,
+          sizes: r.sizes ?? undefined,
+          design: r.design ?? undefined,
+          notes: r.notes ?? undefined,
           quantity: r.quantity,
         })),
         manageUrl: design?.manageToken

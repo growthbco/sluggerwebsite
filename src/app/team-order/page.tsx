@@ -1,7 +1,8 @@
+import { approvedDesignOptions } from "@/lib/approved-design-options";
 import type { Metadata } from "next";
 import { TeamOrderForm } from "@/components/team-order-form";
 import { dbEnabled } from "@/db";
-import { getByStatusToken } from "@/lib/design-requests";
+import { getByStatusToken, approvedMockupImages } from "@/lib/design-requests";
 import { itemKeysFromDesignProducts } from "@/lib/order-items";
 
 export const metadata: Metadata = {
@@ -47,19 +48,8 @@ export default async function TeamOrderPage({
     if (req && (req.status === "approved" || req.status === "ordered")) {
       // Every approved colorway players can pick from, labeled from proofLabels
       // when set (matches how the "Add to this order" flow builds its picker).
-      const approvedList = req.approvedDesignUrls?.length
-        ? req.approvedDesignUrls
-        : req.approvedDesignUrl
-          ? [req.approvedDesignUrl]
-          : [];
-      if (approvedList.length > 0) {
-        const labels = req.proofLabels ?? {};
-        const skuMap = req.designSkus ?? {};
-        const designs = approvedList.map((url, i) => ({
-          label: (labels[url] || `Design ${i + 1}`).trim(),
-          image: url,
-          sku: skuMap[url] ?? null,
-        }));
+      const designs = approvedDesignOptions(approvedMockupImages(req), req.proofLabels, req.designSkus);
+      if (designs.length > 0) {
         prefill = {
           designToken: design,
           teamName: req.teamName,

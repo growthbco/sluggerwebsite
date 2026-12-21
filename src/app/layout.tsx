@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Oswald } from "next/font/google";
+import localFont from "next/font/local";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 import { SiteHeader } from "@/components/site-header";
@@ -76,15 +76,9 @@ const WEBSITE_JSONLD = {
 };
 import { CartProvider } from "@/lib/cart";
 
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
-
-// Heavy condensed display face for the bold athletic headlines.
-const display = Oswald({
-  variable: "--font-display",
-  weight: ["600", "700"],
-  subsets: ["latin"],
-});
+const geistSans = localFont({ src: "./fonts/geist.woff2", variable: "--font-geist-sans", weight: "100 900" });
+const geistMono = localFont({ src: "./fonts/geist-mono.woff2", variable: "--font-geist-mono", weight: "100 900" });
+const display = localFont({ src: "./fonts/oswald.woff2", variable: "--font-display", weight: "200 700" });
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://sluggerathletics.com"),

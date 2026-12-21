@@ -147,7 +147,7 @@ export type BillableOrder = {
   /** ISO date it was billed (the invoice's paid/submitted date) - shown as
    *  "billed Aug 12" instead of a bare struck chip. */
   alreadyBilledDate?: string | null;
-  /** Pieces already billed on prior non-void invoices. When 0 < billedPieces <
+  /** Pieces already invoiced or settled directly. When 0 < billedPieces <
    *  pieces, add-on pieces were added after billing and are billable as a
    *  top-up: the chip stays active for just the (pieces - billedPieces) delta. */
   billedPieces?: number;
@@ -248,6 +248,15 @@ export async function getBilledPieceCounts(excludeInvoiceId?: string): Promise<M
  *  This is the "what we actually ordered" side of the reconciliation and the
  *  pre-fill shown on the designer's link. */
 export async function getBillableOrders(): Promise<BillableOrder[]> {
+  return loadBillableOrders(await getBilledPieceCounts(), "picker");
+}
+
+// Use the same piece accounting in the picker and on submit. During an edit
+// the caller excludes the open invoice, but keeps any direct settlement.
+async function loadBillableOrders(
+  billed: Awaited<ReturnType<typeof getBilledPieceCounts>>,
+  mode: "picker" | "reconcile",
+): Promise<BillableOrder[]> {
   const db = getDb();
   const orders = await db
     .select()
@@ -266,8 +275,6 @@ export async function getBillableOrders(): Promise<BillableOrder[]> {
     )
     .orderBy(desc(teamOrders.createdAt));
 
-  if (!orders.length) return [];
-
   // Older team orders did not copy sport from the linked design request. Use
   // that design as the fallback so bowling is not priced like baseball.
   const designIds = [...new Set(orders.map((order) => order.designRequestId).filter((id): id is string => Boolean(id)))];
@@ -282,7 +289,7 @@ export async function getBillableOrders(): Promise<BillableOrder[]> {
     }
   }
 
-  const rosters = await db
+  const rosters = orders.length ? await db
     .select()
     .from(teamOrderRoster)
     .where(
@@ -290,7 +297,7 @@ export async function getBillableOrders(): Promise<BillableOrder[]> {
         teamOrderRoster.teamOrderId,
         orders.map((o) => o.id),
       ),
-    );
+    ) : [];
 
   const byOrder = new Map<string, typeof rosters>();
   for (const r of rosters) {
@@ -298,8 +305,6 @@ export async function getBillableOrders(): Promise<BillableOrder[]> {
     list.push(r);
     byOrder.set(r.teamOrderId, list);
   }
-
-  const billed = await getBilledPieceCounts();
 
   const teamResults: BillableOrder[] = orders
     .map((o) => {
@@ -357,6 +362,9 @@ export async function getBillableOrders(): Promise<BillableOrder[]> {
     // add-on pieces since. Invoice-billed-in-full stay (struck) so he sees it's
     // billed; add-on top-ups (unbilled > 0) stay active.
     .filter((r) => {
+      // A stale picker may still reference a job that was just settled.
+      // Keep its count for reconciliation so the target is zero, not unknown.
+      if (mode === "reconcile") return true;
       if (r._archived && r._unbilled <= 0) return false;
       if (r._settled && r._unbilled <= 0 && !r.alreadyBilledOn) return false;
       return true;
@@ -369,10 +377,14 @@ export async function getBillableOrders(): Promise<BillableOrder[]> {
   const storeRows = await db
     .select()
     .from(ordersTable)
-    .where(and(inArray(ordersTable.type, [...BILLABLE_ORDER_TYPES]), inArray(ordersTable.status, [...BILLABLE_ORDER_STATUSES]), isNull(ordersTable.designerSettledAt)))
+    .where(and(
+      inArray(ordersTable.type, [...BILLABLE_ORDER_TYPES]),
+      inArray(ordersTable.status, [...BILLABLE_ORDER_STATUSES]),
+      mode === "picker" ? isNull(ordersTable.designerSettledAt) : undefined,
+    ))
     .orderBy(desc(ordersTable.createdAt));
   // Same rule for store orders: archived + already billed drops off.
-  const activeStoreRows = storeRows.filter((o) => !(o.archivedAt && billed.get(o.id)));
+  const activeStoreRows = storeRows.filter((o) => mode === "reconcile" || !(o.archivedAt && billed.get(o.id)));
   let storeResults: BillableOrder[] = [];
   if (activeStoreRows.length) {
     const items = await db.select().from(orderItems).where(inArray(orderItems.orderId, activeStoreRows.map((o) => o.id)));
@@ -413,7 +425,9 @@ export async function getBillableOrders(): Promise<BillableOrder[]> {
         const chipLabel = `Order ${o.reference}`;
         const label = [who, type, o.reference].filter(Boolean).join(" · ") || `${type} ${o.reference}`;
         const b = billed.get(o.id);
-        const billedPieces = b?.pieces ?? 0;
+        // Store settlement covers the whole purchase. A stale submit must
+        // reconcile against zero remaining pieces even when no invoice exists.
+        const billedPieces = o.designerSettledAt ? pieces : b?.pieces ?? 0;
         return {
           teamOrderId: o.id,
           kind: "order" as const,
@@ -510,12 +524,12 @@ export type CreateDesignerInvoiceInput = {
  *  snapshot our piece counts, and tag double-bills. Pass excludeInvoiceId when
  *  editing so the invoice's own orders don't flag as already-billed. */
 async function buildInvoiceLines(inputLines: DesignerInvoiceLineInput[], excludeInvoiceId?: string) {
-  const billable = await getBillableOrders();
-  const ourByOrder = new Map(billable.map((b) => [b.teamOrderId, b]));
   // Pieces billed on OTHER non-void invoices (delta-aware): a re-appearance is
   // only a real double-bill when the running total would exceed our own count -
   // legitimate add-on top-ups (order billed once, gained pieces since) are not.
   const billedBefore = await getBilledPieceCounts(excludeInvoiceId);
+  const billable = await loadBillableOrders(billedBefore, "reconcile");
+  const ourByOrder = new Map(billable.map((b) => [b.teamOrderId, b]));
   const runningThisInvoice = new Map<string, number>(); // pieces added on THIS invoice so far
 
   return inputLines
@@ -528,7 +542,7 @@ async function buildInvoiceLines(inputLines: DesignerInvoiceLineInput[], exclude
       // Default reconciliation target = our full current piece count.
       let ourQty = chargeType === "garment" ? matched?.pieces : undefined;
       if (l.teamOrderId && chargeType === "garment") {
-        const prior = billedBefore.get(l.teamOrderId)?.pieces ?? 0;
+        const prior = matched?.billedPieces ?? billedBefore.get(l.teamOrderId)?.pieces ?? 0;
         const soFar = runningThisInvoice.get(l.teamOrderId) ?? 0;
         if (matched?.pieces != null) {
           // What's still unbilled BEFORE this line - the honest target for it.
@@ -537,7 +551,8 @@ async function buildInvoiceLines(inputLines: DesignerInvoiceLineInput[], exclude
           // Over-bill only when this line pushes cumulative billed past what we
           // actually ordered AND some was already billed (a fresh full bill is fine).
           if (qty > remaining && (prior > 0 || soFar > 0)) {
-            alreadyBilledOn = billedBefore.get(l.teamOrderId)?.ref ?? "this invoice (over-billed)";
+            alreadyBilledOn = billedBefore.get(l.teamOrderId)?.ref ??
+              (prior > 0 ? "direct settlement" : "this invoice (over-billed)");
           }
         } else if (prior > 0) {
           // Not in the billable set anymore (settled/removed) but billed before.

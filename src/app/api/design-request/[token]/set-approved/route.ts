@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { waitUntil } from "@vercel/functions";
-import { eq } from "drizzle-orm";
-import { dbEnabled, getDb } from "@/db";
-import { designRequests } from "@/db/schema";
+import { dbEnabled } from "@/db";
 import { getByManageToken, toggleApprovedDesign } from "@/lib/design-requests";
-import { provisionTeamOrderForApprovedDesign } from "@/lib/team-orders";
+import { requireApiRole } from "@/lib/admin-auth";
+import { getByDesignRequestId, provisionTeamOrderForApprovedDesign } from "@/lib/team-orders";
 import { generateAssetSheets, hasAssetSheets } from "@/lib/design-lab-assets";
 import { postDesignThreadUpdate } from "@/lib/discord";
 import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
@@ -25,7 +24,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   const request = await getByManageToken(token);
   if (!request) return NextResponse.json({ error: "Link not found" }, { status: 404 });
 
-  let body: { url?: string; approved?: boolean; label?: string } = {};
+  let body: { url?: string; approved?: boolean; label?: string; attachFinal?: boolean } = {};
   try { body = await req.json(); } catch {}
 
   const url = body.url ?? "";
@@ -37,7 +36,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     ...(request.proofReviewUrls ?? []),
     ...(request.supersededProofUrls ?? []),
   ]);
-  if (!knownProofs.has(url)) {
+  const linked = await getByDesignRequestId(request.id);
+  const ordered = !!linked && (!["draft", "collecting"].includes(linked.status) || !!linked.depositPaidAt || !!linked.invoicePaidAt);
+  const attach = body.attachFinal === true;
+  if (ordered || attach || request.status === "ordered") {
+    const gate = await requireApiRole("production");
+    if (!gate.ok) return NextResponse.json({ error: "Sign in to update order artwork." }, { status: gate.status });
+  }
+  if (attach) {
+    const upload = URL.parse(url);
+    if (!approved || !ordered || !upload || upload.protocol !== "https:" ||
+      !upload.hostname.endsWith(".public.blob.vercel-storage.com") || !upload.pathname.startsWith("/design-proofs/")) {
+      return NextResponse.json({ error: "Choose an uploaded final for this existing order." }, { status: 400 });
+    }
+  } else if (!knownProofs.has(url)) {
     return NextResponse.json({ error: "That proof no longer belongs to this request." }, { status: 400 });
   }
 
@@ -48,21 +60,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   }
 
   try {
-    // Persist the name + mint a stable SKU on approval.
-    if (approved) {
-      const db = getDb();
-      const proofLabels = { ...(request.proofLabels ?? {}), ...(label ? { [url]: label } : {}) };
-      const designSkus = { ...(request.designSkus ?? {}) };
-      if (!designSkus[url]) {
-        const nums = Object.values(designSkus).map((s) => parseInt(String(s).split("-").pop() || "0", 10)).filter((n) => !Number.isNaN(n));
-        const next = (nums.length ? Math.max(...nums) : 0) + 1;
-        designSkus[url] = `${request.reference}-${String(next).padStart(2, "0")}`;
-      }
-      await db.update(designRequests).set({ proofLabels, designSkus }).where(eq(designRequests.id, request.id));
-    }
-    const result = await toggleApprovedDesign(request.id, url, approved);
-    if (!result) return NextResponse.json({ error: "Not found" }, { status: 404 });
-    const provisionedOrder = approved ? await provisionTeamOrderForApprovedDesign(request) : null;
+    const result = await toggleApprovedDesign(request, url, approved, label, { attach, ordered });
+    if (!result) return NextResponse.json({ error: "This design has changed, is in use on a roster, or is locked. Refresh and verify the order before making changes." }, { status: 409 });
+    const provisionedOrder = approved && !linked && request.status !== "ordered"
+      ? await provisionTeamOrderForApprovedDesign({ ...request, approvedDesignUrl: result.urls[0] }) : linked;
     const n = result.urls.length;
     await postDesignThreadUpdate({
       threadId: request.discordThreadId ?? undefined,
@@ -97,7 +98,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         }).catch((e) => console.error("generateAssetSheets (set-approved) failed:", e)),
       );
     }
-    return NextResponse.json({ ok: true, urls: result.urls, orderReference: provisionedOrder?.reference ?? null });
+    return NextResponse.json({ ok: true, urls: result.urls, sku: result.sku, orderReference: provisionedOrder?.reference ?? null });
   } catch (e) {
     console.error("toggleApprovedDesign failed:", e);
     return NextResponse.json({ error: "Could not update the approved designs" }, { status: 500 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 
 type SummaryState = {
   threadId?: string | null;
@@ -13,6 +14,7 @@ type SummaryState = {
 };
 
 export function AdminDiscordSummary({ teamOrderId, designRequestId }: { teamOrderId?: string; designRequestId?: string }) {
+  const router = useRouter();
   const [state, setState] = useState<SummaryState | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -42,6 +44,7 @@ export function AdminDiscordSummary({ teamOrderId, designRequestId }: { teamOrde
         if (response.ok) { setState(await response.json()); setLoadError(""); }
         else setLoadError("Could not check the latest sync status.");
       } catch { setLoadError("Could not check the latest sync status."); }
+      router.refresh();
       setBusy(false);
     }
   }
@@ -49,7 +52,7 @@ export function AdminDiscordSummary({ teamOrderId, designRequestId }: { teamOrde
   const synced = state?.sync?.syncedAt;
   const current = Boolean(synced && state?.sync?.sourceUpdatedAt && state.sync.pinned && !state.sync.lastError && !state.sync.needsReconciliation && new Date(state.sync.sourceUpdatedAt).getTime() >= new Date(state.sourceUpdatedAt).getTime());
   const unavailable = Boolean(loadError) || !state?.botConfigured || !state.storageReady || !state.threadId || state.sync?.needsReconciliation;
-  return <section className="bg-steel border border-line rounded-xl p-5" aria-label="Discord current summary">
+  return <section id="discord-summary" className="bg-steel border border-line rounded-xl p-5 scroll-mt-24" aria-label="Discord current summary">
     <h2 className="display text-lg text-foreground">Discord current summary</h2>
     <p className="text-sm text-muted mt-1">One pinned summary per request/order, updated from the website. Refresh does not change the order, invoice, or customer approval.</p>
     <p className="mt-3 text-sm" role="status">{loadError || (!state ? "Checking Discord summary…" : !state.botConfigured ? "Discord bot is not configured." : !state.storageReady ? "Summary storage needs the deployment migration." : !state.threadId ? "No Discord thread linked yet." : state.sync?.needsReconciliation ? "A previous send needs staff reconciliation; automatic reposting is paused to avoid duplicates." : current ? "Last sync confirmed; no newer order changes recorded." : synced ? "Summary needs a refresh or pin repair." : "No pinned summary published yet.")}</p>

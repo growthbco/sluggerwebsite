@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { AdminInvoiceButton } from "@/components/admin-invoice-button";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -65,7 +66,6 @@ export function AdminAwaitingList({ items, generatedAtISO }: { items: Unpaid[]; 
   const router = useRouter();
   const now = new Date(generatedAtISO).getTime();
   const [voiding, setVoiding] = useState<string | null>(null);
-  const [sending, setSending] = useState<string | null>(null);
   const [archiving, setArchiving] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -84,31 +84,6 @@ export function AdminAwaitingList({ items, generatedAtISO }: { items: Unpaid[]; 
         .some((value) => value!.toLowerCase().includes(term));
     });
   })();
-
-  async function sendFinalInvoice(it: Unpaid) {
-    if (!it.sendInvoice) return;
-    const deliveryMessage = it.sendInvoice.rushShipping
-      ? " Rush shipping is already included, so no extra shipping charge will be added."
-      : it.sendInvoice.ship === "auto"
-        ? " It emails the coach a pay link with live shipping added."
-        : " This is local pickup, so no shipping will be added.";
-    if (!confirm(`Send the final balance invoice for ${it.customer} (${it.ref})?${deliveryMessage}`)) return;
-    setSending(it.key);
-    try {
-      const res = await fetch("/api/admin/team-order/invoice", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ teamOrderId: it.sendInvoice.orderId, stage: it.sendInvoice.stage, ship: it.sendInvoice.ship }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not send");
-      router.refresh();
-    } catch (e) {
-      alert((e as Error).message);
-    } finally {
-      setSending(null);
-    }
-  }
 
   async function voidInvoice(id: string) {
     if (!confirm("Void this custom invoice? Its pay link stops working and it drops off this list. (Use this after combining it into another invoice.)")) return;
@@ -242,7 +217,7 @@ export function AdminAwaitingList({ items, generatedAtISO }: { items: Unpaid[]; 
                       </td>
                       <td className="px-4 py-4"><Age days={days} sinceISO={it.sinceISO} /></td>
                       <td className="px-4 py-4 text-right text-base font-semibold tabular-nums text-foreground">{money(it.amountCents)}</td>
-                      <td className="px-4 py-4"><RowActions item={it} sending={sending} voiding={voiding} archiving={archiving} onSend={sendFinalInvoice} onVoid={voidInvoice} onMarkUnresponsive={markUnresponsive} /></td>
+                      <td className="px-4 py-4"><RowActions item={it} voiding={voiding} archiving={archiving} onVoid={voidInvoice} onMarkUnresponsive={markUnresponsive} /></td>
                     </tr>
                   );
                 })}
@@ -269,7 +244,7 @@ export function AdminAwaitingList({ items, generatedAtISO }: { items: Unpaid[]; 
                     <Age days={days} sinceISO={it.sinceISO} />
                     <div className="flex flex-col items-end gap-2">
                       {it.href?.startsWith("/") && <Link href={it.href} className="text-xs font-medium text-brand hover:underline">View order</Link>}
-                      <RowActions item={it} sending={sending} voiding={voiding} archiving={archiving} onSend={sendFinalInvoice} onVoid={voidInvoice} onMarkUnresponsive={markUnresponsive} />
+                      <RowActions item={it} voiding={voiding} archiving={archiving} onVoid={voidInvoice} onMarkUnresponsive={markUnresponsive} />
                     </div>
                   </div>
                 </article>
@@ -284,32 +259,23 @@ export function AdminAwaitingList({ items, generatedAtISO }: { items: Unpaid[]; 
 
 function RowActions({
   item,
-  sending,
   voiding,
   archiving,
-  onSend,
   onVoid,
   onMarkUnresponsive,
 }: {
   item: Unpaid;
-  sending: string | null;
   voiding: string | null;
   archiving: string | null;
-  onSend: (item: Unpaid) => Promise<void>;
   onVoid: (id: string) => Promise<void>;
   onMarkUnresponsive: (item: Unpaid) => Promise<void>;
 }) {
   return (
     <div className="flex flex-col items-end gap-2">
       {item.sendInvoice ? (
-        <button
-          type="button"
-          onClick={() => onSend(item)}
-          disabled={sending === item.key}
-          className="rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-on-brand transition-colors hover:bg-brand-dark disabled:opacity-50"
-        >
-          {sending === item.key ? "Sending…" : "Send invoice"}
-        </button>
+        <AdminInvoiceButton teamOrderId={item.sendInvoice.orderId} teamName={item.customer + " · " + item.ref}
+          stage={item.sendInvoice.stage} dueCents={item.amountCents} localPickup={item.sendInvoice.ship === "pickup"}
+          rushShipping={item.sendInvoice.rushShipping} />
       ) : item.payUrl ? (
         <a
           href={item.payUrl}

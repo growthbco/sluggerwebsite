@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AssignmentEditor, AssignmentLabel, assignmentView, useInboxList, type WorkFilter } from "./inbox-assignment";
+import { useThreadState } from "./use-thread-state";
+import { OrderSnapshot } from "./workspace-orders";
 import Link from "next/link";
 import Image from "next/image";
 import { upload } from "@vercel/blob/client";
@@ -48,7 +51,7 @@ type Context = {
     manageToken: string | null;
   }[];
 };
-type Filter = "all" | "unread" | "starred" | "archived";
+type Filter = WorkFilter | "all" | "unread" | "starred" | "archived";
 
 const GOOGLE_REVIEW_URL =
   "https://www.google.com/maps/search/?api=1&query=Slugger+Athletics+Ocala+FL";
@@ -144,14 +147,26 @@ export function AdminTextsInbox({
   initialName,
   restricted = false,
 }: { initialPhone?: string; initialName?: string; restricted?: boolean } = {}) {
-  const [convos, setConvos] = useState<Conversation[]>([]);
+  const { rows: convos, assignments, reload: loadConvos, onSave } = useInboxList<Conversation>("sms");
   const [active, setActive] = useState<string | null>(null);
   // Mobile is master-detail: the list OR the open thread, never both cramped
   // onto one screen. Desktop (lg+) shows them side by side regardless.
   const [mobileView, setMobileView] = useState<"list" | "thread">("list");
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [context, setContext] = useState<Context | null>(null);
-  const [draft, setDraft] = useState("");
+  const [detailsFor, setDetailsFor] = useState<string | null>(null);
+  const [thread, setThread] = useState<{ phone: string; messages: Message[]; more: boolean } | null>(null);
+  const [loadFailure, setLoadFailure] = useState<string | null>(null);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const messages = thread?.phone === active ? thread.messages : [];
+  const lastRead = useRef(0);
+  const selectedPhone = useRef(active);
+  useEffect(() => { selectedPhone.current = active; }, [active]);
+  const [snapshot, setContext] = useState<{phone:string; data:Context} | null>(null);
+  const context = snapshot && snapshot.phone === active ? snapshot.data : null;
+  const [newPhone, setNewPhone] = useState("");
+  const recipient = active ?? "new:" + newPhone.replace(/\D/g, "");
+  const [mode, setMode] = useThreadState<"sms" | "whatsapp" | "note">(recipient, "sms");
+  const composerKey = recipient + "/" + mode;
+  const [draft, setDraft] = useThreadState(composerKey, "");
   // Composer auto-grows with the message (up to ~half the screen) so long
   // replies - like an AI draft - are fully visible to proofread before sending.
   // Staff can still drag the handle to size it manually.
@@ -162,29 +177,27 @@ export function AdminTextsInbox({
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.5))}px`;
   }, [draft]);
-  const [mode, setMode] = useState<"sms" | "whatsapp" | "note">("sms");
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
-  const [newPhone, setNewPhone] = useState("");
-  const [newName, setNewName] = useState("");
+  const [newName, setNewName] = useThreadState(recipient, "");
   const [pickerQ, setPickerQ] = useState("");
   const [pickerHits, setPickerHits] = useState<
     { name: string; team: string | null; phone: string | null; email: string }[]
   >([]);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [drafting, setDrafting] = useState(false);
-  const [pendingImages, setPendingImages] = useState<string[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState("");
+  const [busy, setBusy] = useThreadState(composerKey, false);
+  const [drafting, setDrafting] = useThreadState(composerKey, false);
+  const [pendingImages, setPendingImages] = useThreadState<string[]>(composerKey, []);
+  const [uploading, setUploading] = useThreadState(composerKey, false);
+  const [error, setError] = useThreadState(composerKey, "");
   const threadRef = useRef<HTMLDivElement>(null);
 
   // AI draft: reads the whole thread + the customer's real orders and puts a
   // suggested reply in the box. Anything already typed is treated as the
   // staff member's own direction and gets finished, not replaced.
   async function draftReply() {
-    if (!active || drafting) return;
+    if (!active || busy || drafting) return;
     setDrafting(true);
     setError("");
     try {
@@ -198,7 +211,7 @@ export function AdminTextsInbox({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Draft failed");
-      setDraft(data.draft);
+      setDraft(current => current === draft ? data.draft : current);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Draft failed");
     } finally {
@@ -210,6 +223,7 @@ export function AdminTextsInbox({
   // then send with the message. Drag/drop, paste, or the button all feed
   // this. Notes stay text-only (nothing goes to the customer).
   async function uploadImages(files: FileList | File[]) {
+    if (busy || uploading) return;
     if (mode === "note") {
       setError("Switch to SMS or WhatsApp to attach an image.");
       return;
@@ -243,33 +257,58 @@ export function AdminTextsInbox({
     }
   }
 
-  const loadConvos = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/sms");
-      const data = await res.json();
-      if (res.ok) setConvos(data.conversations ?? []);
-    } catch {}
-  }, []);
-
   const loadThread = useCallback(async (phone: string) => {
+    const read = ++lastRead.current;
     try {
       const res = await fetch(
         `/api/admin/sms?phone=${encodeURIComponent(phone)}`,
       );
+      if (!res.ok) throw Error();
       const data = await res.json();
-      if (res.ok) setMessages(data.messages ?? []);
-    } catch {}
+      if (read !== lastRead.current || selectedPhone.current !== phone) return;
+      setLoadFailure(null);
+      setThread(previous => {
+        const fresh: Message[] = data.messages ?? [];
+        const start = previous?.phone === phone && fresh.length
+          ? previous.messages.findIndex(m => m.id === fresh[0].id) : -1;
+        if (previous && start > 0 && data.more) {
+          return {phone, messages: [...previous.messages.slice(0, start), ...fresh], more: previous.more};
+        }
+        return {phone, messages: fresh, more: Boolean(data.more)};
+      });
+    } catch {
+      if (read === lastRead.current) setLoadFailure(phone);
+    }
   }, []);
 
-  const loadContext = useCallback(async (phone: string) => {
+  async function loadEarlier() {
+    const before = messages[0]?.id;
+    if (!active || !before || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      const res = await fetch("/api/admin/sms?" + new URLSearchParams({phone:active, before}));
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      if (selectedPhone.current !== active) return;
+      setThread(previous => previous?.phone === active && previous.messages[0]?.id === before
+        ? {phone:active, messages:[...data.messages,...previous.messages], more:Boolean(data.more)}
+        : previous);
+    } catch {
+      setError("Could not load earlier messages. Please retry.");
+    } finally {
+      setLoadingEarlier(false);
+    }
+  }
+
+  const loadContext = useCallback(async (phone: string, signal: AbortSignal) => {
     if (restricted) return;
     setContext(null);
     try {
       const res = await fetch(
-        `/api/admin/sms?phone=${encodeURIComponent(phone)}&context=1`,
+        `/api/admin/sms?phone=${encodeURIComponent(phone)}&context=1`, {signal},
       );
       const data = await res.json();
-      if (res.ok) setContext(data);
+      if (res.ok && !signal.aborted) setContext({phone,data});
     } catch {}
   }, [restricted]);
 
@@ -307,6 +346,7 @@ export function AdminTextsInbox({
     if (restricted) return;
     const q = pickerQ.trim();
     const shouldSearch = q.length >= 2 && !/^[\d\s()+-]+$/.test(q);
+    const controller = new AbortController();
     const t = window.setTimeout(async () => {
       if (!shouldSearch) {
         setPickerHits([]);
@@ -314,10 +354,10 @@ export function AdminTextsInbox({
       }
       try {
         const res = await fetch(
-          `/api/admin/customers/search?q=${encodeURIComponent(q)}`,
+          `/api/admin/customers/search?q=${encodeURIComponent(q)}`, { signal: controller.signal },
         );
         const data = await res.json();
-        if (res.ok)
+        if (res.ok && !controller.signal.aborted)
           setPickerHits(
             (data.results ?? []).filter(
               (r: { phone: string | null }) => r.phone,
@@ -325,7 +365,7 @@ export function AdminTextsInbox({
           );
       } catch {}
     }, shouldSearch ? 250 : 0);
-    return () => window.clearTimeout(t);
+    return () => { controller.abort(); window.clearTimeout(t); };
   }, [pickerQ, restricted]);
 
   function pickCustomer(hit: { name: string; phone: string | null }) {
@@ -361,7 +401,7 @@ export function AdminTextsInbox({
     if (!e164) return;
     (async () => {
       if (initialName) await setState(e164, { name: initialName });
-      setActive(e164);
+      setActive(current => current ?? e164);
     })();
   }, [initialPhone, initialName, setState]);
 
@@ -375,22 +415,24 @@ export function AdminTextsInbox({
 
   useEffect(() => {
     if (!active) return;
+    const controller = new AbortController();
     const timeout = window.setTimeout(() => {
       void loadThread(active);
-      void loadContext(active);
+      void loadContext(active,controller.signal);
       setEditingName(false);
       setMobileView("thread");
       void setState(active, { markRead: true });
     }, 0);
-    return () => window.clearTimeout(timeout);
+    return () => { controller.abort(); window.clearTimeout(timeout); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
+  const latestId = messages.at(-1)?.id;
   // Scroll ONLY the thread container (scrollIntoView would drag the page).
   useEffect(() => {
     const el = threadRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, active]);
+  }, [latestId, active]);
 
   async function saveName() {
     if (!active || !nameDraft.trim()) {
@@ -403,7 +445,7 @@ export function AdminTextsInbox({
 
   async function send() {
     const phone = active ?? newPhone;
-    if (!phone || busy) return;
+    if (!phone || busy || uploading || drafting) return;
     if (!draft.trim() && pendingImages.length === 0) return;
     setBusy(true);
     setError("");
@@ -425,10 +467,10 @@ export function AdminTextsInbox({
       setDraft("");
       setPendingImages([]);
       if (!active) {
-        setActive(data.message.phone);
+        setActive(current => current ?? data.message.phone);
         setNewPhone("");
         setNewName("");
-      } else loadThread(active);
+      } else if (selectedPhone.current === active) void loadThread(active);
       loadConvos();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Send failed");
@@ -438,7 +480,9 @@ export function AdminTextsInbox({
   }
 
   const q = search.trim().toLowerCase();
+  const work = assignmentView(assignments, convos.filter(row => !row.archived).map(row => row.phone));
   const visible = convos.filter((c) => {
+    if (!work.matches(c.phone, filter)) return false;
     if (filter === "archived") {
       if (!c.archived) return false;
     } else if (c.archived) return false;
@@ -453,10 +497,11 @@ export function AdminTextsInbox({
       return false;
     return true;
   });
+  if (filter === "due") visible.sort((a, b) => work.compare(a.phone, b.phone));
   const activeConvo = convos.find((c) => c.phone === active);
   const unreadCount = convos.filter((c) => c.unread && !c.archived).length;
 
-  function useQuickReply(message: (firstName: string) => string) {
+  function insertQuickReply(message: (firstName: string) => string) {
     const contactName = activeConvo?.name ?? newName;
     const firstName = contactName?.trim().split(/\s+/)[0] || "there";
     setDraft(message(firstName));
@@ -467,6 +512,7 @@ export function AdminTextsInbox({
     <button
       key={f}
       type="button"
+      aria-pressed={filter === f}
       onClick={() => setFilter(f)}
       className={`display inline-flex min-h-[36px] items-center rounded-full border px-3 py-1 text-[11px] transition-colors lg:min-h-0 ${filter === f ? "border-brand/70 bg-brand/15 text-brand" : "border-line text-muted hover:border-brand/40 hover:text-foreground"}`}
     >
@@ -494,7 +540,7 @@ export function AdminTextsInbox({
     0;
 
   return (
-    <div className={`flex min-h-[32rem] flex-col overflow-hidden border border-line bg-steel shadow-[0_18px_60px_rgba(0,0,0,0.18)] lg:grid lg:h-[calc(100dvh-10.5rem)] lg:max-h-[52rem] lg:min-h-0 lg:grid-cols-[20rem_minmax(0,1fr)] ${restricted ? "" : "xl:grid-cols-[19rem_minmax(28rem,1fr)_18rem]"}`}>
+    <div className={`crm-inbox relative flex min-h-[32rem] flex-col overflow-hidden border border-line bg-steel shadow-[0_18px_60px_rgba(0,0,0,0.18)] lg:grid lg:h-[calc(100dvh-10.5rem)] lg:max-h-[52rem] lg:min-h-0 lg:grid-cols-[20rem_minmax(0,1fr)] ${restricted ? "" : "xl:grid-cols-[19rem_minmax(28rem,1fr)_18rem]"}`}>
       {/* ── Conversations ─────────────────────────────────────────── */}
       <aside
         className={`min-w-0 flex-col overflow-hidden bg-steel lg:h-full lg:min-h-0 lg:border-r lg:border-line ${mobileView === "thread" ? "hidden lg:flex" : "flex h-[calc(100dvh-9rem)]"}`}
@@ -511,7 +557,7 @@ export function AdminTextsInbox({
               type="button"
               onClick={() => {
                 setActive(null);
-                setMessages([]);
+                setThread(null);
                 setContext(null);
                 setMobileView("thread");
               }}
@@ -526,7 +572,12 @@ export function AdminTextsInbox({
             {chip("unread", unreadCount ? `Unread · ${unreadCount}` : "Unread")}
             {chip("starred", "Starred")}
             {chip("archived", "Archived")}
+            {assignments && "byThread" in assignments && <>
+              {chip("mine", work.mine)}
+              {chip("due", work.due)}
+            </>}
           </div>
+          {assignments && "error" in assignments && <p className="text-xs text-muted">{assignments.error}</p>}
         </div>
         <div className="flex-1 overflow-y-auto overflow-x-hidden">
           {visible.length === 0 && (
@@ -543,7 +594,7 @@ export function AdminTextsInbox({
             >
               <button
                 type="button"
-                onClick={() => setActive(c.phone)}
+                onClick={() => { setActive(c.phone); setMobileView("thread"); }}
                 className={`grid w-full min-w-0 grid-cols-[2.5rem_minmax(0,1fr)] gap-3 border-l-2 px-3 py-3 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-brand ${active === c.phone ? "border-l-brand" : "border-l-transparent"}`}
               >
                 <span
@@ -586,6 +637,7 @@ export function AdminTextsInbox({
                       {c.last.body}
                     </span>
                   )}
+                  <AssignmentLabel board={assignments} id={c.phone}/>
                 </span>
               </button>
               <button
@@ -625,7 +677,7 @@ export function AdminTextsInbox({
                   }}
                   placeholder="Contact name"
                   autoFocus
-                  className="flex-1 bg-background border border-line px-3 py-1.5 text-sm text-foreground focus:border-brand focus:outline-none"
+                  className="min-w-0 flex-1 bg-background border border-line px-3 py-1.5 text-sm text-foreground focus:border-brand focus:outline-none"
                 />
                 <button
                   type="button"
@@ -643,7 +695,7 @@ export function AdminTextsInbox({
                 </button>
               </span>
             ) : (
-              <span className="flex min-w-0 flex-1 items-center gap-3 text-foreground">
+              <span className="flex min-w-0 flex-1 max-sm:basis-full max-sm:order-first items-center gap-3 text-foreground">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-brand/40 bg-brand/15 text-xs font-semibold text-brand">
                   {initials(activeConvo?.name ?? null, active)}
                 </span>
@@ -673,7 +725,7 @@ export function AdminTextsInbox({
                 <span className="relative block">
                   <input
                     value={pickerQ}
-                    onChange={(e) => setPickerQ(e.target.value)}
+                    onChange={(e) => { setPickerHits([]); setPickerQ(e.target.value); }}
                     placeholder="Search a customer by name, team, or email…"
                     autoFocus
                     className="w-full bg-background border border-brand/40 px-3 py-2 text-sm text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none"
@@ -706,22 +758,23 @@ export function AdminTextsInbox({
               )}
               <span className={`${restricted ? "" : "mt-2"} flex gap-2`}>
                 <input
-                  value={newPhone}
+                  value={newPhone} disabled={busy}
                   onChange={(e) => setNewPhone(e.target.value)}
                   placeholder={restricted ? "Phone number" : "…or a raw phone number"}
                   autoFocus={restricted}
-                  className="flex-1 bg-background border border-line px-3 py-1.5 text-xs text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none"
+                  className="min-w-0 flex-1 bg-background border border-line px-3 py-1.5 text-xs text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none"
                   inputMode="tel"
                 />
                 <input
-                  value={newName}
+                  value={newName} disabled={busy}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Name (optional)"
-                  className="flex-1 bg-background border border-line px-3 py-1.5 text-xs text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none"
+                  className="min-w-0 flex-1 bg-background border border-line px-3 py-1.5 text-xs text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none"
                 />
               </span>
             </span>
           )}
+          {active && !restricted && <button type="button" className="xl:hidden text-sm border border-line px-3 py-2" onClick={() => setDetailsFor(active)}>Details</button>}
           {active && activeConvo && (
             <span className="flex items-center gap-1.5">
               {!restricted && (
@@ -763,12 +816,20 @@ export function AdminTextsInbox({
           )}
         </div>
 
+        {activeConvo && active && assignments && <AssignmentEditor
+          key={active} id={active} channel="sms" restricted={restricted}
+          board={assignments} reload={loadConvos} onSave={onSave}/>}
         <div
           ref={threadRef}
           className="flex-1 space-y-3 overflow-y-auto bg-[linear-gradient(180deg,rgba(255,255,255,0.015),transparent_20%)] p-3 sm:p-5"
         >
-          {active && messages.length === 0 && (
-            <p className="text-sm text-muted">Loading…</p>
+          {active && loadFailure === active && <button type="button" onClick={() => void loadThread(active)} className="text-sm text-red-500">Messages may be out of date. Retry</button>}
+          {active && thread?.phone === active && thread.more &&
+            <button type="button" className="block mx-auto text-sm text-brand p-2" disabled={loadingEarlier} onClick={loadEarlier}>
+              {loadingEarlier ? "Loading…" : "Load earlier messages"}
+            </button>}
+          {active && messages.length === 0 && loadFailure !== active && (
+            <p className="text-sm text-muted">{thread?.phone === active ? "No messages yet" : "Loading…"}</p>
           )}
           {!active && (
             <div className="grid h-full min-h-52 place-items-center px-6 text-center">
@@ -873,7 +934,7 @@ export function AdminTextsInbox({
         </div>
 
         <div
-          className={`border-t p-3 pr-20 lg:pr-28 xl:pr-3 ${mode === "note" ? "border-amber-500/30 bg-amber-500/[0.04]" : "border-line bg-background/20"}`}
+          className={`border-t p-3 lg:pr-28 xl:pr-3 ${mode === "note" ? "border-amber-500/30 bg-amber-500/[0.04]" : "border-line bg-background/20"}`}
         >
           {error && <p className="mb-2 text-sm text-red-400">{error}</p>}
           <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
@@ -890,6 +951,7 @@ export function AdminTextsInbox({
               <button
                 key={m}
                 type="button"
+                aria-pressed={mode === m}
                 onClick={() => setMode(m)}
                 className={`display inline-flex min-h-[34px] items-center rounded-full border px-3 py-1 text-[10px] transition-colors lg:min-h-0 ${mode === m ? (m === "note" ? "border-amber-500/50 bg-amber-500/20 text-amber-200" : "border-brand/70 bg-brand/15 text-brand") : "border-line text-muted hover:text-foreground"}`}
               >
@@ -899,12 +961,12 @@ export function AdminTextsInbox({
             {mode !== "note" && (
               <select
                 defaultValue=""
-                aria-label="Choose a quick reply"
+                aria-label="Choose a quick reply" disabled={busy || drafting}
                 onChange={(event) => {
                   const reply = QUICK_REPLIES.find(
                     (item) => item.key === event.currentTarget.value,
                   );
-                  if (reply) useQuickReply(reply.message);
+                  if (reply) insertQuickReply(reply.message);
                   event.currentTarget.value = "";
                 }}
                 className="ml-1 min-h-[34px] max-w-[11rem] rounded-md border border-line bg-background px-3 py-1 display text-[10px] text-foreground focus:border-brand focus:outline-none lg:min-h-0"
@@ -928,7 +990,7 @@ export function AdminTextsInbox({
               <button
                 type="button"
                 onClick={draftReply}
-                disabled={drafting}
+                disabled={busy || drafting}
                 title="AI reads this conversation and the customer's orders, then drafts a reply for you to edit"
                 className="display ml-auto inline-flex min-h-[34px] items-center rounded-md border border-brand/40 px-3 py-1 text-[10px] text-brand hover:bg-brand/10 disabled:opacity-50 lg:min-h-0"
               >
@@ -936,7 +998,7 @@ export function AdminTextsInbox({
               </button>
             )}
           </div>
-          {pendingImages.length > 0 && (
+          {(pendingImages.length > 0 || uploading) && (
             <div className="mb-2 flex flex-wrap gap-2">
               {pendingImages.map((u, i) => (
                 <span key={i} className="relative">
@@ -969,15 +1031,15 @@ export function AdminTextsInbox({
           )}
           <DropZone
             onFiles={uploadImages}
-            disabled={uploading || mode === "note"}
+            disabled={busy || uploading || mode === "note"}
             className="flex flex-col gap-2 rounded-lg lg:flex-row"
           >
             <textarea
-              ref={composerRef}
+              ref={composerRef} disabled={busy}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   send();
                 }
@@ -1004,7 +1066,7 @@ export function AdminTextsInbox({
                   className={`grid min-h-[44px] cursor-pointer place-items-center rounded-md border border-line px-4 text-base hover:border-brand/50 ${uploading ? "opacity-50" : ""}`}
                 >
                   <input
-                    type="file"
+                    type="file" disabled={busy || uploading}
                     accept="image/*"
                     multiple
                     className="hidden"
@@ -1021,13 +1083,13 @@ export function AdminTextsInbox({
                 onClick={send}
                 disabled={
                   busy ||
-                  uploading ||
+                  uploading || drafting ||
                   (!draft.trim() && pendingImages.length === 0) ||
                   (!active && !newPhone.trim())
                 }
                 className="display min-h-[44px] flex-1 rounded-md bg-brand px-5 text-on-brand hover:bg-brand-dark disabled:opacity-50"
               >
-                {busy ? "…" : mode === "note" ? "Save" : "Send"}
+                {busy ? "…" : mode === "note" ? "Save note" : mode === "sms" ? "Send SMS" : "Send WhatsApp"}
               </button>
             </div>
           </DropZone>
@@ -1035,7 +1097,8 @@ export function AdminTextsInbox({
       </section>
 
       {/* ── Customer panel ────────────────────────────────────────── */}
-      {!restricted && <aside className="hidden flex-col overflow-y-auto bg-background/20 xl:flex">
+      {!restricted && <aside className={`${active && detailsFor === active ? "absolute inset-0 z-20 flex xl:static xl:z-auto" : "hidden"} flex-col overflow-y-auto bg-background xl:flex`}>
+        <button type="button" className="xl:hidden p-4 text-brand text-left" onClick={() => setDetailsFor(null)}>‹ Back to messages</button>
         {!active ? (
           <div className="grid h-full place-items-center p-6 text-center">
             <div>
@@ -1083,7 +1146,7 @@ export function AdminTextsInbox({
                 <div className="grid grid-cols-2 gap-2">
                   <div className="rounded-md border border-line bg-background px-3 py-2.5">
                     <span className="display block text-[9px] uppercase tracking-wide text-muted">
-                      Paid to date
+                      Est. paid
                     </span>
                     <span className="display mt-1 block text-lg text-brand">
                       {money(context.spendCents)}
@@ -1091,7 +1154,7 @@ export function AdminTextsInbox({
                   </div>
                   <div className="rounded-md border border-line bg-background px-3 py-2.5">
                     <span className="display block text-[9px] uppercase tracking-wide text-muted">
-                      Order value
+                      Recent quotes
                     </span>
                     <span className="display mt-1 block text-lg text-foreground">
                       {money(orderValueCents)}
@@ -1099,6 +1162,7 @@ export function AdminTextsInbox({
                   </div>
                 </div>
 
+                {context.orders.length === 1 && <OrderSnapshot lookup={"order="+context.orders[0].id}/>}
                 {context.orders.length > 0 && (
                   <div>
                     <p className="display text-[10px] uppercase tracking-[0.16em] text-muted">

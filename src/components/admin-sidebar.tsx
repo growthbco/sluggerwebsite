@@ -10,19 +10,21 @@ import { AdminIcon } from "@/components/admin-icons";
 // the work actually flows. Page items highlight when you're on them.
 const GROUPS: { title: string; items: { href: string; label: string; icon: string; designerOnly?: boolean }[] }[] = [
   {
-    title: "Menu",
+    title: "Workspace",
     items: [
-      { href: "/admin", label: "Dashboard", icon: "grid" },
-      { href: "/admin/follow-ups", label: "Call Queue", icon: "phone" },
-      { href: "/admin/texts", label: "Conversations", icon: "chat" },
-      { href: "/admin/calls", label: "Calls", icon: "phone" },
+      { href: "/admin", label: "Today", icon: "grid" },
+      { href: "/admin/texts", label: "Inbox", icon: "chat" },
+      { href: "/admin/pipeline", label: "Pipeline", icon: "grid" },
       { href: "/admin/customers", label: "Customers", icon: "users" },
+      { href: "/admin/payments", label: "Payments", icon: "swap" },
+      { href: "/admin/follow-ups", label: "Call Queue", icon: "phone" },
+      { href: "/admin/calls", label: "Calls", icon: "phone" },
     ],
   },
   {
-    title: "Operations",
+    title: "Orders & artwork",
     items: [
-      { href: "/admin/design-requests", label: "Design Requests", icon: "pen" },
+      { href: "/admin/design-requests", label: "Design requests", icon: "pen" },
       { href: "/admin/team-orders", label: "Team Orders", icon: "box" },
       { href: "/admin/order-issues", label: "Order Issue Reviews", icon: "receipt" },
       { href: "/admin/designer-tracking", label: "Production Tracking", icon: "truck", designerOnly: true },
@@ -35,11 +37,10 @@ const GROUPS: { title: string; items: { href: string; label: string; icon: strin
   {
     title: "Financials",
     items: [
-      { href: "/admin/invoice/new", label: "New Invoice", icon: "invoice" },
+      { href: "/admin/invoice/new", label: "Customer invoice", icon: "invoice" },
       { href: "/admin/invoices", label: "Designer Invoices", icon: "receipt" },
-      { href: "/admin/designer-invoices", label: "My Invoices", icon: "receipt", designerOnly: true },
+      { href: "/admin/designer-invoices", label: "My invoices", icon: "receipt", designerOnly: true },
       { href: "/admin/awaiting-payment", label: "Awaiting Payment", icon: "clock" },
-      { href: "/admin/payments", label: "Transactions", icon: "swap" },
     ],
   },
   {
@@ -97,7 +98,7 @@ export function AdminSidebar({ role = "staff", userName }: { role?: "owner" | "s
             <Image src="/slugger-logo.png" alt="Slugger Athletics" width={120} height={72} className="h-12 w-auto" />
           </Link>
 
-          <div className="mx-4 mb-5 flex items-center gap-3 rounded-xl border border-line bg-background/40 p-2.5">
+          <div className="crm-profile order-last mx-4 mb-5 flex items-center gap-3 rounded-xl border border-line bg-background/40 p-2.5">
             <span className="w-8 h-8 rounded-lg bg-brand text-on-brand flex items-center justify-center text-sm display shrink-0">{initial}</span>
             <div className="min-w-0">
               <p className="text-sm text-foreground truncate">{userName ?? "Staff"}</p>
@@ -114,8 +115,11 @@ export function AdminSidebar({ role = "staff", userName }: { role?: "owner" | "s
                     const on = isActive(it.href);
                     return (
                       <Link
+                        title={it.label}
+                        aria-label={it.label}
                         key={it.href}
                         href={it.href}
+                        aria-current={isActive(it.href) ? "page" : undefined}
                         className={`flex items-center gap-3 rounded-md px-2.5 py-2 text-sm transition-colors ${
                           on
                             ? "bg-brand/10 text-brand display border-l-2 border-brand rounded-l-none"
@@ -123,7 +127,7 @@ export function AdminSidebar({ role = "staff", userName }: { role?: "owner" | "s
                         }`}
                       >
                         <AdminIcon name={it.icon} className={`w-[17px] h-[17px] shrink-0 ${on ? "text-brand" : "text-muted"}`} />
-                        {it.label}
+                        <span>{it.label}</span>
                       </Link>
                     );
                   })}
@@ -161,6 +165,7 @@ export function AdminSidebar({ role = "staff", userName }: { role?: "owner" | "s
                 <Link
                   key={it.href}
                   href={it.href}
+                        aria-current={isActive(it.href) ? "page" : undefined}
                   onClick={() => setNavOpen(false)}
                   className={`flex items-center gap-2 text-sm display px-3 min-h-[44px] rounded-md border ${
                     on ? "bg-brand text-on-brand border-brand" : "border-line text-foreground/85 hover:border-brand/50"

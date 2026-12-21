@@ -1,6 +1,7 @@
 /** Offline workflow contracts. Real source expressions run with mocked
  * dependencies; no route imports, database connections, or live messages. */
 import assert from "node:assert/strict";
+import { approvedDesignOptions } from "../src/lib/approved-design-options";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
@@ -48,6 +49,8 @@ function designHarness(request: { archivedAt?: Date | null; archivedNote?: strin
     "@/lib/proof-follow-up-policy": { UNRESPONSIVE_ARCHIVE_NOTE: "Unresponsive - no reply", isUnresponsiveArchiveNote: (note?: string) => note?.startsWith("Unresponsive - no reply") },
     "@/lib/design-revision-limits": { MAX_REVISIONS: 10 },
     "@/lib/design-revision-locks": {},
+    "@/lib/approved-design-options": { approvedDesignOptions },
+    "@/lib/garment-price-guard": {},
     // A concurrent workspace feature imports these constants; it is outside
     // the exercised artwork-selection/reactivation paths and stays inert.
     "@/lib/ai-concept-handoff": {},
@@ -100,7 +103,7 @@ async function main() {
   const fixtureRoster = [{ playerName: "Player", playerNumber: "7", size: "L", sizes: { jersey: "L", shorts: "M" }, design: "Blue", notes: "Exact note", quantity: 4 }, { playerName: null, playerNumber: null, size: "M", sizes: { jersey: "M" }, design: "Gold", notes: "Blank extras", quantity: 3 }];
   const design = { approvedDesignUrls: ["approved-blue", "approved-gold"], proofImages: ["draft-only"], proofLabels: { "approved-blue": "Blue", "approved-gold": "Gold" } };
   const savedOrder = { items: ["jersey", "shorts"], sport: "Baseball", jerseyStyle: "Two-button", jerseyMaterial: "Polyester", requiresNames: false, namePlacement: "none" };
-  const scope = { row: savedOrder, order: savedOrder, lockedOrder: savedOrder, design, linkedDesign: design, approvedImages: approvedMockupImages(design), finalRosterEntries: fixtureRoster, roster: fixtureRoster };
+  const scope = { approvedDesignOptions, row: savedOrder, order: savedOrder, lockedOrder: savedOrder, design, linkedDesign: design, approvedImages: approvedMockupImages(design), finalRosterEntries: fixtureRoster, roster: fixtureRoster };
   const expectedRoster = fixtureRoster.map((entry) => ({ name: entry.playerName ?? undefined, number: entry.playerNumber ?? undefined, size: entry.size, sizes: entry.sizes, design: entry.design, notes: entry.notes, quantity: entry.quantity }));
   for (const file of [webhook, staff]) {
     const payment = calls(file, "postTeamOrderPaidToDiscord").find((call) => ts.isObjectLiteralExpression(call.arguments[0]) && property(call.arguments[0], "finalRoster"));

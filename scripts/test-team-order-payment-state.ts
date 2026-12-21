@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { getTeamOrderPaymentSummary, isTeamOrderPaidInFull } from "../src/lib/team-order-payment-state";
+import { getTeamOrderPaymentSummary, isTeamOrderPaidInFull, paymentMonth, teamOrderReceipts } from "../src/lib/team-order-payment-state";
 
 const depositPaidAt = new Date("2026-08-31T16:21:40.560Z");
 const invoicePaidAt = new Date("2026-09-09T12:00:00.000Z");
@@ -39,4 +39,24 @@ assert.deepEqual(getTeamOrderPaymentSummary({ ...depositOnly, depositCents: 1500
   paidInFull: false, paidCents: 150000, balanceCents: 0,
 }, "Never display a negative balance or infer full-payment confirmation");
 
+const paid = { quotedTotalCents: 10000, depositCents: 3000, depositPaidAt, invoicePaidAt };
+assert.deepEqual(teamOrderReceipts(paid), [
+  { stage: "deposit", at: depositPaidAt, cents: 3000 },
+  { stage: "balance", at: invoicePaidAt, cents: 7000 },
+]);
+for (const stamp of [null, invoicePaidAt]) {
+  assert.deepEqual(teamOrderReceipts({ ...paid, depositPaidAt: stamp }), [
+    { stage: "full", at: invoicePaidAt, cents: 10000 },
+  ], "A missing or simultaneous deposit must not reduce a full payment");
+}
+assert.deepEqual(teamOrderReceipts({ ...paid, invoicePaidAt: null }), [
+  { stage: "deposit", at: depositPaidAt, cents: 3000 },
+]);
+assert.deepEqual(teamOrderReceipts({ ...paid, depositPaidAt: null, invoicePaidAt: null }), []);
+const secondsApart = teamOrderReceipts({
+  ...paid, depositPaidAt: new Date("2026-09-01T03:59:55Z"), invoicePaidAt: new Date("2026-09-01T04:00:05Z"),
+});
+assert.deepEqual(secondsApart.map((r) => [paymentMonth(r.at), r.cents]), [["2026-08", 3000], ["2026-09", 7000]]);
+assert.equal(paymentMonth(new Date("2027-01-01T04:59:00Z")), "2026-12");
+assert.equal(paymentMonth(new Date("2027-01-01T05:00:00Z")), "2027-01");
 console.log("Passed team-order payment-state checks, including shipped Rush deposit-only regression.");

@@ -125,6 +125,15 @@ const unknownFull = output({ order: { ...input.order!, quotedTotalCents: null, i
 assert.match(field(unknownFull, "Original-order payment"), /Recorded paid: Unknown/);
 
 const snapshot = { serviceLevel: "Rush", rushFeeCents: 0, merchandiseSubtotalCents: 144600 } as CustomerOrderSpec;
+const selected = { ...input.design!, status: "ordered", proofReviewUrls: [approvedUrl, draftUrl] };
+const confirmed = { ...input.order!, specConfirmedAt: approvedAt, specSnapshot: { ...snapshot, designs: [{ image: approvedUrl, label: "Final jersey" }] } };
+const selectedOnly = output({ design: selected, order: confirmed });
+assert.match(field(selectedOnly, "Design review"), /Final artwork approval recorded/);
+assert.ok(field(selectedOnly, "Current review — NOT APPROVED").includes(draftUrl));
+assert.match(field(output({ design: selected }), "Current holds"), /Final artwork approval/);
+assert.match(field(output({ design: { ...selected, proofSentAt: paidAt }, order: confirmed }), "Current holds"), /Final artwork approval/);
+assert.match(field(output({ design: { ...selected, status: "proof_sent" }, order: confirmed }), "Current holds"), /Final artwork approval/);
+assert.match(field(output({ design: { ...selected, proofLabels: { [approvedUrl]: "Other" } }, order: confirmed }), "Current holds"), /Final artwork approval/);
 const accepted = output({ order: { ...input.order!, quotedTotalCents: null, specConfirmedAt: approvedAt, specSnapshot: snapshot, rushFeeOverrideCents: null } });
 assert.match(field(accepted, "Original-order payment"), /total: \$1,446\.00/);
 assert.match(field(accepted, "Saved service"), /\$0\.00 — waived \(accepted specification\)/);

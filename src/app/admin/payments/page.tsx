@@ -1,3 +1,4 @@
+import { teamOrderReceipts } from "@/lib/team-order-payment-state";
 import type { Metadata } from "next";
 import { AdminPageHeader } from "@/components/admin-page-header";
 import { redirect } from "next/navigation";
@@ -64,35 +65,16 @@ export default async function AdminTransactionsPage() {
   const txns: Txn[] = [];
 
   for (const t of torders) {
-    const total = t.quotedTotalCents ?? 0;
-    const dep = t.depositCents ?? Math.round(total / 2);
-    const paidInFull = Boolean(t.invoicePaidAt && t.depositPaidAt && Math.abs(+t.invoicePaidAt - +t.depositPaidAt) < 60000);
-    if (t.depositPaidAt && !paidInFull && dep > 0) {
-      const manual = offlineMethod(t.paymentNote, ["deposit"]);
+    for (const { stage, at, cents } of teamOrderReceipts(t)) {
+      const manual = offlineMethod(t.paymentNote, [stage]);
       txns.push({
-        id: `team-${t.id}-deposit`,
-        at: t.depositPaidAt.toISOString(),
+        id: `team-${t.id}-${stage}`,
+        at: at.toISOString(),
         customer: t.teamName.trim() || t.contactName,
         email: t.contactEmail,
         ref: t.reference,
-        kind: "Deposit",
-        amountCents: dep,
-        method: manual ? "Offline" : "Stripe",
-        methodDetail: manual ?? undefined,
-        basis: "Goods",
-        href: `/admin/team-order/${t.id}`,
-      });
-    }
-    if (t.invoicePaidAt && (paidInFull ? total : total - dep) > 0) {
-      const manual = offlineMethod(t.paymentNote, paidInFull ? ["full"] : ["balance"]);
-      txns.push({
-        id: `team-${t.id}-${paidInFull ? "full" : "balance"}`,
-        at: t.invoicePaidAt.toISOString(),
-        customer: t.teamName.trim() || t.contactName,
-        email: t.contactEmail,
-        ref: t.reference,
-        kind: paidInFull ? "Paid in full" : "Final balance",
-        amountCents: paidInFull ? total : Math.max(0, total - dep),
+        kind: stage === "deposit" ? "Deposit" : stage === "full" ? "Paid in full" : "Final balance",
+        amountCents: cents,
         method: manual ? "Offline" : "Stripe",
         methodDetail: manual ?? undefined,
         basis: "Goods",

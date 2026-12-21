@@ -1,44 +1,32 @@
 "use client";
 
+import { AdminProfitReview } from "@/components/admin-profit-review";
+import type { ProfitReview } from "@/lib/team-order-profit";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
-
-/** Per-order margin: goods revenue minus the designer/factory cost. Uses the
- *  RECORDED actual cost when set, otherwise our cost-list estimate (which
- *  excludes duty + inbound shipping, so it reads a bit rosy). Staff can record
- *  the real amount they paid so margin is true, not a guess. */
 export function AdminMargin({
-  teamOrderId,
-  goodsCents,
-  recordedCostCents,
-  estimatedCostCents,
+  teamOrderId, review, recordedCostCents,
 }: {
   teamOrderId: string;
-  goodsCents: number;
+  review: ProfitReview;
   recordedCostCents: number | null;
-  estimatedCostCents: number | null;
 }) {
+  const { estimatedCostCents } = review;
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [val, setVal] = useState(recordedCostCents != null ? (recordedCostCents / 100).toFixed(2) : "");
   const [error, setError] = useState("");
 
   const isRecorded = recordedCostCents != null;
-  const costCents = isRecorded ? recordedCostCents : estimatedCostCents ?? 0;
-  const haveCost = isRecorded || estimatedCostCents != null;
-  const marginCents = goodsCents - costCents;
-  const marginPct = goodsCents > 0 ? Math.round((marginCents / goodsCents) * 100) : 0;
-  const marginTone = marginPct >= 45 ? "text-green-400" : marginPct >= 30 ? "text-amber-300" : "text-red-400";
-
   async function save(clear = false) {
     setBusy(true);
     setError("");
     try {
       let cents: number | null = null;
       if (!clear) {
-        cents = Math.round(parseFloat(val || "0") * 100);
+        if (!/^\d+(?:\.\d{1,2})?$/.test(val.trim())) throw new Error("Enter a cost in dollars and cents");
+        cents = Math.round(Number(val) * 100);
         if (Number.isNaN(cents) || cents < 0) throw new Error("Enter a dollar amount");
       }
       const res = await fetch("/api/admin/team-order/designer-cost", {
@@ -58,31 +46,12 @@ export function AdminMargin({
 
   return (
     <div className="border border-line bg-steel p-4">
-      <div className="grid grid-cols-3 gap-3 text-center">
-        <div>
-          <div className="text-xs display text-muted uppercase tracking-wide">Goods revenue</div>
-          <div className="display text-lg text-foreground tabular-nums">{money(goodsCents)}</div>
-        </div>
-        <div>
-          <div className="text-xs display text-muted uppercase tracking-wide">Designer cost</div>
-          <div className={`display text-lg tabular-nums ${isRecorded ? "text-foreground" : "text-muted"}`}>
-            {haveCost ? `${isRecorded ? "" : "~"}${money(costCents)}` : "-"}
-          </div>
-          <div className="text-[10px] text-muted/70">{isRecorded ? "recorded" : "estimated (no duty/ship)"}</div>
-        </div>
-        <div>
-          <div className="text-xs display text-muted uppercase tracking-wide">Gross margin</div>
-          <div className={`display text-lg tabular-nums ${haveCost ? marginTone : "text-muted"}`}>
-            {haveCost ? `${money(marginCents)}` : "-"}
-          </div>
-          <div className={`text-[10px] ${haveCost ? marginTone : "text-muted/70"}`}>{haveCost ? `${marginPct}%` : "record cost"}</div>
-        </div>
-      </div>
-
+      <AdminProfitReview review={review} />
       <div className="mt-3 pt-3 border-t border-line/60 flex flex-wrap items-center gap-2">
-        <label className="text-xs display text-muted">Actual designer cost paid</label>
+        <label htmlFor="actual-designer-cost" className="text-xs display text-muted">Actual designer cost paid</label>
         <span className="text-muted">$</span>
         <input
+          id="actual-designer-cost"
           value={val}
           onChange={(e) => setVal(e.target.value.replace(/[^0-9.]/g, ""))}
           placeholder={estimatedCostCents != null ? (estimatedCostCents / 100).toFixed(2) : "0.00"}
@@ -99,7 +68,7 @@ export function AdminMargin({
         )}
         {error && <span className="text-xs text-brand">{error}</span>}
       </div>
-      <p className="mt-2 text-[11px] text-muted/70">Margin is goods only (tax + shipping excluded). Duty + inbound shipping aren&apos;t in the estimate, so record what you actually paid the designer for a true number.</p>
+      {review.source === "CRM" && <p className="mt-2 text-xs text-muted">The customer ledger has a production cost. Edit it there to change the margin.</p>}
     </div>
   );
 }

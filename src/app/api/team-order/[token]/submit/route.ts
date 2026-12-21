@@ -1,3 +1,4 @@
+import { approvedDesignOptions } from "@/lib/approved-design-options";
 import { NextResponse } from "next/server";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { waitUntil } from "@vercel/functions";
@@ -6,7 +7,8 @@ import { dbEnabled, getDb } from "@/db";
 import { teamOrders } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getByManageToken, getRoster, submitTeamOrder, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
-import { minPiecesForItems, missingCheerSizeLabels } from "@/lib/order-items";
+import { rosterRowIssue } from "@/lib/roster-validation";
+import { minPiecesForItems } from "@/lib/order-items";
 import { postTeamOrderToDiscord } from "@/lib/discord";
 import { markOrdered, getById, approvedMockupImages } from "@/lib/design-requests";
 import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
@@ -61,9 +63,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   if (roster.length === 0) {
     return NextResponse.json({ error: "Add at least one player before submitting." }, { status: 400 });
   }
-  if (roster.some((r) => missingCheerSizeLabels(order.items ?? ["jersey"], r.sizes).length)) {
-    return NextResponse.json({ error: "Every cheer uniform needs both a top size and skirt size." }, { status: 400 });
-  }
   // Elevated per-item minimums (e.g. cheer sets require 12). Default-6 items
   // aren't hard-blocked here, preserving existing jersey flows.
   const minPieces = minPiecesForItems(order.items);
@@ -86,6 +85,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   }
 
   const design = order.designRequestId ? await getById(order.designRequestId) : null;
+  const designProofs = design ? approvedDesignOptions(approvedMockupImages(design), design.proofLabels) : [];
+  for (const [index, row] of roster.entries()) {
+    const issue = rosterRowIssue(row, order.items ?? ["jersey"], order.sport, designProofs);
+    if (issue) return NextResponse.json({ error: `Row ${index + 1} — ${issue}` }, { status: 409 });
+  }
   const hasApprovedDesign = Boolean(
     order.approvedDesignUrl ||
       (design &&
@@ -115,10 +119,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       ? {
           neededBy: design.neededBy,
           colors: [design.colors?.trim(), (design.colorHexes ?? []).join(", ")].filter(Boolean).join(" · ") || null,
-          designs: approvedMockupImages(design).map((image, index) => ({
-            image,
-            label: (design.proofLabels?.[image] || `Design ${index + 1}`).trim(),
-          })),
+          designs: designProofs,
         }
       : null;
     const spec = buildCustomerOrderSpec(orderForSubmission, roster, preview, computeTeamOrderQuote(orderForSubmission, roster));
@@ -146,7 +147,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         requestedInHandAt: order.requestedInHandAt ?? design?.neededBy,
         promisedInHandAt: order.promisedInHandAt,
         designImages: design ? approvedMockupImages(design) : undefined,
-        designProofs: design ? approvedMockupImages(design).map((image, index) => ({ image, label: design.proofLabels?.[image] || `Approved design ${index + 1}` })) : order.approvedDesignUrl ? [{ image: order.approvedDesignUrl, label: "Staff-recorded approved design" }] : undefined,
+        designProofs: design ? designProofs : order.approvedDesignUrl ? [{ image: order.approvedDesignUrl, label: "Staff-recorded approved design" }] : undefined,
         whiteLabel: order.whiteLabel,
         roster: roster.map((r) => ({
           name: r.playerName ?? undefined,

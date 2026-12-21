@@ -36,6 +36,7 @@ export function AdminConversations({
             <button
               key={t}
               type="button"
+              aria-pressed={tab === t}
               onClick={() => setTab(t)}
               className={`relative min-h-[44px] px-1 pb-3 pt-2 text-sm outline-none transition-colors focus-visible:ring-1 focus-visible:ring-brand ${tab === t ? "text-brand" : "text-muted hover:text-foreground"}`}
             >
@@ -53,7 +54,7 @@ export function AdminConversations({
         </div>
         <p className="hidden text-xs text-muted md:block">
           {tab === "texts"
-            ? "SMS, WhatsApp and internal notes"
+            ? "(352) 414-7270 · SMS, WhatsApp and internal notes"
             : "Design-request email threads"}
         </p>
       </div>

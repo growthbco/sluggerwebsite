@@ -1,3 +1,5 @@
+import { trackDiscordHandoff } from "@/lib/order-notification";
+import { approvedDesignOptions } from "@/lib/approved-design-options";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
@@ -93,57 +95,60 @@ export async function POST(req: Request) {
 
   // Same Discord moment a Stripe payment gets, plus a heads-up that any
   // previously emailed Stripe links are now stale.
-  const discordThreadId = await ensureTeamOrderDiscordThread(order.id);
-  await unarchiveDiscordThread(discordThreadId);
-  const [linkedDesign] = order.designRequestId
-    ? await db.select().from(designRequests)
-        .where(eq(designRequests.id, order.designRequestId)).limit(1)
-    : [];
-  const { approvedMockupImages } = await import("@/lib/design-requests");
-  const approvedImages = linkedDesign ? approvedMockupImages(linkedDesign) : [];
-  await postTeamOrderPaidToDiscord({
-    reference: order.reference,
-    teamName: order.teamName,
-    totalCents: paidCents,
-    requiresNames: order.requiresNames,
-    namePlacement: order.namePlacement,
-    stage,
-    designThreadId: discordThreadId,
-    requestedInHandAt: order.requestedInHandAt ?? linkedDesign?.neededBy,
-    promisedInHandAt: order.promisedInHandAt,
-    delivery: {
-      localPickup: order.localPickup,
-      rushShipping: order.rushShipping,
-      shippingAddress: order.shippingAddress,
-    },
-    details: `Recorded manually by staff - paid via **${method}** (not Stripe).${
-      order.invoiceUrl || order.balanceInvoiceUrl
-        ? " A Stripe invoice link was previously sent - let the customer know to ignore it."
-        : ""
-    }`,
-    finalRoster: stage === "deposit" || stage === "full"
-      ? {
-          items: order.items ?? ["jersey"],
-          sport: order.sport ?? undefined,
-          jerseyStyle: order.jerseyStyle ?? undefined,
-          jerseyMaterial: order.jerseyMaterial ?? undefined,
-          requiresNames: order.requiresNames,
-          namePlacement: order.namePlacement,
-          designProofs: approvedImages.map((image, index) => ({ image, label: linkedDesign?.proofLabels?.[image] || `Approved design ${index + 1}` })),
-          roster: roster.map((entry) => ({
-            name: entry.playerName ?? undefined,
-            number: entry.playerNumber ?? undefined,
-            size: entry.size ?? undefined,
-            sizes: entry.sizes ?? undefined,
-            design: entry.design ?? undefined,
-            notes: entry.notes ?? undefined,
-            quantity: entry.quantity,
-          })),
-        }
-      : undefined,
-  });
+  await trackDiscordHandoff(order, stage, async () => {
+    const discordThreadId = await ensureTeamOrderDiscordThread(order.id);
+    await unarchiveDiscordThread(discordThreadId);
+    const [linkedDesign] = order.designRequestId
+      ? await db.select().from(designRequests)
+          .where(eq(designRequests.id, order.designRequestId)).limit(1)
+      : [];
+    const { approvedMockupImages } = await import("@/lib/design-requests");
+    const approvedImages = linkedDesign ? approvedMockupImages(linkedDesign) : [];
+    const posted = await postTeamOrderPaidToDiscord({
+      reference: order.reference,
+      teamName: order.teamName,
+      totalCents: paidCents,
+      requiresNames: order.requiresNames,
+      namePlacement: order.namePlacement,
+      stage,
+      designThreadId: discordThreadId,
+      requestedInHandAt: order.requestedInHandAt ?? linkedDesign?.neededBy,
+      promisedInHandAt: order.promisedInHandAt,
+      delivery: {
+        localPickup: order.localPickup,
+        rushShipping: order.rushShipping,
+        shippingAddress: order.shippingAddress,
+      },
+      details: `Recorded manually by staff - paid via **${method}** (not Stripe).${
+        order.invoiceUrl || order.balanceInvoiceUrl
+          ? " A Stripe invoice link was previously sent - let the customer know to ignore it."
+          : ""
+      }`,
+      finalRoster: stage === "deposit" || stage === "full"
+        ? {
+            items: order.items ?? ["jersey"],
+            sport: order.sport ?? undefined,
+            jerseyStyle: order.jerseyStyle ?? undefined,
+            jerseyMaterial: order.jerseyMaterial ?? undefined,
+            requiresNames: order.requiresNames,
+            namePlacement: order.namePlacement,
+            designProofs: approvedDesignOptions(approvedImages, linkedDesign?.proofLabels).map(({ image, label }) => ({ image, label })),
+            roster: roster.map((entry) => ({
+              name: entry.playerName ?? undefined,
+              number: entry.playerNumber ?? undefined,
+              size: entry.size ?? undefined,
+              sizes: entry.sizes ?? undefined,
+              design: entry.design ?? undefined,
+              notes: entry.notes ?? undefined,
+              quantity: entry.quantity,
+            })),
+          }
+        : undefined,
+    });
 
-  scheduleDiscordThreadSummaryRefresh(discordThreadId);
+    scheduleDiscordThreadSummaryRefresh(discordThreadId);
+    return posted;
+  });
 
   return NextResponse.json({ ok: true, stage, method, paidCents, paymentNote });
 }

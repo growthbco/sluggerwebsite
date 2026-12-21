@@ -421,8 +421,8 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
     if (!rosterAck || !deliveryAck) return;
     // Multi-design team: every player row with anything on it must say which
     // design it gets, so nothing falls back to a guess in production.
-    if (needsDesign && hasJersey) {
-      const missing = rows.some((r) => (r.name || r.number || Object.keys(r.sizes).length) && !r.design);
+    if (needsDesign && needsPlayerRoster) {
+      const missing = rows.some((r) => (r.name || r.number || Object.values(r.sizes).some(Boolean)) && !designs.some(d => d.label === r.design));
       if (missing) { setStatus("error"); setMessage("This team has more than one design - pick which one each player gets."); return; }
     }
     if (rows.some((r) => (r.name || r.number || Object.values(r.sizes).some(Boolean)) && missingCheerSizeLabels(resolvedItems, r.sizes).length)) {
@@ -876,7 +876,7 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
             </div>
             <p className="text-sm text-muted mt-1">A size for each item is all we need - name and number are optional (leave them blank for plain gear with no personalization). Names print in CAPS. <a href={sizeGuideHref} target="_blank" className="text-brand underline underline-offset-2">Open the right size guide ↗</a></p>
 
-            {needsDesign && hasJersey && (
+            {needsDesign && (
               <div className="mt-3 bg-steel border border-brand/40 p-3">
                 <p className="display text-sm text-foreground">This team has {designs.length} designs - pick which one each player gets below.</p>
                 <div className="mt-2 flex flex-wrap gap-4">
@@ -893,6 +893,8 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
 
             <div className="mt-4">
               <RosterImport
+                teamRoster
+                designs={needsDesign ? designs.map(d => d.label) : []}
                 itemKeys={perPlayerKeys}
                 sport={prefill?.sport}
                 confirmLabel={undefined}
@@ -902,7 +904,7 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
                     number: r.number,
                     sizes: r.sizes,
                     notes: r.notes ?? "",
-                    design: soleDesign,
+                    design: needsDesign ? r.design ?? "" : soleDesign,
                   }));
                   // Replace untouched empty rows; keep anything already typed.
                   setRows((prev) => [
@@ -921,7 +923,7 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
                     <input name={`player-${i}-number`} aria-label={`Player ${i + 1} number`} className={`${inputCls} max-w-24`} value={row.number} onChange={(e) => update(i, "number", e.target.value)} placeholder="#" maxLength={4} />
                     <button type="button" onClick={() => removeRow(i)} className="min-h-11 min-w-11 text-muted hover:text-brand px-2 py-2.5" aria-label={`Remove player ${i + 1}`}>✕</button>
                   </div>
-                  {needsDesign && hasJersey && (
+                  {needsDesign && (
                     <select
                       className={`${inputCls} ${row.design ? "" : "border-brand/60 text-brand"}`}
                       value={row.design}

@@ -1,3 +1,4 @@
+import { approvedDesignOptions } from "@/lib/approved-design-options";
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
@@ -10,7 +11,7 @@ import { persistPaidOrder } from "@/lib/orders";
 import { creditCustomer } from "@/lib/customers";
 import { recordOperationalFailure } from "@/lib/operational-events";
 import { isShippingProtectionLine } from "@/lib/shipping-protection";
-import { buildDeliveryTimeline, type DeliveryTier } from "@/lib/delivery-timeline";
+import { recordNotificationEmail, sendReceiptEmail, trackDiscordHandoff } from "@/lib/order-notification";
 import { getAddonDiscordDelivery, getCheckoutLocalPickup, getCheckoutShippingAddress } from "@/lib/team-order-discord-shipping";
 import { resolveNamePlacement } from "@/lib/name-placement";
 
@@ -271,10 +272,6 @@ export async function POST(req: Request) {
             }
           } catch (e) { console.error("referral settle (team invoice) failed:", e); }
           const { ensureTeamOrderDiscordThread, getRoster } = await import("@/lib/team-orders");
-          const discordThreadId = await ensureTeamOrderDiscordThread(row.id);
-          const { unarchiveDiscordThread } = await import("@/lib/discord-bot");
-          const { scheduleDiscordThreadSummaryRefresh } = await import("@/lib/discord-project-summary");
-          await unarchiveDiscordThread(discordThreadId);
           const finalRosterEntries = isDeposit || isFull ? await getRoster(row.id) : null;
           const [lockedOrder] = finalRosterEntries
             ? await db.select().from(teamOrders).where(eq(teamOrders.id, row.id)).limit(1)
@@ -310,7 +307,7 @@ export async function POST(req: Request) {
                 jerseyMaterial: lockedOrder?.jerseyMaterial ?? undefined,
                 requiresNames: row.requiresNames,
                 namePlacement: row.namePlacement,
-                designProofs: approvedImages.map((image, index) => ({ image, label: design?.proofLabels?.[image] || `Approved design ${index + 1}` })),
+                designProofs: approvedDesignOptions(approvedImages, design?.proofLabels).map(({ image, label }) => ({ image, label })),
                 roster: finalRosterEntries.map((entry) => ({
                   name: entry.playerName ?? undefined,
                   number: entry.playerNumber ?? undefined,
@@ -322,52 +319,43 @@ export async function POST(req: Request) {
                 })),
               }
             : undefined;
-          await postTeamOrderPaidToDiscord({
-            reference: row.reference,
-            teamName: row.teamName,
-            totalCents: session.amount_total ?? 0,
-            stage: isDeposit ? "deposit" : isFull ? "full" : "balance",
-            designThreadId: discordThreadId,
-            finalRoster,
-            requiresNames: row.requiresNames,
-            namePlacement: row.namePlacement,
-            requestedInHandAt: row.requestedInHandAt ?? design?.neededBy,
-            promisedInHandAt: row.promisedInHandAt,
-            delivery: {
-              localPickup: row.localPickup,
-              rushShipping: row.rushShipping,
-              shippingAddress: row.shippingAddress,
-            },
+          const stage = isDeposit ? "deposit" : isFull ? "full" : "balance";
+          await trackDiscordHandoff(row, stage, async () => {
+            const discordThreadId = await ensureTeamOrderDiscordThread(row.id);
+            const { unarchiveDiscordThread } = await import("@/lib/discord-bot");
+            const { scheduleDiscordThreadSummaryRefresh } = await import("@/lib/discord-project-summary");
+            await unarchiveDiscordThread(discordThreadId);
+            const posted = await postTeamOrderPaidToDiscord({
+              reference: row.reference,
+              teamName: row.teamName,
+              totalCents: session.amount_total ?? 0,
+              stage: isDeposit ? "deposit" : isFull ? "full" : "balance",
+              designThreadId: discordThreadId,
+              finalRoster,
+              requiresNames: row.requiresNames,
+              namePlacement: row.namePlacement,
+              requestedInHandAt: row.requestedInHandAt ?? design?.neededBy,
+              promisedInHandAt: row.promisedInHandAt,
+              delivery: {
+                localPickup: row.localPickup,
+                rushShipping: row.rushShipping,
+                shippingAddress: row.shippingAddress,
+              },
+            });
+            scheduleDiscordThreadSummaryRefresh(discordThreadId);
+            return posted;
           });
-          scheduleDiscordThreadSummaryRefresh(discordThreadId);
           // Confirm payment to the customer and point them to their portal so
           // they know where to track the order from here.
           if (row.contactEmail) {
+            const paidAt = isDeposit ? row.depositPaidAt : row.invoicePaidAt;
+            let emailed = false;
             try {
-              const timeline = buildDeliveryTimeline({
-                approvedAt: design?.approvedAt,
-                rosterSubmittedAt: row.submittedAt,
-                depositPaidAt: row.depositPaidAt ?? row.invoicePaidAt,
-                timelineStartAt: row.timelineStartAt,
-                fallbackStartAt: row.depositPaidAt ?? row.invoicePaidAt,
-                requestedInHandAt: row.requestedInHandAt ?? design?.neededBy,
-                promisedInHandAt: row.promisedInHandAt,
-                tier: (row.turnaroundTier as DeliveryTier | null) ?? undefined,
-                rush: row.rushShipping,
-                localPickup: row.localPickup,
-              });
-              const { emailPaymentReceived } = await import("@/lib/email");
-              const site = process.env.NEXT_PUBLIC_SITE_URL || "https://sluggerathletics.com";
-              await emailPaymentReceived({
-                to: row.contactEmail,
-                teamName: row.teamName,
-                reference: row.reference,
-                stage: isDeposit ? "deposit" : "balance",
-                timeline,
-                localPickup: row.localPickup,
-                manageUrl: row.manageToken ? `${site}/team-order/manage/${row.manageToken}` : `${site}/portal`,
-              });
+              emailed = await sendReceiptEmail(row, design ?? null, stage);
             } catch (e) { console.error("payment-received email failed:", e); }
+            if (paidAt) await recordNotificationEmail(row.contactEmail, emailed, {
+              teamOrderId: row.id, stage, paidAt: paidAt.toISOString(),
+            });
           }
         }
         // The deposit and pay-in-full links are siblings: paying one kills the

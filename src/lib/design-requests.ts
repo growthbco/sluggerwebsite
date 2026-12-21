@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { approvedDesignOptions } from "@/lib/approved-design-options";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { eq, ne, and, or, asc, desc, sql } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -423,50 +424,149 @@ export async function reactivateUnresponsiveDesignRequest(id: string): Promise<b
   return true;
 }
 
-/** A stable product key for matching a revised proof to the proof it replaces.
- * Designers commonly append "rev 2" to a label, which should not turn the
- * prior version into a separate customer-approvable product. */
-function proofProductKey(label?: string): string | null {
-  const key = (label ?? "")
-    .toLowerCase()
-    .replace(/\brev(?:ision)?\s*\d+\b/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return key || null;
+type ProofSnapshot = typeof designRequests.$inferSelect;
+
+export function customerProofs(request: ProofSnapshot) {
+  const retired = new Set(request.supersededProofUrls ?? []);
+  const images = request.proofImages ?? [];
+  const active = request.proofReviewUrls?.length ? request.proofReviewUrls : images;
+  const current = [...new Set(active.filter(url => !!url && !retired.has(url)))];
+  const history = [...new Set([...images, ...retired])].filter(url => !current.includes(url));
+  return { current, history };
 }
 
-/**
- * Add a labeled product proof without retiring the other products in the same
- * uniform project. A new proof with the same product label replaces only that
- * product's current version. Unlabeled uploads append by default, so a
- * designer must explicitly choose to replace the entire current proof set.
- */
+// Labels describe artwork, they never authorize retiring a different file.
 export function nextProofReviewUrls(input: {
   previousReview: string[];
   incoming: string[];
   labels: Record<string, string>;
-}): { reviewUrls: string[]; supersededUrls: string[] } {
-  const incomingAreLabeled = input.incoming.length > 0
-    && input.incoming.every((url) => proofProductKey(input.labels[url]));
-  if (!incomingAreLabeled || input.previousReview.length === 0) {
-    return {
-      reviewUrls: [...new Set([...input.previousReview, ...input.incoming])],
-      supersededUrls: [],
-    };
-  }
+}) {
+  return { reviewUrls: [...new Set([...input.previousReview, ...input.incoming])], supersededUrls: [] as string[] };
+}
 
-  const incomingKeys = new Set(input.incoming.map((url) => proofProductKey(input.labels[url])));
-  const supersededUrls = input.previousReview.filter((url) => {
-    const key = proofProductKey(input.labels[url]);
-    return key !== null && incomingKeys.has(key);
-  });
-  return {
-    reviewUrls: [
-      ...input.previousReview.filter((url) => !supersededUrls.includes(url)),
-      ...input.incoming,
-    ],
-    supersededUrls,
-  };
+function approvedUrlsOf(snapshot: ProofSnapshot) {
+  return snapshot.approvedDesignUrls?.length ? snapshot.approvedDesignUrls
+    : snapshot.approvedDesignUrl ? [snapshot.approvedDesignUrl] : [];
+}
+
+// Existing roster rows carry labels, not picture IDs. Renaming a proof or
+// removing an earlier duplicate must never transfer a player's order to a
+// different image. Check only the affected labels, so additions still work.
+function unchangedRosterAssignments(
+  request: ProofSnapshot, urls: string[], labels = request.proofLabels,
+) {
+  const previous = approvedDesignOptions(approvedUrlsOf(request), request.proofLabels);
+  const next = approvedDesignOptions(urls, labels);
+  const changed = previous.filter(({ image, label }) =>
+    !next.some(candidate => candidate.image === image && candidate.label === label));
+  if (!changed.length) return undefined;
+  return sql`not exists (
+    select 1 from team_order_roster r join team_orders o on o.id = r.team_order_id
+    where o.design_request_id = ${request.id} and o.archived_at is null
+    and (r.design in (${sql.join(changed.map(({label}) => sql`${label}`), sql`, `)})
+      or (nullif(trim(r.design), '') is null and ${previous[0]?.image !== next[0]?.image}))
+  )`;
+}
+
+// Customer review closes at submission. Staff can still reconcile artwork
+// before funding. The only artwork write after funding fills a missing final.
+function allowedOrders(mode: "customer" | "staff" | "firstFinal") {
+  const open = mode === "customer" ? sql`status in ('draft','collecting')`
+    : sql`status in ('draft','collecting','submitted','quoted')`;
+  const missing = mode === "firstFinal"
+    ? sql`or (status not in ('cancelled','shipped') and nullif(trim(approved_design_url), '') is null)`
+    : sql``;
+  return sql`((${open} and deposit_paid_at is null and invoice_paid_at is null) ${missing})`;
+}
+
+function unchangedReview(snapshot: ProofSnapshot, mode: "customer" | "staff" | "firstFinal" | "sku" = "customer") {
+  return and(
+    eq(designRequests.status, snapshot.status),
+    mode === "customer" ? ne(designRequests.status, "ordered") : undefined,
+    sql`${designRequests.status} <> 'cancelled' and ${designRequests.archivedAt} is null`,
+    sql`${designRequests.proofLabels} is not distinct from ${snapshot.proofLabels && JSON.stringify(snapshot.proofLabels)}::jsonb`,
+    sql`${designRequests.designSkus} is not distinct from ${snapshot.designSkus && JSON.stringify(snapshot.designSkus)}::jsonb`,
+    sql`${designRequests.proofImages} is not distinct from ${snapshot.proofImages && JSON.stringify(snapshot.proofImages)}::jsonb`,
+    sql`${designRequests.proofReviewUrls} is not distinct from ${snapshot.proofReviewUrls && JSON.stringify(snapshot.proofReviewUrls)}::jsonb`,
+    sql`${designRequests.supersededProofUrls} is not distinct from ${snapshot.supersededProofUrls && JSON.stringify(snapshot.supersededProofUrls)}::jsonb`,
+    sql`${designRequests.approvedDesignUrls} is not distinct from ${snapshot.approvedDesignUrls && JSON.stringify(snapshot.approvedDesignUrls)}::jsonb`,
+    sql`${designRequests.approvedDesignUrl} is not distinct from ${snapshot.approvedDesignUrl}`,
+    mode === "sku" ? undefined : sql`not exists (
+      select 1 from team_orders where design_request_id = ${snapshot.id}
+        and archived_at is null and not ${allowedOrders(mode)})`,
+  );
+}
+
+// Keep the status link and the order's primary artwork consistent in a single
+// statement. A failed or stale approval never changes a linked order.
+async function saveApproval(
+  request: ProofSnapshot, urls: string[], staff?: {
+    labels: Record<string, string>; skus: Record<string, string>; attach?: string; ordered?: boolean;
+  },
+) {
+  const db = getDb();
+  const now = new Date();
+  const primary = urls[0] ?? null;
+  const mode = !staff ? "customer" : primary && !approvedUrlsOf(request).length && !request.approvedDesignUrl
+    ? "firstFinal" : "staff";
+  const saved = db.$with("saved_artwork").as(db.update(designRequests)
+    .set({
+      status: staff && (request.status === "ordered" || staff.ordered)
+        ? "ordered" : primary ? "approved" : "proof_sent",
+      approvedAt: primary ? request.approvedAt ?? now : null,
+      approvedDesignUrl: primary, approvedDesignUrls: urls,
+      ...(staff?.attach ? {
+        proofImages: [...(request.proofImages ?? []), staff.attach],
+        proofReviewUrls: [...customerProofs(request).current, staff.attach],
+      } : {}),
+      proofLabels: staff?.labels, designSkus: staff?.skus, updatedAt: now,
+    })
+    .where(and(eq(designRequests.id, request.id), unchangedReview(request, mode),
+      unchangedRosterAssignments(request, urls, staff?.labels)))
+    .returning({ id: designRequests.id }));
+  const synced = db.$with("synced_artwork").as(db.update(teamOrders)
+    .set({ approvedDesignUrl: primary, updatedAt: now })
+    .where(and(eq(teamOrders.designRequestId, request.id),
+      sql`exists (select 1 from saved_artwork) and archived_at is null
+          and ${allowedOrders(mode)}`))
+    .returning({ id: teamOrders.id }));
+  const [result] = await db.with(saved, synced).select().from(saved);
+  return Boolean(result);
+}
+
+export async function saveDesignMetadata(
+  request: ProofSnapshot, proofLabels: Record<string, string>, designSkus: Record<string, string>,
+) {
+  const [saved] = await getDb().update(designRequests)
+    .set({ proofLabels, designSkus, updatedAt: new Date() })
+    .where(and(eq(designRequests.id, request.id),
+      unchangedReview(request, JSON.stringify(request.proofLabels ?? {}) === JSON.stringify(proofLabels) ? "sku" : "staff"),
+      unchangedRosterAssignments(request, approvedUrlsOf(request), proofLabels)))
+    .returning({ id: designRequests.id });
+  return Boolean(saved);
+}
+
+// Retiring the last optional proof ends review without forcing the customer
+// to approve an unwanted design or losing the original order.
+function completedReview(request: ProofSnapshot, review: string[]) {
+  const approved = approvedUrlsOf(request);
+  return request.status === "proof_sent" && approved.length && review.every(url => approved.includes(url))
+    ? { status: "approved" as const } : {};
+}
+
+export async function setProofAvailability(request: ProofSnapshot, url: string, available: boolean) {
+  const { current, history } = customerProofs(request);
+  if (request.archivedAt || request.status === "cancelled"
+    || request.approvedDesignUrl === url || request.approvedDesignUrls?.includes(url)
+    || !(available ? history : current).includes(url)) return null;
+  const review = available ? [...current, url] : current.filter(u => u !== url);
+  if (!review.length) return null;
+  const retired = available ? history.filter(u => u !== url) : [...history, url];
+  const [saved] = await getDb().update(designRequests).set({
+    proofReviewUrls: review, supersededProofUrls: retired, ...completedReview(request, review), updatedAt: new Date(),
+  }).where(and(eq(designRequests.id, request.id), unchangedReview(request, "staff")))
+    .returning({ current: designRequests.proofReviewUrls });
+  return saved ?? null;
 }
 
 /**
@@ -476,14 +576,12 @@ export function nextProofReviewUrls(input: {
  * quietly make the team's other current proofs unapprovable. That is the
  * normal path, so new proofs append to the active review set by default. A
  * designer explicitly opts into replacement when a new proof supersedes the
- * entire current review batch. A labeled revision still replaces its matching
- * product only.
- */
+ * entire current review batch. */
 export async function addProofImages(
   id: string,
   urls: string[],
   labels?: Record<string, string>,
-  options: { replaceCurrentReview?: boolean } = {},
+  options: { replaceCurrentReview?: boolean; onSavedAt?: (at: Date) => void } = {},
 ) {
   const db = getDb();
   const [existing] = await db.select().from(designRequests).where(eq(designRequests.id, id)).limit(1);
@@ -493,19 +591,16 @@ export async function addProofImages(
   }
   const incoming = [...new Set(urls.filter(Boolean))];
   const merged = [...new Set([...(existing.proofImages ?? []), ...incoming])];
-  const previousReview = existing.proofReviewUrls?.length
-    ? existing.proofReviewUrls
-    : existing.status === "proof_sent" || existing.status === "changes_requested"
-      ? existing.proofImages ?? []
-      : [];
-  const existingApproved = existing.approvedDesignUrls ?? (existing.approvedDesignUrl ? [existing.approvedDesignUrl] : []);
+  const { current: previousReview, history } = customerProofs(existing);
+  const existingApproved = approvedUrlsOf(existing);
+  if (incoming.some(url => history.includes(url)) || (options.replaceCurrentReview && existingApproved.length)) return null;
   // Older approved proof records predate proofReviewUrls. Keep them active
   // whenever a new product proof is added, rather than treating them as an
   // obsolete version solely because they were uploaded earlier.
   const activeBeforeUpload = [...new Set([...previousReview, ...existingApproved])];
   const mergedLabels = { ...(existing.proofLabels ?? {}) };
   for (const [url, label] of Object.entries(labels ?? {})) {
-    if (label?.trim()) mergedLabels[url] = label.trim().slice(0, 60);
+    if (incoming.includes(url) && !existingApproved.includes(url) && typeof label === "string" && label.trim()) mergedLabels[url] = label.trim().slice(0, 60);
   }
   const { reviewUrls, supersededUrls } = options.replaceCurrentReview
     ? {
@@ -518,7 +613,7 @@ export async function addProofImages(
         labels: mergedLabels,
       });
   const supersededProofUrls = [...new Set([
-    ...(existing.supersededProofUrls ?? []),
+    ...history,
     ...supersededUrls,
     ...activeBeforeUpload.filter((url) => !reviewUrls.includes(url)),
   ])].filter((url) => !reviewUrls.includes(url));
@@ -527,7 +622,7 @@ export async function addProofImages(
     : existingApproved.filter((url) => !supersededProofUrls.includes(url));
   const approvedDesignUrl = approvedDesignUrls[0] ?? null;
   const now = new Date();
-  await db
+  const [updated] = await db
     .update(designRequests)
     .set({
       proofImages: merged,
@@ -544,114 +639,75 @@ export async function addProofImages(
       followUpSnoozedUntil: null,
       updatedAt: now,
     })
-    .where(eq(designRequests.id, id));
-  await db
-    .update(teamOrders)
-    .set({ approvedDesignUrl, updatedAt: now })
-    .where(eq(teamOrders.designRequestId, id));
+    .where(and(eq(designRequests.id, id), unchangedReview(existing))).returning({ id: designRequests.id });
+  if (!updated) return null;
+  options.onSavedAt?.(now);
+  // Uploading an unapproved option does not change the order artwork.
   return merged;
 }
 
-/** Remove a single proof image (and its label + any approval of it). */
+/** Remove a single unapproved proof image and its label. */
 export async function removeProofImage(id: string, url: string) {
   const db = getDb();
   const [existing] = await db.select().from(designRequests).where(eq(designRequests.id, id)).limit(1);
   if (!existing) return null;
+  if (existing.approvedDesignUrl === url || existing.approvedDesignUrls?.includes(url)) return null;
+  const { current, history } = customerProofs(existing);
+  if (![...current, ...history].includes(url)) return null;
   const proofImages = (existing.proofImages ?? []).filter((u) => u !== url);
-  const proofReviewUrls = (existing.proofReviewUrls ?? []).filter((u) => u !== url);
-  const supersededProofUrls = (existing.supersededProofUrls ?? []).filter((u) => u !== url);
+  const proofReviewUrls = current.filter(u => u !== url);
+  const supersededProofUrls = history.filter(u => u !== url);
   const proofLabels = { ...(existing.proofLabels ?? {}) };
   delete proofLabels[url];
-  const approvedDesignUrls = (existing.approvedDesignUrls ?? []).filter((u) => u !== url);
-  const approvedDesignUrl = existing.approvedDesignUrl === url ? (approvedDesignUrls[0] ?? null) : existing.approvedDesignUrl;
-  await db
-    .update(designRequests)
-    .set({ proofImages, proofReviewUrls, supersededProofUrls, proofLabels, approvedDesignUrls, approvedDesignUrl, updatedAt: new Date() })
-    .where(eq(designRequests.id, id));
+  const [saved] = await db.update(designRequests)
+    .set({ proofImages, proofReviewUrls, supersededProofUrls, proofLabels, ...completedReview(existing, proofReviewUrls), updatedAt: new Date() })
+    .where(and(eq(designRequests.id, id), unchangedReview(existing, "staff"))).returning({ id: designRequests.id });
+  if (!saved) return null;
   return proofImages;
 }
 
 /** Client approves one OR MORE proofs (e.g. a jersey + hat + pants set, or
  *  several practice jerseys). The first stays in approvedDesignUrl for older
  *  single-URL surfaces; all of them go in approvedDesignUrls. */
-export async function approveDesign(id: string, approvedUrls?: string | string[]) {
-  const db = getDb();
-  const now = new Date();
+export async function approveDesign(id: string, approvedUrls?: string | string[], snapshot?: typeof designRequests.$inferSelect) {
   const requested = (Array.isArray(approvedUrls) ? approvedUrls : approvedUrls ? [approvedUrls] : []).filter(Boolean);
-  const [existing] = await db.select().from(designRequests).where(eq(designRequests.id, id)).limit(1);
-  if (!existing) return null;
+  const existing = snapshot ?? (await getDb().select().from(designRequests).where(eq(designRequests.id, id)).limit(1))[0];
+  if (!existing || existing.id !== id || !requested.length) return null;
   const issue = garmentPriceIssue({ items: existing.productTypes, jerseyStyle: existing.jerseyStyle }, false);
   if (issue) throw new Error(issue);
+  const { current } = customerProofs(existing);
+  if (requested.some(url => !current.includes(url))) return null;
   await reactivateUnresponsiveDesignRequest(id);
-  // A later product proof can reopen a review while other pieces remain
-  // approved. Customer approval of the new piece adds to that set; it never
-  // silently unapproves the already-final jersey or hat.
-  const current = existing.approvedDesignUrls ?? (existing.approvedDesignUrl ? [existing.approvedDesignUrl] : []);
-  const approvedSet = new Set([...current, ...requested]);
-  const proofOrder = existing.proofImages ?? [];
-  const urls = [...proofOrder.filter((url) => approvedSet.has(url)), ...[...approvedSet].filter((url) => !proofOrder.includes(url))];
-  await db
-    .update(designRequests)
-    .set({
-      status: "approved",
-      approvedAt: now,
-      approvedDesignUrl: urls[0] ?? null,
-      approvedDesignUrls: urls.length ? urls : null,
-      updatedAt: now,
-    })
-    .where(eq(designRequests.id, id));
-  await db
-    .update(teamOrders)
-    .set({ approvedDesignUrl: urls[0] ?? null, updatedAt: now })
-    .where(eq(teamOrders.designRequestId, id));
+  const urls = [...new Set([...approvedUrlsOf(existing), ...requested])];
+  return await saveApproval(existing, urls) ? urls : null;
 }
 
-/** Staff/designer marks a proof as approved (or removes the mark). A project
- *  can have SEVERAL approved designs - jersey, hat, hoodie, pants each get
- *  their own final mockup - so this toggles membership in the approved set
- *  rather than replacing a single value. The set keeps proofImages order;
- *  the first one stays in approvedDesignUrl for older single-URL surfaces
- *  (and is synced onto any linked team orders). */
-export async function toggleApprovedDesign(id: string, url: string, approved: boolean) {
-  const db = getDb();
-  const now = new Date();
-  const [existing] = await db.select().from(designRequests).where(eq(designRequests.id, id)).limit(1);
-  if (!existing) return null;
-  // Staff may intentionally choose an older proof. Keep the customer endpoint
-  // current-version-only, but accept any URL that is already known to this
-  // request here—never an arbitrary external image.
-  const knownProofs = new Set([
-    ...(existing.proofImages ?? []),
-    ...(existing.proofReviewUrls ?? []),
-    ...(existing.supersededProofUrls ?? []),
-  ]);
-  if (!knownProofs.has(url)) return null;
-
-  const current = existing.approvedDesignUrls ?? (existing.approvedDesignUrl ? [existing.approvedDesignUrl] : []);
-  const set = new Set(current);
-  if (approved) set.add(url);
-  else set.delete(url);
-  // Stable order: follow the sent-proofs order, with any strays appended.
-  const proofOrder = existing.proofImages ?? [];
-  const urls = [...proofOrder.filter((u) => set.has(u)), ...[...set].filter((u) => !proofOrder.includes(u))];
-  const primary = urls[0] ?? null;
-
-  await db
-    .update(designRequests)
-    .set({
-      approvedDesignUrls: urls,
-      approvedDesignUrl: primary,
-      ...(approved ? { approvedAt: existing.approvedAt ?? now } : {}),
-      // Approving moves the design forward; never walk "ordered" backwards.
-      ...(approved && existing.status !== "ordered" ? { status: "approved" as const } : {}),
-      updatedAt: now,
-    })
-    .where(eq(designRequests.id, id));
-  await db
-    .update(teamOrders)
-    .set({ approvedDesignUrl: primary, updatedAt: now })
-    .where(eq(teamOrders.designRequestId, id));
-  return { request: existing, urls };
+/** Staff use the same approval order as the customer. Only explicit removal
+ * changes existing approvals. Previously retired proofs must be restored first. */
+export async function toggleApprovedDesign(
+  request: ProofSnapshot, url: string, approved: boolean, label: string,
+  options: { attach?: boolean; ordered?: boolean } = {},
+) {
+  const current = approvedUrlsOf(request);
+  const proofs = customerProofs(request);
+  if (options.attach) {
+    if (!approved || proofs.current.includes(url) || proofs.history.includes(url) || current.includes(url)) return null;
+  } else if (approved ? !proofs.current.includes(url) || current.includes(url) : !current.includes(url)) return null;
+  const urls = approved ? [...current, url] : current.filter(item => item !== url);
+  const proofLabels = { ...(request.proofLabels ?? {}) };
+  const designSkus = { ...(request.designSkus ?? {}) };
+  if (approved) {
+    if (label) proofLabels[url] = label;
+    if (!designSkus[url]) {
+      const nums = Object.values(designSkus).map(s => parseInt(String(s).split("-").pop() || "0", 10)).filter(Number.isFinite);
+      const next = Math.max(0, ...nums) + 1;
+      designSkus[url] = `${request.reference}-${String(next).padStart(2, "0")}`;
+    }
+  }
+  if (!await saveApproval(request, urls, {
+    labels: proofLabels, skus: designSkus, attach: options.attach ? url : undefined, ordered: options.ordered,
+  })) return null;
+  return { urls, sku: designSkus[url] };
 }
 
 /** Max free revision rounds a client gets before the Request Changes

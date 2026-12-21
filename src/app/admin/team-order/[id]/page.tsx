@@ -8,7 +8,7 @@ import { dbEnabled, getDb } from "@/db";
 import { teamOrders, designRequests, teamOrderAddons } from "@/db/schema";
 import { getAdminSession, canAccess, canAccessApi } from "@/lib/admin-auth";
 import { getRoster, getPrintableJerseys, getSiblingPrintOrders, findRelatedOrdersByContact } from "@/lib/team-orders";
-import { computeTeamOrderQuote, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
+import { computeTeamOrderPricing, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { getTeamOrderPaymentSummary } from "@/lib/team-order-payment-state";
 import { itemLabel, sizeBreakdown, formatSize } from "@/lib/order-items";
@@ -25,7 +25,8 @@ import { AdminRushToggle } from "@/components/admin-rush-toggle";
 import { AdminTaxToggle } from "@/components/admin-tax-toggle";
 import { AdminWhiteLabel } from "@/components/admin-white-label";
 import { AdminMargin } from "@/components/admin-margin";
-import { estimatedDesignerCostCents } from "@/lib/designer-invoices";
+import { getCustomer } from "@/lib/customers";
+import { getRecordedProduction, reviewTeamPricing } from "@/lib/team-order-profit";
 import { AdminPickupToggle } from "@/components/admin-pickup-toggle";
 import { AdminDesignerNote } from "@/components/admin-designer-note";
 import { AdminLinkDesign } from "@/components/admin-link-design";
@@ -39,6 +40,7 @@ import { TrackingInfo } from "@/components/tracking-info";
 import { AdminRequote } from "@/components/admin-requote";
 import { AdminDeliveryTimeline } from "@/components/admin-delivery-timeline";
 import { AdminDiscordSummary } from "@/components/admin-discord-summary";
+import { AdminOrderHistory } from "@/components/admin-order-history";
 import { findActiveDesignByEmail } from "@/lib/design-requests";
 import type { DeliveryTier } from "@/lib/delivery-timeline";
 import { claimDeadlineFromDelivery } from "@/lib/customer-policy";
@@ -130,7 +132,12 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
   // Duplicate guard: other non-cancelled orders sharing this contact.
   const relatedOrders = await findRelatedOrdersByContact({ excludeId: o.id, email: o.contactEmail, phone: o.contactPhone, teamName: o.teamName });
 
-  const quote = computeTeamOrderQuote(o, roster);
+  const pricing = computeTeamOrderPricing(o, roster);
+  const { quote } = pricing;
+  const [production, customer] = await Promise.all([getRecordedProduction(o.id), o.invoicePaidAt ? null : getCustomer(o.contactEmail)]);
+  const profit = reviewTeamPricing(o, pricing, {
+    production, bankedCredit: customer?.referralCreditCents, request: design, locked: Boolean(o.depositPaidAt || o.invoicePaidAt),
+  });
   const estimate = o.quotedTotalCents ?? (quote.totalCents > 0 ? quote.totalCents : null);
   const deposit = o.depositCents ?? (estimate ? Math.round(estimate / 2) : 0);
   const payment = getTeamOrderPaymentSummary({ ...o, totalCents: estimate, depositCents: deposit });
@@ -159,6 +166,7 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
   const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://sluggerathletics.com";
 
   // The single most useful next step for this order, spelled out.
+  const paused = profit.holds.length > 0 && !o.invoiceUrl && o.status === "submitted" && !o.depositPaidAt;
   const nextStep = o.archivedAt
     ? { text: `Archived${o.archivedNote ? ` - ${o.archivedNote}` : ""}`, tone: "text-muted" }
     : fulfilled && !paid
@@ -180,6 +188,8 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
                 : "Do not invoice - link or create an approved design first",
               tone: "text-amber-300",
             }
+        : paused
+          ? { text: "Invoice paused. Review the products and pricing under Payment.", tone: "text-amber-300" }
         : o.depositPaidAt
           ? { text: "Deposit paid, in production - send the final invoice when it's ready", tone: "text-sky-400" }
           : estimate
@@ -322,6 +332,8 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
         </div>
       </Section>
 
+      {canAccessApi(session.role, "money") && <AdminOrderHistory key={o.id} order={o} design={design} addons={[...paidAddons, ...pendingAddonsRaw]} />}
+
       {/* What they ordered */}
       <Section title={`What they ordered (${roster.length} ${roster.length === 1 ? "row" : "rows"})`}>
         {roster.length > 0 && (
@@ -389,15 +401,15 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
               : "not purchased"}
           </Field>
         </dl>
-        {/* True per-order margin: goods revenue minus the designer cost you
-            actually paid (record it to replace the estimate). */}
-        {estimate ? (
-          <div className="mt-4">
+        {/* A fully unpriced roster still needs a visible explanation. */}
+        {estimate || roster.length ? (
+          <div className="mt-4 scroll-mt-20" id="profit">
+            {paused &&
+              <p className="mb-2 text-sm font-semibold text-amber-400">Automatic invoicing paused. Check the items below before sending.</p>}
             <AdminMargin
               teamOrderId={o.id}
-              goodsCents={estimate}
+              review={profit}
               recordedCostCents={o.designerCostCents ?? null}
-              estimatedCostCents={estimatedDesignerCostCents(o, roster)}
             />
           </div>
         ) : null}

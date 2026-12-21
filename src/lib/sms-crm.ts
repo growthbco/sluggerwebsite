@@ -1,6 +1,6 @@
 // Mini-CRM lookups shared by the Texts inbox API and the SMS draft-reply AI.
 
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { getDb } from "@/db";
 import { customers, teamOrders, designRequests, teamOrderAddons, smsContacts, designLabVisitors } from "@/db/schema";
@@ -57,12 +57,15 @@ export async function customerContext(phone: string) {
   // Approximate lifetime spend: paid-in-full orders at their quoted total,
   // deposit-only orders at the deposit, plus paid add-on batches and paid
   // design fees. Goods-level (tax/shipping vary) - labeled approx in the UI.
-  let spendCents = 0;
+  const addons = myOrders.length ? await db.select({ total: teamOrderAddons.totalCents })
+    .from(teamOrderAddons).where(and(
+      inArray(teamOrderAddons.teamOrderId, myOrders.map(order => order.id)),
+      eq(teamOrderAddons.status, "paid"),
+    )) : [];
+  let spendCents = addons.reduce((sum, addon) => sum + addon.total, 0);
   for (const o of myOrders) {
     if (o.invoicePaidAt) spendCents += o.quotedTotalCents ?? 0;
     else if (o.depositPaidAt) spendCents += o.depositCents ?? Math.round((o.quotedTotalCents ?? 0) / 2);
-    const addons = await db.select().from(teamOrderAddons).where(eq(teamOrderAddons.teamOrderId, o.id));
-    for (const a of addons) if (a.status === "paid") spendCents += a.totalCents;
   }
   // Only a REAL Stripe payment counts as spend - a waived fee sets
   // designFeePaidAt just to mark it handled, so gate on designFeePaymentId

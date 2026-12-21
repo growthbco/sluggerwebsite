@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { dbEnabled } from "@/db";
-import { customerRosterLockMessage, getByManageToken, addRosterRow } from "@/lib/team-orders";
-import { missingCheerSizeLabels } from "@/lib/order-items";
+import { customerRosterLockMessage, getByManageToken, getLinkedDesignPreview, importCoachRoster, type RosterInput } from "@/lib/team-orders";
+import { rosterRowIssue } from "@/lib/roster-validation";
+import { approvedDesignsNeedPlayerChoice } from "@/lib/order-items";
 
 export const runtime = "nodejs";
 
@@ -25,47 +26,31 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     return NextResponse.json({ error: "This order is already submitted - email us to change the roster." }, { status: 409 });
   }
 
-  let rows: IncomingRow[] = [];
-  try {
-    ({ rows } = await req.json());
-  } catch {}
-  rows = (Array.isArray(rows) ? rows : [])
-    .filter((r) =>
-      Boolean(
-        (r.name ?? "").trim() ||
-        (r.number ?? "").trim() ||
-        Object.values(r.sizes ?? {}).some((v) => String(v ?? "").trim()),
-      ),
-    )
-    .slice(0, 200);
-  if (rows.length === 0) return NextResponse.json({ error: "No players to add." }, { status: 400 });
-  if (rows.some((r) => missingCheerSizeLabels(order.items ?? ["jersey"], r.sizes).length)) {
-    return NextResponse.json({ error: "Every cheer uniform needs both a top size and skirt size." }, { status: 400 });
+  const body = await req.json().catch(() => null);
+  const rows: IncomingRow[] = body?.rows;
+  if (!Array.isArray(rows) || !rows.length || rows.length > 200) {
+    return NextResponse.json({ error: "Add 1 to 200 rows at a time." }, { status: 400 });
   }
-
-  let added = 0;
-  for (const r of rows) {
-    try {
-      await addRosterRow(
-        order.id,
-        {
-          playerName: String(r.name ?? "").trim().slice(0, 60),
-          playerNumber: String(r.number ?? "").trim().slice(0, 4),
-          sizes: Object.fromEntries(
-            Object.entries(r.sizes ?? {})
-              .filter(([, v]) => String(v ?? "").trim())
-              .slice(0, 10)
-              .map(([k, v]) => [String(k).slice(0, 64), String(v).trim().slice(0, 30)]),
-          ),
-          notes: String(r.notes ?? "").trim().slice(0, 200) || undefined,
-          design: String(r.design ?? "").trim().slice(0, 60) || undefined,
-        },
-        "coach",
-      );
-      added++;
-    } catch (e) {
-      console.error("import row failed:", e);
+  const items = order.items ?? ["jersey"];
+  const designs = (await getLinkedDesignPreview(order.designRequestId))?.designs ?? [];
+  const needsDesign = approvedDesignsNeedPlayerChoice(designs, items);
+  const batch: RosterInput[] = [];
+  for (const [index, row] of rows.entries()) {
+    const invalid = (message: string) => NextResponse.json({ error: `Row ${index + 1} — ${message}` }, { status: 400 });
+    if (!row?.sizes) return invalid("Choose a size.");
+    const issue = rosterRowIssue({ sizes:row.sizes, design:row.design }, items, order.sport, designs);
+    if (issue) return invalid(issue);
+    const sizes = Object.fromEntries(Object.entries(row.sizes).filter(([, value]) => value));
+    const playerName = String(row.name ?? "").trim();
+    const playerNumber = String(row.number ?? "").trim();
+    const notes = String(row.notes ?? "").trim();
+    if (playerName.length > 60 || playerNumber.length > 4 || notes.length > 200) {
+      return invalid("Use up to 60 characters for a name, 4 for a number and 200 for notes.");
     }
+    batch.push({ playerName, playerNumber, sizes, notes: notes || undefined,
+      design: needsDesign ? row.design : designs.length === 1 ? designs[0].label : undefined });
   }
+  const added = await importCoachRoster(order.id, batch);
+  if (!added) return NextResponse.json({ error: "Your order is locked. Refresh to see the current status." }, { status: 409 });
   return NextResponse.json({ ok: true, added });
 }

@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
-import { dbEnabled, getDb } from "@/db";
-import { designRequests } from "@/db/schema";
-import { getByManageToken } from "@/lib/design-requests";
+import { dbEnabled } from "@/db";
+import { getByManageToken, saveDesignMetadata } from "@/lib/design-requests";
 
 export const runtime = "nodejs";
 
@@ -23,12 +21,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   const label = typeof body?.label === "string" ? body.label.trim().slice(0, 60) : "";
   const sku = typeof body?.sku === "string" ? body.sku.trim().slice(0, 40) : "";
 
-  const db = getDb();
   const proofLabels = { ...(request.proofLabels ?? {}) };
   const designSkus = { ...(request.designSkus ?? {}) };
   if (label) proofLabels[url] = label; else delete proofLabels[url];
   if (sku) designSkus[url] = sku; else delete designSkus[url];
-  await db.update(designRequests).set({ proofLabels, designSkus, updatedAt: new Date() }).where(eq(designRequests.id, request.id));
+  if (!await saveDesignMetadata(request, proofLabels, designSkus)) {
+    return NextResponse.json({ error: "The design has changed, is in use on a roster, or is locked. Refresh and verify the order before renaming it." }, { status: 409 });
+  }
 
   return NextResponse.json({ ok: true, label: label || null, sku: sku || null });
 }

@@ -1,3 +1,4 @@
+import { approvedDesignOptions } from "./approved-design-options";
 import { getDesignRevisionLimit } from "./design-revision-limits";
 import { resolveNamePlacement } from "./name-placement";
 import { isInHouseItem, isOutsourcedItem, itemKeyForSizeField, itemLabel, JERSEY_MATERIALS } from "./order-items";
@@ -141,11 +142,22 @@ function proofState(input: DiscordProjectSummaryInput) {
   // The approved AI appearance remains an intake image too. Only explicit
   // selection in the current review set overrides that inspiration label.
   const current = [...new Set((design.proofReviewUrls?.length ? design.proofReviewUrls : design.proofImages ?? []).filter((url) => !superseded.has(url) && (!inspiration.has(url) || (selected.has(url) && currentReview.has(url))) && webUrl(url)))];
-  const approved = current.filter((url) => selected.has(url));
+  const approved = [...selected].filter((url) => current.includes(url));
   const review = current.filter((url) => !selected.has(url));
   const conflicts = [...selected].filter((url) => !current.includes(url)).length;
   const timestamp = stamp(design.approvedAt);
-  return { approved, review, conflicts, timestamp, finalApproved: Boolean(timestamp && approved.length && review.length === 0 && !conflicts && ["approved", "ordered"].includes(design.status)) };
+  // An unchosen alternative may stay selectable. Only distinguish it from a
+  // pending revision with exact artwork and timestamp evidence on a submitted order.
+  const confirmed = input.order?.specSnapshot?.designs;
+  const options = approvedDesignOptions(approved, design.proofLabels);
+  const approvedAt = new Date(design.approvedAt ?? "").getTime();
+  const confirmedAt = new Date(input.order?.specConfirmedAt ?? "").getTime();
+  const submittedAt = new Date(input.order?.submittedAt ?? "").getTime();
+  const confirmedSelection = design.status === "ordered" && submittedAt >= confirmedAt && confirmedAt >= approvedAt
+    && (design.proofSentAt == null || new Date(design.proofSentAt).getTime() <= approvedAt)
+    && Array.isArray(confirmed) && confirmed.length === options.length
+    && options.every(({ image, label }, i) => confirmed[i]?.image === image && confirmed[i]?.label === label);
+  return { approved, review, conflicts, timestamp, finalApproved: Boolean(timestamp && approved.length && (!review.length || confirmedSelection) && !conflicts && ["approved", "ordered"].includes(design.status)) };
 }
 
 function serviceTier(order: DiscordSummaryOrder): "standard" | "rush" | "priority" {
@@ -295,12 +307,13 @@ export function buildDiscordProjectSummary(input: DiscordProjectSummaryInput): D
   const footer = { text: "Current saved records · event history remains below · staff review required for production release" };
   const textSize = () => title.length + description.length + footer.text.length + fields.reduce((sum, field) => sum + field.name.length + field.value.length, 0);
   const proofFields: EmbedField[] = [];
+  const approvedLabels = new Map(approvedDesignOptions(proofs.approved, design?.proofLabels).map(({ image, label }) => [image, label]));
   const proofGroup = (name: string, urls: string[]) => {
     if (!urls.length) return;
     let block = "";
     let part = 1;
     for (const url of urls) {
-      const line = `${label(design?.proofLabels?.[url], 70) || `Proof ${urls.indexOf(url) + 1}`}\n<${url}>`;
+      const line = `${label(approvedLabels.get(url) ?? design?.proofLabels?.[url], 70) || `Proof ${urls.indexOf(url) + 1}`}\n<${url}>`;
       if (line.length > 1024) { proofFields.push({ name, value: "OVERFLOW" }); return; }
       if (block && block.length + line.length + 2 > 1024) { proofFields.push({ name: `${name}${part > 1 ? ` (${part})` : ""}`, value: block }); part++; block = ""; }
       block += `${block ? "\n\n" : ""}${line}`;

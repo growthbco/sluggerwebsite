@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AdminPageHeader } from "@/components/admin-page-header";
 import { redirect } from "next/navigation";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
-import { designRequests, teamOrders, teamOrderAddons } from "@/db/schema";
+import { crmCosts, customers, designRequests, teamOrders, teamOrderAddons } from "@/db/schema";
 import { getAdminSession, adminEnabled } from "@/lib/admin-auth";
 import { getRoster } from "@/lib/team-orders";
-import { computeTeamOrderQuote, estimateOrderWeightOz, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
+import { reviewTeamPricing } from "@/lib/team-order-profit";
+import { computeTeamOrderPricing, estimateOrderWeightOz, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
 import { getTeamOrderPaymentSummary } from "@/lib/team-order-payment-state";
 import { sizeBreakdown, ITEM_TYPES } from "@/lib/order-items";
 import { shippingCentsFor } from "@/lib/team-stores";
@@ -98,7 +99,7 @@ function fmtRequestedDate(d: Date | null) {
     : "-";
 }
 
-export default async function AdminTeamOrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; sort?: string }> }) {
+export default async function AdminTeamOrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; sort?: string; review?: string }> }) {
   if (!adminEnabled()) {
     return <div className="mx-auto max-w-lg px-4 py-24 text-center text-muted">Set ADMIN_PASSWORD to enable the dashboard.</div>;
   }
@@ -109,13 +110,15 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
   }
 
   const db = getDb();
-  const { status: initialStatus, sort } = await searchParams;
+  const { status: initialStatus, sort, review } = await searchParams;
 
   const [designs, torders, paidAddons] = await Promise.all([
     db
       .select({
         id: designRequests.id,
         reference: designRequests.reference,
+        productTypes: designRequests.productTypes,
+        jerseyStyle: designRequests.jerseyStyle,
         teamName: designRequests.teamName,
         approvedAt: designRequests.approvedAt,
         neededBy: designRequests.neededBy,
@@ -138,6 +141,16 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
         smsOptInAt: teamOrders.smsOptInAt,
         manageToken: teamOrders.manageToken,
         jerseyStyle: teamOrders.jerseyStyle,
+        jerseyMaterial: teamOrders.jerseyMaterial,
+        items: teamOrders.items,
+        sport: teamOrders.sport,
+        whiteLabel: teamOrders.whiteLabel,
+        priorityFeeCents: teamOrders.priorityFeeCents,
+        rushFeeOverrideCents: teamOrders.rushFeeOverrideCents,
+        designerCostCents: teamOrders.designerCostCents,
+        production: crmCosts.production,
+        bankedCredit: customers.referralCreditCents,
+        specSnapshot: teamOrders.specSnapshot,
         rushShipping: teamOrders.rushShipping,
         approvedDesignUrl: teamOrders.approvedDesignUrl,
         timelineStartAt: teamOrders.timelineStartAt,
@@ -179,6 +192,8 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
         updatedAt: teamOrders.updatedAt,
       })
       .from(teamOrders)
+      .leftJoin(customers, eq(customers.email, sql`lower(trim(${teamOrders.contactEmail}))`))
+      .leftJoin(crmCosts, and(eq(crmCosts.kind, "team"), eq(crmCosts.recordId, teamOrders.id)))
       .orderBy(desc(teamOrders.updatedAt)),
     db
       .select({
@@ -337,6 +352,7 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
   // the number upfront, and count in-house pieces (hats we embroider in
   // Ocala) so they stay visible until shipped - the factory shipment won't
   // contain them. Roster fetches are per-order but the list is small.
+  const pricingIssues = new Map<string, string>();
   const orderEstimates = new Map<string, number>();
   // Shipping estimate (formula: carrier cost from roster weight + margin).
   // The real number comes from a live rate when the balance invoice is sent;
@@ -366,7 +382,17 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
         });
       }
       if (!(o.status === "paid" || o.invoicePaidAt)) {
-        orderEstimates.set(o.id, computeTeamOrderQuote(o, roster).totalCents);
+        const pricing = computeTeamOrderPricing(o, roster);
+        orderEstimates.set(o.id, pricing.quote.totalCents);
+        if (o.status !== "shipped" && !o.shippedAt) {
+          const check = reviewTeamPricing(o, pricing, { production: o.production, bankedCredit: o.bankedCredit, locked: !!o.depositPaidAt,
+            request: o.designRequestId ? designsById.get(o.designRequestId) : null });
+          if (check.warnings.length) {
+            const paused = check.holds.length && o.status === "submitted" && !o.invoiceUrl && !o.depositPaidAt;
+            pricingIssues.set(o.id, paused ? "Invoice paused" : check.listGapCents
+              ? money(check.listGapCents) + " below list" : "Check pricing");
+          }
+        }
         const weightOz = estimateOrderWeightOz(roster);
         if (weightOz > 0) shipEstimates.set(o.id, shippingCentsFor(weightOz));
       }
@@ -402,6 +428,12 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-10">
       <AdminPageHeader eyebrow="Operations" title={`Team Orders (${activeOrders.length})`}>
+        {(pricingIssues.size > 0 || review === "pricing") && <Link
+          href={review === "pricing" ? "/admin/team-orders" : "/admin/team-orders?review=pricing"}
+          className="border border-amber-500/50 px-4 py-2 text-sm display">
+          {review === "pricing" ? "Show all orders" : "Review pricing · " + pricingIssues.size}
+        </Link>}
+        <Link href="/admin/pipeline" className="border border-line px-4 py-2 text-sm display">Pipeline board</Link>
         <Link href="/admin/team-order/new" className="clip-slant bg-brand px-4 py-2 display text-sm text-on-brand hover:bg-brand-dark">
           Enter manual order
         </Link>
@@ -440,7 +472,7 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
               </tr>
             </thead>
             <tbody className="divide-y divide-[color:var(--line)]">
-              {activeOrders.map((o) => {
+              {activeOrders.filter(o => review !== "pricing" || pricingIssues.has(o.id)).map((o) => {
                 const estimate = o.quotedTotalCents ?? orderEstimates.get(o.id);
                 const deposit = o.depositCents ?? (estimate ? Math.round(estimate / 2) : 0);
                 const payment = getTeamOrderPaymentSummary({ ...o, totalCents: estimate ?? null, depositCents: deposit });
@@ -510,6 +542,10 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
                           {estimate ? money(estimate) : "-"}
                           {estimate && !o.quotedTotalCents ? <span className="text-xs text-muted"> est.</span> : null}
                         </span>
+                        {pricingIssues.has(o.id) && <Link href={`/admin/team-order/${o.id}#profit`}
+                          className="rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-xs text-foreground hover:underline">
+                          {pricingIssues.get(o.id)}
+                        </Link>}
                         {/* Quote drift: roster changed after the quote locked. */}
                         {!paid && !fulfilled && o.quotedTotalCents && orderEstimates.has(o.id) && orderEstimates.get(o.id) !== o.quotedTotalCents ? (
                           <Link

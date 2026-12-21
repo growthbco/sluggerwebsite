@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useMemo, useState, type ChangeEvent } from "react";
 import type { BillableOrder } from "@/lib/designer-invoices";
+import { DESIGNER_INVOICE_LINE_LIMIT, INVOICE_LIMIT_MESSAGE } from "@/lib/designer-invoice-limits";
 
 type Line = {
   team: string;
@@ -88,6 +89,7 @@ export function DesignerInvoiceForm({
 }) {
   const [designerName, setDesignerName] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
+  const overLimit = lines.length > DESIGNER_INVOICE_LINE_LIMIT;
   const [duty, setDuty] = useState("");
   const [notes, setNotes] = useState("");
   const [vendorRef, setVendorRef] = useState("");
@@ -218,11 +220,11 @@ export function DesignerInvoiceForm({
       garment: l.garment,
       // Reopening a flagged linked line restores Slugger's saved quantity/rate
       // so the vendor can fix it with one save instead of retyping figures.
-      qty: String(l.ourQty ?? l.qty),
-      unit: ((l.ourUnitCents ?? l.unitCents) / 100).toFixed(2),
+      qty: l.chargeType === "rush_shipping" ? "1" : String(l.ourQty ?? l.qty),
+      unit: ((l.chargeType === "rush_shipping" ? l.unitCents : l.ourUnitCents ?? l.unitCents) / 100).toFixed(2),
       teamOrderId: l.teamOrderId,
       ourQty: l.ourQty,
-      expectedUnitCents: l.ourUnitCents,
+      expectedUnitCents: l.chargeType === "rush_shipping" ? undefined : l.ourUnitCents,
       chargeType: l.chargeType ?? "garment",
     })));
     setDuty(inv.dutyCents ? (inv.dutyCents / 100).toFixed(2) : "");
@@ -269,6 +271,7 @@ export function DesignerInvoiceForm({
   }
 
   async function submit() {
+    if (overLimit || submitting || uploading) return;
     setError(null);
     const clean = lines.filter((l) => l.team || l.garment || num(l.qty) || num(l.unit));
     if (!clean.length) {
@@ -332,7 +335,7 @@ export function DesignerInvoiceForm({
             notified{done.edited ? " of the change" : " and will review the charges for payment"}. You can close this page.
           </p>
           <button
-            onClick={() => { setDone(null); reset(); }}
+            onClick={() => window.location.reload()}
             className="mt-8 border border-line clip-slant px-6 py-3 text-sm text-foreground hover:border-brand transition-colors"
           >
             Submit another
@@ -641,11 +644,12 @@ export function DesignerInvoiceForm({
               <p className="text-[11px] text-muted pt-0.5">What Slugger owes you for this invoice.</p>
             </div>
 
+            {overLimit && <p role="alert" className="text-[#e5533c] text-sm mt-3">{INVOICE_LIMIT_MESSAGE}</p>}
             {error && <p className="text-[#e5533c] text-sm mt-3">{error}</p>}
 
             <button
               onClick={submit}
-              disabled={submitting || lines.length === 0}
+              disabled={overLimit || uploading || submitting || lines.length === 0}
               className="mt-4 w-full bg-brand text-on-brand display text-base py-3 clip-slant hover:bg-brand-dark transition-colors disabled:opacity-50"
             >
               {submitting ? "Saving…" : editingId ? "Save changes" : "Submit invoice"}
@@ -658,12 +662,12 @@ export function DesignerInvoiceForm({
       {lines.length > 0 && (
         <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-line bg-ink/95 backdrop-blur px-4 py-3 flex items-center justify-between gap-3">
           <div>
-            <div className="text-[11px] text-muted">{lines.length} line{lines.length === 1 ? "" : "s"} · you&apos;re billing</div>
+            <div className="text-[11px] text-muted">{overLimit ? `Split invoice · ${lines.length}/${DESIGNER_INVOICE_LINE_LIMIT} lines` : `${lines.length} line${lines.length === 1 ? "" : "s"} · you're billing`}</div>
             <div className="display text-xl text-brand tabular-nums leading-none">{dollars(total)}</div>
           </div>
           <button
             onClick={submit}
-            disabled={submitting}
+            disabled={overLimit || uploading || submitting}
             className="bg-brand text-on-brand display px-6 py-3 clip-slant hover:bg-brand-dark transition-colors disabled:opacity-50"
           >
             {submitting ? "Saving…" : editingId ? "Save" : "Submit"}

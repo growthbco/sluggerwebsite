@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { dbEnabled } from "@/db";
-import { customerRosterLockMessage, getBySelfEntryToken, addRosterRow } from "@/lib/team-orders";
-import { missingCheerSizeLabels } from "@/lib/order-items";
+import { customerRosterLockMessage, getBySelfEntryToken, getLinkedDesignPreview, importCoachRoster } from "@/lib/team-orders";
+import { rosterRowIssue } from "@/lib/roster-validation";
+import { approvedDesignsNeedPlayerChoice } from "@/lib/order-items";
 
 export const runtime = "nodejs";
 
@@ -26,34 +27,27 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   } catch {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
-  // Name is optional - plenty of orders are plain gear with no
-  // personalization. A size is the only hard requirement.
-  const hasSize = body.sizes && Object.values(body.sizes).some(Boolean);
-  if (!hasSize) {
-    return NextResponse.json({ error: "Pick at least one size." }, { status: 400 });
+  const items = order.items ?? ["jersey"];
+  const options = (await getLinkedDesignPreview(order.designRequestId))?.designs ?? [];
+  const selections = Array.isArray(body?.designs) ? [...new Set(body.designs)] : [];
+  if (selections.some(value => !options.some(o => o.label === value))) {
+    return NextResponse.json({ error: "Designs changed. Refresh and choose an approved design." }, { status: 409 });
   }
-  if (missingCheerSizeLabels(order.items ?? ["jersey"], body.sizes).length) {
-    return NextResponse.json({ error: "Choose both a cheer top size and skirt size." }, { status: 400 });
-  }
+  const choice = approvedDesignsNeedPlayerChoice(options, items);
+  const issue = rosterRowIssue({ sizes: body?.sizes, design: selections[0] }, items, order.sport, options);
+  if (issue) return NextResponse.json({ error: issue }, { status: 400 });
 
-  // One jersey per selected design (same name/number/size). No design picked
-  // (single-design team) => one row with no design.
-  const designs = Array.isArray(body.designs) ? body.designs.filter((d) => typeof d === "string" && d.trim()).slice(0, 10) : [];
-  const picks = designs.length ? designs : [undefined];
-
+  // One atomic write, so a closed roster never gets just part of a player's kit.
+  const picks = choice ? selections : [options.length === 1 ? options[0].label : undefined];
+  const sizes = Object.fromEntries(Object.entries(body.sizes ?? {}).filter(([, value]) => value));
   try {
-    for (const design of picks) {
-      await addRosterRow(order.id, {
-        playerName: body.playerName,
-        playerNumber: body.playerNumber,
-        sizes: body.sizes,
-        notes: body.notes,
-        design,
-      });
-    }
+    const added = await importCoachRoster(order.id, picks.map(design => ({
+      playerName: body.playerName, playerNumber: body.playerNumber, sizes, notes: body.notes, design,
+    })), "self");
+    if (!added) return NextResponse.json({ error: "This roster has closed." }, { status: 409 });
     return NextResponse.json({ ok: true });
   } catch (e) {
-    console.error("addRosterRow failed:", e);
+    console.error("Self entry failed:", e);
     return NextResponse.json({ error: "Could not save your entry" }, { status: 500 });
   }
 }

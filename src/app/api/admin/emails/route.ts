@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
+import { loadAssignments, forThreads } from "@/lib/inbox-assignments";
 import { requireApiRole } from "@/lib/admin-auth";
 import { designRequests } from "@/db/schema";
 import { designNeedsAction, getById, type DesignMessage } from "@/lib/design-requests";
@@ -45,7 +46,7 @@ export async function GET(req: Request) {
   }
 
   // ── Listing: every design with a thread, most-recent message first ─────
-  const rows = await db
+  const query = db
     .select({
       id: designRequests.id,
       reference: designRequests.reference,
@@ -60,6 +61,7 @@ export async function GET(req: Request) {
     .from(designRequests)
     .where(sql`coalesce(jsonb_array_length(${designRequests.messages}), 0) > 0`);
 
+  const [rows, board] = await Promise.all([query, loadAssignments("email", gate.session)]);
   const threads = rows
     .map((r) => {
       const lm = r.lastMessage;
@@ -87,5 +89,5 @@ export async function GET(req: Request) {
     .filter((t) => t.lastAt)
     .sort((a, b) => new Date(b.lastAt!).getTime() - new Date(a.lastAt!).getTime());
 
-  return NextResponse.json({ threads });
+  return NextResponse.json({ threads, assignments: forThreads(board, threads.map(row => row.id)) });
 }

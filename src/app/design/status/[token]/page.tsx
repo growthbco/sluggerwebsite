@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { dbEnabled } from "@/db";
-import { getByStatusToken } from "@/lib/design-requests";
+import { getByStatusToken, customerProofs } from "@/lib/design-requests";
 import { getDesignRevisionLimit } from "@/lib/design-revision-limits";
-import { getByDesignRequestId } from "@/lib/team-orders";
+import { RosterDraft, StageRoster } from "@/components/roster-import";
+import { getByDesignRequestId, itemsForDesignRequest, customerRosterLockMessage } from "@/lib/team-orders";
 import { DesignStatusPanel } from "@/components/design-status-panel";
 import { DesignMessages } from "@/components/design-messages";
 import { TeamOrderManageSection } from "@/components/team-order-manage-section";
@@ -28,23 +29,31 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
   const request = await getByStatusToken(token);
   if (!request) return <Centered title="Link not found">This link is invalid or has expired.</Centered>;
 
-  const reviewProofs = request.proofReviewUrls?.length ? request.proofReviewUrls : request.proofImages ?? [];
+  const { current: reviewProofs, history } = customerProofs(request);
   const approvedProofs = request.approvedDesignUrls?.length
     ? request.approvedDesignUrls
     : request.approvedDesignUrl
       ? [request.approvedDesignUrl]
       : [];
-  // Customer approval is restricted to the current batch by its API. Staff may
-  // deliberately approve a known older proof, so persisted approval is the
-  // source of truth here rather than re-checking current-review membership.
-  const isApproved = (request.status === "approved" || request.status === "ordered") && approvedProofs.length > 0;
+  // A new optional proof reopens review, not the previously approved artwork.
+  // Keep the roster, payment and shipment on the same link during that review.
+  const isApproved = approvedProofs.length > 0 &&
+    ["approved", "ordered", "proof_sent", "changes_requested"].includes(request.status);
   // The order this design turned into (auto-provisioned on approval). Drives the
   // roster / deposit / tracking stages of the hub.
-  const order = isApproved ? await getByDesignRequestId(request.id) : null;
+  const linked = await getByDesignRequestId(request.id);
+  // Staff can reconcile missing proof files after submission. The customer's
+  // existing invoice and shipment must remain accessible in the meantime.
+  const closedOrder = linked && request.status !== "cancelled" && linked.status !== "cancelled" &&
+    (!["draft", "collecting"].includes(linked.status) || linked.depositPaidAt || linked.invoicePaidAt);
+  const order = linked?.status !== "cancelled" && (isApproved || closedOrder) ? linked : null;
+  const canApprove = !["cancelled", "ordered"].includes(request.status)
+    && (!linked || (!customerRosterLockMessage(linked) && ["draft", "collecting"].includes(linked.status)));
+  const extraOptions = isApproved && canApprove && reviewProofs.some(url => !approvedProofs.includes(url));
   const rushOrder = Boolean(order?.rushShipping ?? request.rush);
 
   // Lifecycle flags off the team order.
-  const submitted = order ? !["draft", "collecting"].includes(order.status) : false;
+  const submitted = Boolean(closedOrder);
   const depositDone = Boolean(order?.depositPaidAt || order?.invoicePaidAt) || ["in_production", "shipped"].includes(order?.status ?? "");
   const shipped = order?.status === "shipped" || Boolean(order?.shippedAt);
   const inProduction = order?.status === "in_production";
@@ -68,14 +77,16 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
       ? "Free design - welcome back, the mockup is on us"
       : "Free design - the mockup is on us";
 
-  const nextStep = !isApproved
+  const nextStep = !isApproved && !submitted
     ? request.proofImages?.length
-      ? { title: "Review your proof", body: "Approve the design or request changes.", href: "#design", action: "Review design ↓" }
+      ? { title: "Review your designs", body: "Choose one or more proofs. You can also load your roster before approval.", href: "#design", action: "Review design ↓" }
       : { title: "Your proof is being created", body: "We’ll email you when it’s ready to review.", href: null, action: null }
     : !order
       ? { title: "Your order page is being prepared", body: "Refresh in a moment to continue to roster and pricing.", href: null, action: null }
       : !submitted
-      ? { title: "Finish your roster and review the price", body: "Add every athlete’s size, confirm the total, then submit.", href: "#roster", action: "Continue to roster ↓" }
+      ? { title: "Finish your roster and review the price",
+          body: extraOptions ? "You can add more designs below or continue with the artwork you already approved." : "Add every athlete’s size, confirm the total, then submit.",
+          href: "#roster", action: "Continue to roster ↓" }
       : !depositDone
         ? order.invoiceUrl
           ? rushOrder
@@ -136,18 +147,23 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
         </div>
       )}
 
+      <RosterDraft key={token}>
+      {!isApproved && canApprove && <StageRoster itemKeys={linked?.items ?? itemsForDesignRequest(request)} sport={linked?.sport ?? request.sport} />}
       <section id="design" className="scroll-mt-6">
         <DesignStatusPanel
+          key={JSON.stringify([request.status, approvedProofs, reviewProofs])}
+          canApprove={canApprove}
           token={token}
           teamName={request.teamName}
           productTypes={request.productTypes ?? []}
           status={request.status}
           proofImages={reviewProofs}
-          supersededProofImages={(request.supersededProofUrls ?? []).filter((url) => !reviewProofs.includes(url))}
+          supersededProofImages={history}
           proofLabels={request.proofLabels ?? {}}
           initialApprovedUrl={request.approvedDesignUrl}
           approvedUrls={approvedProofs}
           teamOrderUrl="#roster"
+          rosterAvailable={Boolean(order) && !submitted}
           revisionsUsed={request.revisionsUsed ?? 0}
           maxRevisions={getDesignRevisionLimit(request.maxRevisions)}
           whiteLabel={request.whiteLabel}
@@ -156,17 +172,18 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
       </section>
 
       {/* STAGE 2 - Roster & sizes, on the same link once the design is approved. */}
-      {isApproved && order && (
+      {order && (
         <section id="roster" className="pt-6 border-t border-line space-y-6 scroll-mt-6">
           <h2 className="display text-2xl text-foreground">Your roster &amp; sizes</h2>
           <TeamOrderManageSection order={order} />
         </section>
       )}
+      </RosterDraft>
 
       {/* STAGE 3 - Payment. Visible the moment a starting invoice exists (even
           before the coach formally submits the roster), so the pay link never
           dies into email. Rush requires full payment; Standard allows deposit. */}
-      {isApproved && order && depositReady && (
+      {order && depositReady && (
         <section id="deposit" className="pt-6 border-t border-line scroll-mt-6">
           <h2 className="display text-2xl text-foreground">{rushOrder ? "Payment" : "Deposit"}</h2>
           {depositDone ? (
@@ -190,7 +207,7 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
       )}
 
       {/* STAGE 4 - Track. */}
-      {isApproved && order && (shipped || inProduction) && (
+      {order && (shipped || inProduction) && (
         <section id="shipment" className="pt-6 border-t border-line scroll-mt-6">
           <h2 className="display text-2xl text-foreground">{shipped ? "Shipment" : "Production"}</h2>
           {shipped ? (

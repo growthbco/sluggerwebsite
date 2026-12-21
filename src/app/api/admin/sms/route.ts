@@ -1,7 +1,9 @@
+import { z } from "zod";
 import { NextResponse } from "next/server";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
 import { smsMessages, smsContacts } from "@/db/schema";
+import { loadAssignments, forThreads } from "@/lib/inbox-assignments";
 import { requireApiRole } from "@/lib/admin-auth";
 import { sendSms, toE164 } from "@/lib/sms";
 import { customerContext, namesByPhone } from "@/lib/sms-crm";
@@ -27,35 +29,57 @@ export async function GET(req: Request) {
   }
 
   if (phone) {
+    // Load the most recent page so a long-running conversation keeps updating.
+    const before = url.searchParams.get("before");
+    if (before && !z.string().uuid().safeParse(before).success) {
+      return NextResponse.json({error:"Invalid message cursor"}, {status:400});
+    }
     const messages = await db
       .select()
       .from(smsMessages)
-      .where(eq(smsMessages.phone, phone))
-      .orderBy(smsMessages.createdAt)
-      .limit(500);
-    return NextResponse.json({ messages });
+      .where(and(eq(smsMessages.phone, phone), before ? sql`
+        (${smsMessages.createdAt}, ${smsMessages.id}) < (
+          select created_at, id from ${smsMessages} where id = ${before} and phone = ${phone}
+        )` : undefined))
+      .orderBy(desc(smsMessages.createdAt), desc(smsMessages.id))
+      .limit(501);
+    return NextResponse.json({ messages:messages.slice(0,500).reverse(), more:messages.length > 500 });
   }
 
   // Latest + latest-inbound per phone (inbound timestamp drives unread).
-  const rows = await db
+  const summary = () => db
     .select({
       phone: smsMessages.phone,
       lastAt: sql<string>`max(${smsMessages.createdAt})`,
       lastInAt: sql<string | null>`max(${smsMessages.createdAt}) filter (where ${smsMessages.direction} = 'in')`,
       count: sql<number>`count(*)`,
     })
-    .from(smsMessages)
-    .groupBy(smsMessages.phone)
-    .orderBy(desc(sql`max(${smsMessages.createdAt})`))
-    .limit(150);
+    .from(smsMessages);
+  const [rows, board] = await Promise.all([
+    summary().groupBy(smsMessages.phone)
+      .orderBy(desc(sql`max(${smsMessages.createdAt})`)).limit(150),
+    loadAssignments("sms", gate.session),
+  ]);
+  // Keep older assigned or scheduled threads visible in Mine and Due even
+  // when there have been 150 more recent conversations.
+  if ("byThread" in board) {
+    const recent = new Set(rows.map(row => row.phone));
+    const older = Object.entries(board.byThread)
+      .filter(([phone, item]) => !recent.has(phone) && (item.assignee || item.due))
+      .map(([phone]) => phone);
+    if (older.length) rows.push(...await summary()
+      .where(inArray(smsMessages.phone, older))
+      .groupBy(smsMessages.phone)
+      .orderBy(desc(sql`max(${smsMessages.createdAt})`)));
+  }
   // Only the preview fields (not media/provider metadata) for the last-message
   // snippet, and only the contact-state columns - this list route is polled
   // often, so trimming the row width matters.
   const latest = await db
-    .select({ phone: smsMessages.phone, body: smsMessages.body, direction: smsMessages.direction, channel: smsMessages.channel })
+    .selectDistinctOn([smsMessages.phone], { phone: smsMessages.phone, body: smsMessages.body, direction: smsMessages.direction, channel: smsMessages.channel })
     .from(smsMessages)
-    .orderBy(desc(smsMessages.createdAt))
-    .limit(400);
+    .where(inArray(smsMessages.phone, rows.map(row => row.phone)))
+    .orderBy(smsMessages.phone, desc(smsMessages.createdAt), desc(smsMessages.id));
   const lastBody = new Map<string, { body: string; direction: string; channel: string }>();
   for (const m of latest) if (!lastBody.has(m.phone)) lastBody.set(m.phone, { body: m.body, direction: m.direction, channel: m.channel });
   const [names, contacts] = await Promise.all([
@@ -78,7 +102,7 @@ export async function GET(req: Request) {
       unread: Boolean(r.lastInAt && (!c?.lastReadAt || new Date(r.lastInAt) > c.lastReadAt)),
     };
   });
-  return NextResponse.json({ conversations });
+  return NextResponse.json({ conversations, assignments: forThreads(board, rows.map(row => row.phone)) });
 }
 
 // PUT {phone, name?, star?, archive?, markRead?} -> contact + conversation state.

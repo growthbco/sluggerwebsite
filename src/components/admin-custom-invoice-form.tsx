@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 
 import { STANDARD_INVOICE_TERMS } from "@/lib/invoice-terms";
+import { customInvoiceCredit, customInvoiceRows, parseVendorCost, reviewCustomInvoice } from "@/lib/custom-invoice-review";
 
-type Line = { name: string; description: string; quantity: string; price: string };
+type Line = { name: string; description: string; quantity: string; price: string; cost: string };
 type CustomerHit = { name: string; email: string; phone: string | null; creditCents: number; zip: string | null; cityState: string | null };
 type LibraryItem = { id: string; name: string; description: string | null; aliases: string | null; unitPriceCents: number; weightOz: number };
 
@@ -29,7 +30,7 @@ function itemMatchScore(item: LibraryItem, query: string): number | null {
   return 2;
 }
 
-const emptyLine = (): Line => ({ name: "", description: "", quantity: "1", price: "" });
+const emptyLine = (): Line => ({ name: "", description: "", quantity: "1", price: "", cost: "" });
 const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 /** Free-form invoice builder: items, prices, notes/terms, one send button.
@@ -61,10 +62,7 @@ export function AdminCustomInvoiceForm() {
   const [shipOn, setShipOn] = useState(false);
   const [shipZip, setShipZip] = useState("");
   const [weightOverride, setWeightOverride] = useState("");
-  const [shipCents, setShipCents] = useState<number | null>(null);
-  const [shipCarrier, setShipCarrier] = useState<string | null>(null);
-  const [shipError, setShipError] = useState<string | null>(null);
-  const quoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [shipQuote, setShipQuote] = useState<{ zip: string; weightOz: number; cents?: number; carrier?: string; error?: string } | null>(null);
   const [busy, setBusy] = useState<"" | "sending" | `ai-${number}` | "ai-terms">("");
   const [error, setError] = useState("");
   const [done, setDone] = useState<{ reference: string; totalCents: number; payUrl: string; emailed: boolean } | null>(null);
@@ -117,24 +115,23 @@ export function AdminCustomInvoiceForm() {
   function pickItem(i: number, it: LibraryItem) {
     setLines((ls) =>
       ls.map((l, idx) =>
-        idx === i ? { ...l, name: it.name, description: it.description ?? "", price: (it.unitPriceCents / 100).toFixed(2) } : l,
+        idx === i ? { ...l, name: it.name, description: it.description ?? "", price: (it.unitPriceCents / 100).toFixed(2), cost: "" } : l,
       ),
     );
     setItemDropdown(null);
   }
 
-  const parsedLines = lines
-    .map((l) => ({
-      name: l.name.trim(),
-      description: l.description.trim() || undefined,
-      quantity: Math.max(1, Math.round(Number(l.quantity) || 1)),
-      unitPriceCents: Math.round((parseFloat(l.price) || 0) * 100),
-    }))
-    .filter((l) => l.name && l.unitPriceCents > 0);
+  // Cost stays in browser state, outside every API payload including AI drafts.
+  const invoiceRows = customInvoiceRows(lines.map((l) => ({
+    name: l.name,
+    description: l.description,
+    quantity: Number(l.quantity),
+    unitPriceCents: (parseFloat(l.price) || 0) * 100,
+  })));
+  const parsedLines = invoiceRows.map(({ line }) => line);
   const subtotal = parsedLines.reduce((s, l) => s + l.unitPriceCents * l.quantity, 0);
-  // Mirrors the server: banked referral credit auto-applies, capped so at
-  // least $1 is charged, and shrinks the tax base too.
-  const credit = picked && picked.creditCents > 0 ? Math.max(0, Math.min(picked.creditCents, subtotal - 100)) : 0;
+  const credit = customInvoiceCredit(subtotal, picked?.creditCents ?? 0);
+  const review = reviewCustomInvoice(invoiceRows, lines.map((l) => l.cost), credit);
   const tax = taxExempt ? 0 : Math.round((subtotal - credit) * 0.07);
   // Package weight: per-item weights from the library (16 oz for unknowns),
   // overridable by hand.
@@ -148,30 +145,31 @@ export function AdminCustomInvoiceForm() {
     }, 0) || 16;
   const weightOz = Math.max(1, Math.round(Number(weightOverride) || estWeightOz));
   const zipValid = /^\d{5}$/.test(shipZip.trim());
-  const ship = shipOn && shipCents != null ? shipCents : 0;
+  const currentQuote = shipOn && shipQuote?.zip === shipZip && shipQuote.weightOz === weightOz ? shipQuote : null;
+  const { cents: shipCents, carrier: shipCarrier, error: shipError } = currentQuote ?? {};
+  const ship = shipCents ?? 0;
   const total = subtotal - credit + tax + ship;
 
   // Live shipping quote whenever shipping is on and the inputs settle.
   useEffect(() => {
-    if (!shipOn || !zipValid) { setShipCents(null); setShipCarrier(null); setShipError(null); return; }
-    if (quoteTimer.current) clearTimeout(quoteTimer.current);
-    quoteTimer.current = setTimeout(async () => {
+    if (!shipOn || !zipValid) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
       try {
-        setShipError(null);
         const res = await fetch("/api/admin/ship-quote", {
           method: "POST",
+          signal: controller.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ zip: shipZip.trim(), weightOz }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error ?? "Quote failed");
-        setShipCents(data.chargedCents);
-        setShipCarrier(data.carrier ?? null);
+        setShipQuote({ zip: shipZip, weightOz, cents: data.chargedCents, carrier: data.carrier });
       } catch (e) {
-        setShipCents(null);
-        setShipError(e instanceof Error ? e.message : "Quote failed");
+        if (!controller.signal.aborted) setShipQuote({ zip: shipZip, weightOz, error: e instanceof Error ? e.message : "Quote failed" });
       }
     }, 400);
+    return () => { clearTimeout(timer); controller.abort(); };
   }, [shipOn, shipZip, weightOz, zipValid]);
 
   async function aiDraft(kind: "description" | "terms", lineIndex?: number) {
@@ -246,7 +244,7 @@ export function AdminCustomInvoiceForm() {
         </div>
         <button
           type="button"
-          onClick={() => { setDone(null); setLines([emptyLine()]); setNotes(STANDARD_INVOICE_TERMS); setCustomerName(""); setCustomerEmail(""); setPicked(null); setHits([]); setShipOn(false); setShipZip(""); setWeightOverride(""); setShipCents(null); }}
+          onClick={() => { setDone(null); setLines([emptyLine()]); setNotes(STANDARD_INVOICE_TERMS); setCustomerName(""); setCustomerEmail(""); setPicked(null); setHits([]); setShipOn(false); setShipZip(""); setWeightOverride(""); setShipQuote(null); }}
           className="mt-6 text-sm text-muted border border-line px-4 py-2 hover:border-brand/50 hover:text-foreground"
         >
           Create another invoice
@@ -314,8 +312,8 @@ export function AdminCustomInvoiceForm() {
         <div className="mt-3 space-y-4">
           {lines.map((l, i) => (
             <div key={i} className="bg-steel border border-line p-4 space-y-3">
-              <div className="grid gap-3 sm:grid-cols-[1fr_5.5rem_7rem_auto] items-end">
-                <div className="relative">
+              <div className="grid grid-cols-[4rem_1fr_1fr_auto] gap-2 sm:grid-cols-[1fr_4rem_6rem_7.5rem_auto] items-end">
+                <div className="relative col-span-full sm:col-span-1">
                   <label className="text-xs text-muted">Item name</label>
                   <input
                     className={`mt-1 ${inputCls}`}
@@ -352,12 +350,29 @@ export function AdminCustomInvoiceForm() {
                   <label className="text-xs text-muted">Price each ($)</label>
                   <input className={`mt-1 ${inputCls}`} inputMode="decimal" value={l.price} onChange={(e) => update(i, "price", e.target.value)} placeholder="40.00" />
                 </div>
+                <label className="text-xs text-muted">
+                  Cost each ($)
+                  <input
+                    className={`mt-1 text-base ${inputCls}`}
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={l.cost}
+                    aria-label={`Vendor cost per piece for item ${i + 1}, staff only`}
+                    aria-invalid={Boolean(l.cost.trim()) && parseVendorCost(l.cost) == null}
+                    onChange={(e) => update(i, "cost", e.target.value)}
+                    placeholder="Optional"
+                  />
+                </label>
                 {lines.length > 1 && (
                   <button type="button" onClick={() => setLines((ls) => ls.filter((_, idx) => idx !== i))} className="text-muted hover:text-red-400 text-sm pb-2.5" aria-label="Remove item">
                     ✕
                   </button>
                 )}
               </div>
+              {l.cost.trim() && parseVendorCost(l.cost) == null && (
+                <p className="text-xs text-amber-600 dark:text-amber-300">Use a nonnegative cost with up to two decimal places. This cost is currently unknown.</p>
+              )}
+              {Number(l.quantity) > 999 && <p className="text-sm text-foreground">Only 999 units fit on one line. Add a separate line for the rest.</p>}
               <div>
                 <div className="flex items-center justify-between">
                   <label className="text-xs text-muted">Description (optional - shown under the item)</label>
@@ -410,7 +425,7 @@ export function AdminCustomInvoiceForm() {
 
       <div className="bg-steel border border-line p-4">
         <label className="flex items-center gap-2 text-sm text-foreground cursor-pointer">
-          <input type="checkbox" checked={shipOn} onChange={(e) => setShipOn(e.target.checked)} className="accent-[#b8a36c]" />
+          <input type="checkbox" checked={shipOn} onChange={(e) => { setShipOn(e.target.checked); setShipQuote(null); }} className="accent-[#b8a36c]" />
           <span className="display">Charge shipping</span>
           <span className="text-xs text-muted">(off = local pickup / no shipping)</span>
         </label>
@@ -468,6 +483,36 @@ export function AdminCustomInvoiceForm() {
         <div className="flex justify-between mt-2 pt-2 border-t border-line display text-foreground"><span>Total</span><span>{money(total)}</span></div>
       </div>
 
+      {parsedLines.length > 0 && (
+        <section aria-label="Profit review" aria-live="polite" className="border border-line bg-steel p-4 text-sm text-foreground space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-semibold">Profit review</h2>
+            <span className="text-xs text-muted">Staff only</span>
+          </div>
+          <dl className="grid grid-cols-3 gap-2 tabular-nums">
+            <div><dt className="text-xs text-muted">Net sales</dt><dd>{money(review.netCents)}</dd></div>
+            <div><dt className="text-xs text-muted">Known costs</dt><dd>{review.missing === parsedLines.length ? "—" : money(review.knownCostCents)}</dd></div>
+            <div><dt className="text-xs text-muted">Est. margin</dt><dd>
+              {review.marginCents == null ? "—" : `${money(review.marginCents)} (${review.marginPct?.toFixed(1)}%)`}
+            </dd></div>
+          </dl>
+          {review.minimumLossCents > 0 && (
+            <p className="font-semibold">Estimated loss of {review.missing ? "at least " : ""}{money(review.minimumLossCents)} after any displayed credit.</p>
+          )}
+          {review.checks.map((check) => check.belowListCents || check.lossCents ? (
+            <p key={check.index} className="border-l-2 border-brand pl-3">
+              <strong>{check.name}</strong>
+              {check.belowListCents > 0 && check.listCents != null && <span className="block">{money(check.belowListCents)} below list across this line. List price is {money(check.listCents)} each.</span>}
+              {check.lossCents > 0 && <span className="block">This line loses {money(check.lossCents)} before any credit.</span>}
+            </p>
+          ) : null)}
+          {review.missing > 0 && (
+            <p>Missing costs on {review.missing} of {parsedLines.length} lines. Enter each cost to see the margin. Use $0 for a known zero cost.</p>
+          )}
+          <p className="text-xs text-muted">Cost per piece stays in this window. Margin excludes sales tax and separate shipping charges.{!picked && " Select an existing customer to preview referral credit."}</p>
+        </section>
+      )}
+      {lines.length > 20 && <p className="text-sm text-foreground">Only the first 20 priced items will be included in this invoice.</p>}
       {error && <p className="text-sm text-red-400">{error}</p>}
 
       <button

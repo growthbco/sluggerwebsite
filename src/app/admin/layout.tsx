@@ -1,3 +1,4 @@
+import { WorkspaceShell } from "@/components/workspace-shell";
 import type { Metadata } from "next";
 import { AdminSidebar } from "@/components/admin-sidebar";
 import { AdminDialer } from "@/components/admin-dialer";
@@ -15,13 +16,13 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const session = await getAdminSession();
   return (
-    <div className="admin-shell flex flex-col lg:flex-row min-h-screen">
+    <WorkspaceShell admin>
       <AdminSidebar role={session?.role ?? "staff"} userName={session?.name} />
       {/* Bottom clearance so the floating dialer (fixed bottom-right) never sits
           on top of a table's last row / row actions. */}
-      <div className="flex-1 min-w-0 pb-24">{children}</div>
+      <div className="crm-main flex-1 min-w-0 pb-24">{children}</div>
       {session && session.role !== "designer" && <AdminDialer />}
       {session && session.role !== "follow_up" && <AdminNotifier />}
-    </div>
+    </WorkspaceShell>
   );
 }
