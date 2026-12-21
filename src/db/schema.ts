@@ -1131,6 +1131,7 @@ export const smsContacts = pgTable("sms_contacts", {
   lastReadAt: timestamp("last_read_at", { withTimezone: true }),
   // Human follow-up state for the call queue. The actual note history lives
   // in sms_messages as internal notes so it is also visible in Conversations.
+  callOutcome: text("call_outcome"), // Last staff outcome, separate from connection status
   followUpStatus: text("follow_up_status"), // active | scheduled | needs_gary | closed | archived | do_not_call
   nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
   followUpUpdatedAt: timestamp("follow_up_updated_at", { withTimezone: true }),
@@ -1342,3 +1343,11 @@ export const inboxAssignments = pgTable("inbox_assignments", {
   updatedBy: text("updated_by").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, t => [primaryKey({columns: [t.channel, t.thread]})]).enableRLS();
+
+// Signed inbound Dial actions. Retry deliveries share the parent SID.
+export const callDialResults = pgTable("call_dial_results", {
+  sid: text("sid").primaryKey(),
+  phone: text("phone").notNull(),
+  status: text("status").notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("call_result_phone_idx").on(t.phone, t.receivedAt)]);
