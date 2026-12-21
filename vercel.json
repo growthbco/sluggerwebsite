@@ -1,8 +1,13 @@
 {
   "crons": [
     {
+      "path": "/api/cron/scheduled-sms",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/follow-ups",
       "schedule": "0 15 * * *"
     }
-  ]
+  ],
+  "buildCommand": "npm run build && node release-sms.mjs"
 }
