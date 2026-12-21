@@ -30,6 +30,7 @@ export async function sendSms(
   body: string,
   channel: "sms" | "whatsapp" = "sms",
   mediaUrls: string[] = [],
+  signal?: AbortSignal,
 ): Promise<{ ok: boolean; sid?: string }> {
   if (!smsEnabled()) return { ok: false };
   const toNum = toE164(to);
@@ -60,6 +61,7 @@ export async function sendSms(
         "Content-Type": "application/x-www-form-urlencoded",
       },
       body: params,
+      signal,
     });
     if (!res.ok) {
       console.error("Twilio send failed:", res.status, await res.text());
