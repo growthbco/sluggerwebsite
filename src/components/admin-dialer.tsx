@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import type { Device, Call } from "@twilio/voice-sdk";
 
 const prettyPhone = (p: string) => {
-  const d = p.replace(/\D/g, "").slice(-10);
+  if (!/^(?:\+?1)?\d{10}$/.test(p)) return p;
+  const d = p.slice(-10);
   return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : p;
 };
 const toE164 = (raw: string): string | null => {
@@ -15,7 +16,7 @@ const toE164 = (raw: string): string | null => {
   return null;
 };
 
-type Recent = { direction: "in" | "out"; number: string; name: string | null; at: string; durationSec: number; status: string };
+type Recent = { direction: "in" | "out"; number: string; name: string | null; at: string; durationSec: number; status: string; cole?: boolean };
 
 const KEYS: [string, string][] = [
   ["1", ""], ["2", "ABC"], ["3", "DEF"],
@@ -60,7 +61,7 @@ export function AdminDialer() {
   useEffect(() => {
     const onDial = (e: Event) => {
       const phone = (e as CustomEvent<{ phone?: string }>).detail?.phone;
-      if (!phone) return;
+      if (!phone || attempt.current || callRef.current) return;
       setOpen(true);
       setTab("keypad");
       setNumber(prettyPhone(phone));
@@ -87,7 +88,8 @@ export function AdminDialer() {
     });
     device.on("incoming", (call: Call) => {
       setIncoming(call);
-      setIncomingFrom(call.parameters.From ?? "");
+      const source = call.customParameters?.get("OriginalCaller") ?? call.parameters.From;
+      setIncomingFrom(source && /^\+[1-9]\d{7,14}$/.test(source) && source !== "+13524147270" ? source : "");
       setOpen(true);
       const clear = () => { setIncoming(null); setIncomingFrom(""); };
       call.on("cancel", clear); // caller hung up, or the cell answered first
@@ -108,6 +110,7 @@ export function AdminDialer() {
     timerRef.current = null;
   }
   function resetCallState() {
+    attempt.current = null;
     setStatus("idle");
     setMuted(false);
     setShowPadInCall(false);
@@ -146,13 +149,13 @@ export function AdminDialer() {
   }, [open, tab]);
 
   async function dial(target?: string) {
+    if (incoming || callRef.current || attempt.current) return;
     const to = toE164(target ?? number);
     if (!to) { setError("Enter a valid 10-digit US number."); return; }
     if (target) setNumber(prettyPhone(target));
     setError("");
     setTab("keypad");
     setStatus("connecting");
-    attempt.current?.abort();
     const pending = new AbortController();
     attempt.current = pending;
     try {
@@ -171,13 +174,30 @@ export function AdminDialer() {
       call.on("accept", () => { setStatus("in-call"); startTimer(); });
       call.on("disconnect", resetCallState);
       call.on("cancel", resetCallState);
-      call.on("error", (e: Error) => { setStatus("error"); setError(e.message); stopTimer(); callRef.current = null; });
+      call.on("error", (e: Error) => { resetCallState(); setStatus("error"); setError(e.message); });
     } catch (e) {
       if (pending.signal.aborted) return;
+      attempt.current = null;
       setStatus("error");
       setError(e instanceof Error ? e.message : "Could not start the call");
     }
   }
+
+  // Only the explicit Calls-page action starts a call. Other screens retain
+  // their existing prefill-only slugger-dial behavior.
+  const quickCallback = useEffectEvent((phone: string) => {
+    if (!onCalls || !/^\+1\d{10}$/.test(phone)) return;
+    setOpen(true);
+    void dial(phone);
+  });
+  useEffect(() => {
+    const callback = (event: Event) => {
+      const phone = (event as CustomEvent<{ phone?: string }>).detail?.phone;
+      if (phone) quickCallback(phone);
+    };
+    window.addEventListener("slugger-callback", callback);
+    return () => window.removeEventListener("slugger-callback", callback);
+  }, []);
 
   function hangUp() {
     attempt.current?.abort();
@@ -223,7 +243,7 @@ export function AdminDialer() {
           <div className="flex items-center justify-between px-4 py-2.5 bg-background/60 border-b border-line">
             <span className="display text-sm text-foreground">📞 Dialer</span>
             <span className="flex items-center gap-2">
-              <span className="text-[11px] text-muted">from (352) 414-7270</span>
+              {!incoming && <span className="text-[11px] text-muted">Shop line · (352) 414-7270</span>}
               <button type="button" onClick={() => { if (!inCall) setOpen(false); }} className={`text-muted hover:text-foreground text-lg leading-none ${inCall ? "opacity-30" : ""}`} aria-label="Close">×</button>
             </span>
           </div>
@@ -275,10 +295,10 @@ export function AdminDialer() {
                       {r.direction === "out" ? "↗" : r.status === "no-answer" || r.status === "busy" ? "↙ ✗" : "↙"} {r.name ?? prettyPhone(r.number)}
                     </span>
                     <span className="block text-[11px] text-muted">
-                      {r.name ? `${prettyPhone(r.number)} · ` : ""}{fmtAgo(r.at)}{r.durationSec > 0 ? ` · ${fmtDur(r.durationSec)}` : r.status === "no-answer" ? " · missed" : ""}
+                      {r.cole && "Cole · "}{r.name ? `${prettyPhone(r.number)} · ` : ""}{fmtAgo(r.at)}{r.durationSec > 0 ? ` · ${fmtDur(r.durationSec)}` : r.status === "no-answer" ? " · missed" : ""}
                     </span>
                   </span>
-                  <span className="text-brand text-lg shrink-0">📞</span>
+                  <span className="text-brand text-sm font-semibold shrink-0">Call back</span>
                 </button>
               ))}
             </div>

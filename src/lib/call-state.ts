@@ -63,7 +63,10 @@ export function consolidate(calls: Leg[], recordings: Recording[], results: Map<
     };
   });
 }
-export type HistoryRow = ReturnType<typeof consolidate>[number];
+export type HistoryRow = ReturnType<typeof consolidate>[number] & {
+  // Undefined for ordinary calls, null for a Cole call without caller ID.
+  coleFrom?: string | null;
+};
 
 export const outcomes = [
   { value: "callback", label: "Needs callback" },
@@ -108,7 +111,7 @@ export function matchesSearch(query: string, phone: string | null, text: string)
   if (/^[+\d ().-]+$/.test(q) && /\d/.test(q)) {
     const digits = q.replace(/\D/g, "");
     const term = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
-    return Boolean(phone?.slice(2).includes(term));
+    return Boolean(phone && (phone.startsWith("+1") ? phone.slice(2).includes(term) : phone.slice(1).includes(digits)));
   }
   return text.toLowerCase().includes(q);
 }

@@ -74,6 +74,57 @@ async function run(pg) {
   db.batch = async statements => Promise.all(statements.map(s => s.execute()));
   let offline = false;
   mock("../src/db",{ dbEnabled: () => true, getDb: () => { if (offline) throw Error("fixture outage"); return db; } });
+  const { coleCallers, withColeCaller } = require("../src/lib/cole-caller");
+  assert.equal(await coleCallers([sid]),null);
+  await pg.exec("create table voice_calls (call_sid text primary key, caller_phone text, line_number text, status text, relay_claimed_at timestamptz)");
+  for (const [id,from,status] of [[sid,phone,"completed"],["hidden",null,"transferred"],["miss",phone,"missed"],
+    ["other","+442000000000","incomplete"],["self",parent.to,"completed"],["fail",phone,"fallback"]]) {
+    await pg.query("insert into voice_calls values ($1,$2,$3,$4,now())", [id,from,parent.to,status]);
+  }
+  const cole = await coleCallers([sid,"hidden","miss","other","self","fail"]);
+  assert.deepEqual([...cole.keys()].sort(),[sid,"hidden","other","self"].sort());
+  assert.equal(cole.get("hidden"),null);
+  assert.equal(cole.get("self"),null);
+  await pg.exec("update voice_calls set status='claimed' where status='completed'");
+  assert.equal((await coleCallers([sid])).get(sid),phone);
+  const [incoming] = rows;
+  const shop = "+15555550881", owner = "+15555550882", forwarded = "+15555550883";
+  process.env.TWILIO_FROM = shop;
+  process.env.VOICE_AI_OWNER_PHONE = owner;
+  process.env.TWILIO_VOICE_FORWARD_TO = forwarded;
+  for (const from of [shop,owner,forwarded,"(555) 555-0882"]) {
+    const leg = {...parent,from};
+    assert.equal(withColeCaller(incoming,leg,cole).phone,phone);
+    assert.equal(withColeCaller(incoming,leg,new Map([[sid,owner]])).phone,null);
+    assert.equal(withColeCaller(incoming,leg,null).phone,null);
+    assert.equal(withColeCaller(incoming,leg,null,phone).phone,phone);
+  }
+  assert.equal(withColeCaller(incoming,{...parent,from:"+15555550177"},cole).phone,phone);
+  assert.equal(withColeCaller(incoming,{...parent,from:"anonymous"},new Map([[sid,null]])).phone,null);
+  assert.equal(withColeCaller(incoming,parent,cole).coleFrom,phone);
+  assert.equal(withColeCaller({...incoming,phone:null},{...parent,from:""},cole).phone,phone);
+  assert.equal(withColeCaller(incoming,{...parent,from:parent.to},cole).coleFrom,phone);
+  assert.equal(withColeCaller(incoming,cell,cole),incoming);
+  assert.equal(withColeCaller(out,parent,cole),out);
+  assert.equal(withColeCaller(incoming,parent,null),incoming);
+  assert.ok(matchesSearch("+442000000000",cole.get("other"),""));
+  const recording = require("../src/app/api/voice/recording/route").POST;
+  const recordingParams = {CallSid:sid,RecordingUrl:"https://example.invalid/audio",RecordingDuration:"22"};
+  const network = global.fetch;
+  const notices = [];
+  process.env.DISCORD_ORDERS_WEBHOOK_URL = "https://example.invalid/fixture";
+  global.fetch = async (url,init) => { assert.equal(url,"https://example.invalid/fixture"); notices.push(JSON.parse(init.body).content); return new Response(); };
+  assert.equal((await recording(signed("recording",recordingParams,false))).status,403);
+  assert.equal(notices.length,0);
+  await recording(signed("recording",recordingParams));
+  assert.ok(notices[0].includes("Cole · Called from "+phone));
+  assert.ok(!notices[0].includes(parent.to));
+  await pg.exec("update voice_calls set status='completed' where status='claimed'");
+  await recording(signed("recording",{...recordingParams,CallSid:"CA"+"6".repeat(32),From:phone}));
+  assert.ok(notices[1].includes("from "+phone) && !notices[1].includes("Cole"));
+  global.fetch = network;
+  delete process.env.DISCORD_ORDERS_WEBHOOK_URL;
+  console.log("PASS Cole caller ID, hidden and international numbers, exact call matching and signed recording alerts");
   let role = "owner";
   const { canAccessApi } = require("../src/lib/admin-auth");
   mock("../src/lib/admin-auth",{ requireApiRole: async area => canAccessApi(role,area) ? {ok:true,session:{name:"Test staff",role}} : {ok:false,status:403} });
@@ -86,9 +137,9 @@ async function run(pg) {
   const { callContext } = require("../src/lib/call-context");
   mock("../src/lib/sms-crm", { namesByPhone: async () => new Map() });
   const recents = require("../src/app/api/admin/voice/recents/route").GET;
-  const recentCalls = async () => {
+  const recentCalls = async (inboundRows=[parent]) => {
     const previous = global.fetch;
-    global.fetch = async url => Response.json({calls: url.includes("To=") ? [parent] : []});
+    global.fetch = async url => Response.json({calls: url.includes("To=") ? inboundRows : []});
     try { return (await (await recents()).json()).calls; }
     finally { global.fetch = previous; }
   };
@@ -100,6 +151,18 @@ async function run(pg) {
   assert.match(inboundXml,/dial-result/);
   assert.match(inboundXml,/record-from-answer-dual/);
   assert.match(inboundXml,/recordingStatusCallback/);
+  assert.ok(inboundXml.includes('<Parameter name="OriginalCaller" value="'+phone+'"/>'));
+  assert.ok(inboundXml.includes('callerId="'+parent.to+'"'));
+  const hiddenXml = await (await inbound(signed("inbound",{...params,From:"anonymous"}))).text();
+  assert.match(hiddenXml,/OriginalCaller" value="private"/);
+  const returned = await recentCalls([{...parent,from:owner},cell,{...parent,sid:"no-id",from:forwarded}]);
+  assert.deepEqual(returned.map(c=>[c.number,c.cole]),[[phone,true]]);
+  for(const number of [shop,owner,forwarded]) {
+    const denied = await preflight(new Request("https://example.invalid",{method:"POST",body:JSON.stringify({phone:number})}));
+    assert.equal(denied.status,403);
+    assert.doesNotMatch(await (await outbound(signed("outbound",{To:number}))).text(),/<Dial/);
+  }
+  console.log("PASS owner and forwarding numbers excluded from display, Recents and callback targets");
   assert.equal((await dialResult(signed("dial-result",params,false))).status,403);
   assert.equal((await getContactFollowUps()).length,0);
   for (let i=0;i<2;i++) assert.equal((await dialResult(signed("dial-result",params))).status,200);

@@ -52,6 +52,17 @@ async function run() {
     pages:1, calls, more, callers:contact && {[phone]:contact}, through:"", partialAudio:false,audioUnavailable:false,
   }));
   const html = render(caller);
+  const renderCole = (row,coleUnavailable=false) => renderToStaticMarkup(React.createElement(AdminCallsList,{
+    pages:1, calls:[row], more:false, callers:{[phone]:caller}, through:"", partialAudio:false,audioUnavailable:false,coleUnavailable,
+  }));
+  const coleHtml = renderCole({...calls[0],coleFrom:phone});
+  assert.match(coleHtml,/Cole · 1/);
+  assert.match(coleHtml,/Casey.*Called from .*\(555\) 555-0123/);
+  const privateHtml = renderCole({...calls[0],coleFrom:null,phone:null});
+  assert.match(privateHtml,/Private or unavailable/);
+  assert.doesNotMatch(privateHtml,/Call back|New message|Casey/);
+  assert.match(renderCole({...calls[0],coleFrom:"+442000000000",phone:null}),/\+442000000000/);
+  assert.match(renderCole(calls[0],true),/Cole call details unavailable/);
   for (const text of ["Call back","New message","TO-TEST","Synthetic note","Save note","Total 1:05","0:37","Load older calls","Group by caller","Casey","Needs callback","Unverified"].filter(s=>s!=="Attempt"))
     assert.ok(html.includes(text), text);
   assert.match(render({...caller,thread:true}),/Messages/);

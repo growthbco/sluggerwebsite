@@ -180,9 +180,10 @@ function ContactPanel({ phone, caller, row }: { phone: string; caller: Caller; r
 
 type Props = {
   calls: HistoryRow[]; callers: Record<string, Caller> | null;
+  coleUnavailable?: boolean;
   pages: number; through: string; more: boolean; audioUnavailable: boolean; partialAudio: boolean;
 };
-export function AdminCallsList({ calls, callers, pages, through, more, audioUnavailable, partialAudio }: Props) {
+export function AdminCallsList({ calls, callers, coleUnavailable, pages, through, more, audioUnavailable, partialAudio }: Props) {
   const router = useRouter();
   const [filter, setFilter] = useState("All");
   const [direction, setDirection] = useState("Both");
@@ -196,11 +197,12 @@ export function AdminCallsList({ calls, callers, pages, through, more, audioUnav
     if (direction !== "Both" && c.inbound !== (direction === "Inbound")) return false;
     const date = c.time ? dateET.format(new Date(c.time)) : "";
     if ((from && date < from) || (through && date > through)) return false;
-    return matchesSearch(search, c.phone, [person?.name, ...person?.records.map(r => r.reference + " " + r.label) ?? []].join(" "));
+    return matchesSearch(search, c.phone ?? c.coleFrom ?? null, [person?.name, ...person?.records.map(r => r.reference + " " + r.label) ?? []].join(" "));
   }), [calls, callers, direction, search, from, through]);
 
   const filters: Record<string, (c: HistoryRow) => boolean> = {
     All: () => true, Missed: c => c.status === "Missed", Answered: c => c.status === "Answered",
+    ...(!coleUnavailable ? { Cole: (c: HistoryRow) => c.coleFrom !== undefined } : {}),
     Unverified: c => c.status === "Unverified", Recorded: c => Boolean(c.recordingSid),
     "Needs callback": c => Boolean(c.phone && callers?.[c.phone]?.state === "Needs callback"),
   };
@@ -214,7 +216,8 @@ export function AdminCallsList({ calls, callers, pages, through, more, audioUnav
   }
   return (
     <div className="space-y-4">
-      {(!callers || audioUnavailable) && <div role="alert" className="border border-amber-500 p-3 text-sm">
+      {(!callers || audioUnavailable || coleUnavailable) && <div role="alert" className="border border-amber-500 p-3 text-sm">
+        {coleUnavailable && "Cole call details unavailable. Showing provider history. "}
         {!callers && "Contact and callback data unavailable. Contact actions disabled. "}
         {audioUnavailable && "Recording information unavailable. "}
         <button className="underline" onClick={() => router.refresh()}>Retry</button>
@@ -263,8 +266,22 @@ export function AdminCallsList({ calls, callers, pages, through, more, audioUnav
             return <article key={row.sid} className="min-w-0 rounded-xl border border-line bg-steel p-4">
               <div className="flex flex-wrap justify-between gap-3">
                 <div>
-                  <h2 className="font-semibold">{caller?.name || (phone ? display(phone) : "Unavailable number")}</h2>
-                  <p className="text-xs text-muted">{caller?.name && phone && display(phone) + " · "}{row.inbound ? "Inbound" : "Outbound"} · {fmtTime(row.time)} ET · Total {fmtDur(row.durationSec)}</p>
+                  {row.inbound ? <>
+                    <h2 className="font-semibold">{caller?.name || "Incoming call"} {row.coleFrom !== undefined &&
+                      <span className="ml-1 rounded-full bg-brand/10 px-2 py-1 text-xs text-brand">Cole</span>}</h2>
+                    <div className="my-1 flex flex-wrap items-center gap-3">
+                      <p className="text-sm">Called from <strong className="select-all text-base tabular-nums">{phone ? display(phone) : row.coleFrom || "Private or unavailable"}</strong></p>
+                      {phone && caller && !caller.blocked && row.status !== "In progress" &&
+                        <button type="button" className={primary + " min-h-11 inline-flex items-center gap-2"}
+                          aria-label={"Call back " + display(phone)}
+                          onClick={() => window.dispatchEvent(new CustomEvent("slugger-callback", { detail: { phone } }))}>
+                          <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+                            <path d="M5 3h4l2 5-3 2a15 15 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2A18 18 0 0 1 3 5a2 2 0 0 1 2-2Z" />
+                          </svg>Call back
+                        </button>}
+                    </div>
+                  </> : <h2 className="font-semibold">{caller?.name || (phone ? display(phone) : "Unavailable number")}</h2>}
+                  <p className="text-xs text-muted">{!row.inbound && caller?.name && phone && display(phone) + " · "}{row.inbound ? "Inbound" : "Outbound"} · {fmtTime(row.time)} ET · Total {fmtDur(row.durationSec)}</p>
                 </div>
                 <div className="text-right text-sm">
                   <strong className={row.status === "Missed" ? "text-amber-600" : "text-foreground"}>{row.status}</strong>
@@ -278,7 +295,7 @@ export function AdminCallsList({ calls, callers, pages, through, more, audioUnav
                 {caller.updatedBy && <p className="mt-2 text-xs text-muted">Last follow-up by {caller.updatedBy} · {fmtTime(caller.updatedAt)} ET</p>}
                 {caller.notes[0] && <p className="mt-2 line-clamp-2 text-sm text-muted">{caller.notes[0].staff || "Staff"} · {caller.notes[0].body}</p>}
                 {!caller.blocked && <div className="mt-3 flex flex-wrap gap-2">
-                  <button className={primary} onClick={() => window.dispatchEvent(new CustomEvent("slugger-dial", { detail: { phone } }))}>Call back</button>
+                  {!row.inbound && <button className={primary} onClick={() => window.dispatchEvent(new CustomEvent("slugger-dial", { detail: { phone } }))}>Call again</button>}
                   <Link prefetch={false} className={action} href={"/admin/texts?to=" + encodeURIComponent(phone)}>{caller.thread ? "Messages" : "New message"}</Link>
                 </div>}
                 <details className="mt-3">
