@@ -4,7 +4,7 @@ import { ExpandableImage } from "@/components/expandable-image";
 import { SPORT_PAGES, type SportPage } from "@/lib/sport-pages";
 import { SERVICE_AREAS } from "@/lib/service-areas";
 import { galleryPhotos } from "@/lib/gallery";
-import { BUNDLES, formatDollars } from "@/lib/pricing";
+import { BUNDLES, formatDollars, PRACTICE_JERSEY_CENTS, PRACTICE_JERSEY_PRICE } from "@/lib/pricing";
 import { BASKETBALL_ADULT, BASKETBALL_YOUTH, ChartTable } from "@/components/size-charts";
 
 const SPORT_HERO_IMAGES: Record<string, string> = {
@@ -218,7 +218,7 @@ export function SportPageTemplate({ page, photoOffset = 0 }: { page: SportPage; 
         <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
           {(page.pricing ?? [
             { label: "Jerseys from", cents: 2800 },
-            { label: "Practice shirts", cents: 2000 },
+            { label: "Practice shirts", cents: PRACTICE_JERSEY_CENTS },
             { label: "Hats from", cents: 2500 },
             { label: "Bundles from", cents: BUNDLES[0].priceCents },
           ]).map((x) => (
@@ -257,7 +257,7 @@ export function SportPageTemplate({ page, photoOffset = 0 }: { page: SportPage; 
             </Link>
           ))}
           <Link href="/custom-sublimated-jerseys" className="text-brand hover:underline">Custom Sublimated Jerseys</Link>
-          <Link href="/custom-practice-jerseys" className="text-brand hover:underline">Custom Practice Jerseys ($20)</Link>
+          <Link href="/custom-practice-jerseys" className="text-brand hover:underline">Custom Practice Jerseys ({PRACTICE_JERSEY_PRICE})</Link>
           <Link href="/custom-hats" className="text-brand hover:underline">Custom Embroidered Hats</Link>
           <Link href="/hype-chains" className="text-brand hover:underline">Custom Hype Chains</Link>
         </div>
