@@ -3,23 +3,9 @@
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
-export type CallRow = {
-  sid: string;
-  direction: "inbound" | "outbound";
-  name: string | null;
-  phone: string | null; // formatted display phone, null when not a real number
-  digits: string | null; // last-10 digits for call-back / deep links
-  isSoftphone: boolean; // browser-line leg (client:owner etc.)
-  time: string | null; // ISO
-  durationSec: number;
-  answered: boolean;
-  statusLabel: string;
-  recordingSid: string | null;
-  recordingSec: number | null;
-  threadExists: boolean;
-};
-
-type Filter = "all" | "missed" | "answered";
+import { useRouter } from "next/navigation";
+import { matchesSearch, needsNext, outcomes, type HistoryRow } from "@/lib/call-state";
+import type { Caller } from "@/lib/call-context";
 
 const fmtDur = (sec: number) => {
   if (!sec || sec < 0) return "0:00";
@@ -27,18 +13,16 @@ const fmtDur = (sec: number) => {
   return `${m}:${String(s).padStart(2, "0")}`;
 };
 const fmtTime = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  iso ? new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 
-/** Dark/gold audio player for a call recording. Shows the REAL call duration
- *  (passed in from the call record) as the total, so it never sits at
- *  0:00 / 0:00 the way the native control does with Twilio's MP3s. Loads the
- *  media lazily (only on first play). */
+// Only load audio on playback. The recorded segment can be shorter than the call.
 function CallPlayer({ src, totalSec }: { src: string; totalSec: number }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [cur, setCur] = useState(0);
-  // Prefer the browser's real duration once known, else the call's known length.
+  // Prefer the browser's real duration once known, else the recording's reported length.
   const [realDur, setRealDur] = useState<number | null>(null);
   const total = realDur && realDur > 0 && Number.isFinite(realDur) ? realDur : totalSec;
   const pct = total > 0 ? Math.min(100, (cur / total) * 100) : 0;
@@ -47,7 +31,10 @@ function CallPlayer({ src, totalSec }: { src: string; totalSec: number }) {
     const a = audioRef.current;
     if (!a) return;
     if (!loaded) { a.src = src; setLoaded(true); }
-    if (a.paused) { a.play(); setPlaying(true); } else { a.pause(); setPlaying(false); }
+    if (a.paused) {
+      setFailed(false);
+      void a.play().catch(() => { setPlaying(false); setFailed(true); setLoaded(false); });
+    } else { a.pause(); setPlaying(false); }
   }
   function seek(e: React.MouseEvent<HTMLDivElement>) {
     const a = audioRef.current;
@@ -64,11 +51,16 @@ function CallPlayer({ src, totalSec }: { src: string; totalSec: number }) {
       <audio
         ref={audioRef}
         preload="none"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onError={() => { setPlaying(false); setFailed(true); setLoaded(false); }}
         onTimeUpdate={(e) => setCur(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (Number.isFinite(d) && d > 0) setRealDur(d); }}
         onEnded={() => { setPlaying(false); setCur(0); }}
         className="hidden"
       />
+      <span className="sr-only">Recording duration</span>
+      {failed && <span role="alert" className="text-xs">Audio unavailable. Retry play.</span>}
       <button
         type="button"
         onClick={toggle}
@@ -82,6 +74,13 @@ function CallPlayer({ src, totalSec }: { src: string; totalSec: number }) {
         )}
       </button>
       <div
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          e.preventDefault();
+          const a = audioRef.current;
+          if (!a || !loaded) return;
+          a.currentTime = Math.max(0, Math.min(total, cur + (e.key === "ArrowRight" ? 5 : -5)));
+        }}
         onClick={seek}
         className="relative flex-1 h-2 rounded-full bg-line/60 cursor-pointer"
         role="slider"
@@ -100,124 +99,199 @@ function CallPlayer({ src, totalSec }: { src: string; totalSec: number }) {
   );
 }
 
-function DirBadge({ dir }: { dir: "inbound" | "outbound" }) {
-  return (
-    <span
-      className={`grid place-items-center h-8 w-8 shrink-0 rounded-full border text-sm ${dir === "inbound" ? "border-brand/40 bg-brand/10 text-brand" : "border-line text-muted"}`}
-      title={dir === "inbound" ? "Incoming" : "Outgoing"}
-    >
-      {dir === "inbound" ? "↙" : "↗"}
-    </span>
-  );
+const control = "min-h-10 rounded-md border border-line bg-steel px-3 py-2 text-sm text-foreground";
+const action = control + " hover:border-brand disabled:opacity-50";
+const primary = "rounded-md bg-brand px-4 py-2 text-sm font-semibold text-on-brand disabled:opacity-50";
+const dateET = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York" });
+function display(phone: string) {
+  return "(" + phone.slice(2, 5) + ") " + phone.slice(5, 8) + "-" + phone.slice(8);
 }
 
-function StatusPill({ label }: { label: string }) {
-  const good = label === "Answered";
+function ContactPanel({ phone, caller, row }: { phone: string; caller: Caller; row: HistoryRow }) {
+  const router = useRouter();
+  const [outcome, setOutcome] = useState("note");
+  const [note, setNote] = useState("");
+  const [next, setNext] = useState("");
+  const [name, setName] = useState(caller.name ?? "");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  async function save(rename: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const body = rename ? { phone, name: name.trim() } : {
+        phone, name: caller.name, note, outcome, references: ["Call " + (row.time?.slice(0, 19) ?? "unknown") + "Z"],
+        nextFollowUpAt: needsNext.has(outcome) ? new Date(next).toISOString() : null,
+      };
+      const res = await fetch(rename ? "/api/admin/sms" : "/api/admin/follow-ups", {
+        method: rename ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Unable to save.");
+      if (!rename) { setNote(""); setNext(""); setOutcome("note"); }
+      setNotice(rename ? "Contact saved." : "Saved to shared follow-up history.");
+      router.refresh();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Save failed. Try again.");
+    } finally { setBusy(false); }
+  }
   return (
-    <span className={`text-[11px] display px-2 py-0.5 rounded-full border whitespace-nowrap ${good ? "border-green-500/40 bg-green-500/10 text-green-300" : "border-amber-500/40 bg-amber-500/10 text-amber-300"}`}>
-      {label}
-    </span>
-  );
-}
-
-export function AdminCallsList({ calls }: { calls: CallRow[] }) {
-  const [filter, setFilter] = useState<Filter>("all");
-  const [search, setSearch] = useState("");
-
-  const missedCount = calls.filter((c) => c.statusLabel !== "Answered").length;
-  const answeredCount = calls.length - missedCount;
-
-  const q = search.trim().toLowerCase();
-  const visible = useMemo(
-    () =>
-      calls.filter((c) => {
-        if (filter === "missed" && c.statusLabel === "Answered") return false;
-        if (filter === "answered" && c.statusLabel !== "Answered") return false;
-        if (q && !(`${c.name ?? ""} ${c.phone ?? ""} ${c.digits ?? ""}`.toLowerCase().includes(q))) return false;
-        return true;
-      }),
-    [calls, filter, q],
-  );
-
-  const chip = (f: Filter, label: string) => (
-    <button
-      type="button"
-      onClick={() => setFilter(f)}
-      className={`text-xs display px-3 min-h-[44px] sm:min-h-0 sm:py-1.5 inline-flex items-center border ${filter === f ? "bg-brand text-on-brand border-brand" : "border-line text-muted hover:text-foreground hover:border-brand/40"}`}
-    >
-      {label}
-    </button>
-  );
-
-  return (
-    <div>
-      <div className="flex flex-col sm:flex-row sm:items-center gap-2 mb-4">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search name or number…"
-          className="w-full sm:max-w-xs min-w-0 bg-background border border-line px-3 py-2 text-base sm:text-sm text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none"
-        />
-        <div className="flex flex-wrap gap-1.5">
-          {chip("all", `All · ${calls.length}`)}
-          {chip("missed", missedCount ? `Missed · ${missedCount}` : "Missed")}
-          {chip("answered", answeredCount ? `Answered · ${answeredCount}` : "Answered")}
-        </div>
+    <div className="mt-3 grid gap-5 border-t border-line pt-4 text-sm sm:grid-cols-2">
+      <div className="min-w-0 space-y-3">
+        <form onSubmit={e => { e.preventDefault(); void save(true); }}>
+          <label className="block text-xs text-muted">Contact name
+            <input className={control + " mt-1 w-full"} value={name} required maxLength={80} onChange={e => setName(e.target.value)} />
+          </label>
+          <button className={action + " mt-2"} disabled={busy || !name.trim() || name.trim() === caller.name}>{caller.name ? "Update contact" : "Create contact"}</button>
+        </form>
+        <h3 className="font-semibold">Designs and orders</h3>
+        {!caller.records.length && <p className="text-muted">No matching records by phone.</p>}
+        {caller.records.map(r => <Link key={r.href} href={r.href} prefetch={false} className="block break-words text-brand underline">{r.reference} · {r.label}</Link>)}
+        <h3 className="font-semibold">Recent internal notes</h3>
+        {!caller.notes.length && <p className="text-muted">No notes yet.</p>}
+        {caller.notes.map((n, i) => <div key={i} className="break-words whitespace-pre-line">
+          <p className="text-xs text-muted">{n.staff || "Staff"} · {fmtTime(n.time)} ET</p>{n.body}
+        </div>)}
       </div>
+      <form className="space-y-3" onSubmit={e => { e.preventDefault(); void save(false); }}>
+        <h3 className="font-semibold">Log this call</h3>
+        <p className="text-xs text-muted">Outcomes update the shared queue for this phone number. An internal note alone leaves the queue unchanged.</p>
+        <label className="block">Outcome
+          <select className={control + " mt-1 w-full"} value={outcome} onChange={e => setOutcome(e.target.value)}>
+            <option value="note">Internal note only</option>
+            {!caller.blocked && outcomes.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
+        <label className="block">Internal notes
+          <textarea className={control + " mt-1 w-full"} rows={4} value={note} maxLength={1200} onChange={e => setNote(e.target.value)}
+            required={["note", "spoke_follow_up", "completed", "not_interested", "needs_gary"].includes(outcome)} />
+        </label>
+        {needsNext.has(outcome) && <label className="block">Next call (your local time)
+          <input type="datetime-local" required className={control + " mt-1 w-full"} value={next} onChange={e => setNext(e.target.value)} />
+        </label>}
+        {outcome === "do_not_call" && <p role="alert">This blocks outbound dialing until staff reopens the contact.</p>}
+        <button className={primary} disabled={busy || (caller.blocked && outcome !== "note")}>{busy ? "Saving…" : outcome === "note" ? "Save note" : "Save outcome"}</button>
+        <p role="status">{notice}</p>
+      </form>
+    </div>
+  );
+}
 
-      {visible.length === 0 ? (
-        <p className="text-muted">{calls.length === 0 ? "No calls yet." : "Nothing matches this view."}</p>
-      ) : (
-        <ul className="space-y-3">
-          {visible.map((c) => (
-            <li key={c.sid} className="rounded-xl border border-line bg-foreground/[0.02] p-4 min-w-0">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
-                <DirBadge dir={c.direction} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-foreground display leading-tight truncate">
-                    {c.isSoftphone ? "Slugger softphone" : c.name || c.phone || "Unknown"}
-                    <span className="text-muted display text-xs ml-2 font-normal">
-                      {c.isSoftphone ? "browser line" : c.direction === "inbound" ? "called in" : "we called"}
-                    </span>
-                  </p>
-                  {!c.isSoftphone && c.name && c.phone && <p className="text-xs text-muted truncate">{c.phone}</p>}
+type Props = {
+  calls: HistoryRow[]; callers: Record<string, Caller> | null;
+  pages: number; through: string; more: boolean; audioUnavailable: boolean; partialAudio: boolean;
+};
+export function AdminCallsList({ calls, callers, pages, through, more, audioUnavailable, partialAudio }: Props) {
+  const router = useRouter();
+  const [filter, setFilter] = useState("All");
+  const [direction, setDirection] = useState("Both");
+  const [search, setSearch] = useState("");
+  const [from, setFrom] = useState("");
+  const [end, setEnd] = useState(through);
+  const [grouped, setGrouped] = useState(false);
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const base = useMemo(() => calls.filter(c => {
+    const person = c.phone ? callers?.[c.phone] : null;
+    if (direction !== "Both" && c.inbound !== (direction === "Inbound")) return false;
+    const date = c.time ? dateET.format(new Date(c.time)) : "";
+    if ((from && date < from) || (through && date > through)) return false;
+    return matchesSearch(search, c.phone, [person?.name, ...person?.records.map(r => r.reference + " " + r.label) ?? []].join(" "));
+  }), [calls, callers, direction, search, from, through]);
+
+  const filters: Record<string, (c: HistoryRow) => boolean> = {
+    All: () => true, Missed: c => c.status === "Missed", Answered: c => c.status === "Answered",
+    Unverified: c => c.status === "Unverified", Recorded: c => Boolean(c.recordingSid),
+    "Needs callback": c => Boolean(c.phone && callers?.[c.phone]?.state === "Needs callback"),
+  };
+  const visible = base.filter(filters[filter]);
+  const groupedRows = new Map<string, HistoryRow[]>();
+  for (const row of visible) {
+    const key = grouped && row.phone || row.sid;
+    const rows = groupedRows.get(key) ?? [];
+    rows.push(row);
+    groupedRows.set(key, rows);
+  }
+  return (
+    <div className="space-y-4">
+      {(!callers || audioUnavailable) && <div role="alert" className="border border-amber-500 p-3 text-sm">
+        {!callers && "Contact and callback data unavailable. Contact actions disabled. "}
+        {audioUnavailable && "Recording information unavailable. "}
+        <button className="underline" onClick={() => router.refresh()}>Retry</button>
+      </div>}
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="grow text-xs text-muted">Search loaded calls
+          <input className={control + " mt-1 block w-full"} type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Name, phone, team or reference" />
+        </label>
+        <label className="text-xs text-muted">Direction
+          <select className={control + " mt-1 block"} value={direction} onChange={e => setDirection(e.target.value)}>
+            <option>Both</option><option>Inbound</option><option>Outbound</option>
+          </select>
+        </label>
+        <label className="text-xs text-muted">From (ET)
+          <input type="date" className={control + " mt-1 block"} value={from} max={end} onChange={e => setFrom(e.target.value)} />
+        </label>
+        <form className="flex items-end gap-2" onSubmit={e => {
+          e.preventDefault();
+          router.push("/admin/calls?through=" + end, { scroll: false });
+        }}>
+          <label className="text-xs text-muted">Through (ET)
+            <input type="date" className={control + " mt-1 block"} name="through" min={from} value={end} onChange={e => setEnd(e.target.value)} />
+          </label>
+          <button className={action}>Load</button>
+        </form>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {Object.entries(filters).map(([key, test]) => <button key={key} type="button" aria-pressed={filter === key}
+          className={filter === key ? primary : action} onClick={() => setFilter(key)}>{key} · {base.filter(test).length}</button>)}
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={grouped} onChange={e => setGrouped(e.target.checked)} />Group by caller</label>
+      </div>
+      <p className="text-sm text-muted">{visible.length} matching calls · {calls.length} loaded
+        {more && " · Older history available"} · <button className="underline" onClick={() => router.refresh()}>Refresh</button>
+      </p>
+      {!visible.length && <p>{calls.length ? "Nothing matches this view." : "No calls in this period."}</p>}
+      {[...groupedRows].map(([key, rows]) => {
+        const open = expanded.includes(key);
+        return <section key={key} className="space-y-2">
+          {rows.length > 1 && <button className="text-sm text-brand underline" aria-expanded={open}
+            onClick={() => setExpanded(open ? expanded.filter(k => k !== key) : [...expanded, key])}>
+            {open ? "Collapse" : "Expand"} {rows.length} calls · {display(key)}
+          </button>}
+          {(open ? rows : rows.slice(0, 1)).map(row => {
+            const phone = row.phone;
+            const caller = phone ? callers?.[phone] : null;
+            return <article key={row.sid} className="min-w-0 rounded-xl border border-line bg-steel p-4">
+              <div className="flex flex-wrap justify-between gap-3">
+                <div>
+                  <h2 className="font-semibold">{caller?.name || (phone ? display(phone) : "Unavailable number")}</h2>
+                  <p className="text-xs text-muted">{caller?.name && phone && display(phone) + " · "}{row.inbound ? "Inbound" : "Outbound"} · {fmtTime(row.time)} ET · Total {fmtDur(row.durationSec)}</p>
                 </div>
-                <div className="flex items-center gap-3 text-xs text-muted whitespace-nowrap">
-                  <span>{fmtTime(c.time)}</span>
-                  <span className="tabular-nums">{fmtDur(c.durationSec)}</span>
-                  <StatusPill label={c.statusLabel} />
+                <div className="text-right text-sm">
+                  <strong className={row.status === "Missed" ? "text-amber-600" : "text-foreground"}>{row.status}</strong>
+                  {caller?.state && <p className="text-xs">Contact · {caller.state}{caller.next && " · " + fmtTime(caller.next) + " ET"}</p>}
                 </div>
               </div>
-
-              {c.recordingSid ? (
-                <CallPlayer src={`/api/admin/calls/recording/${c.recordingSid}`} totalSec={c.recordingSec || c.durationSec} />
-              ) : c.answered ? (
-                <p className="mt-2 text-xs text-muted">No recording captured for this call.</p>
-              ) : null}
-
-              {!c.isSoftphone && c.digits && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => window.dispatchEvent(new CustomEvent("slugger-dial", { detail: { phone: c.digits } }))}
-                    className="display text-xs text-brand border border-brand/50 px-3 py-2 inline-flex items-center gap-1.5 hover:bg-brand/10"
-                  >
-                    📞 Call back
-                  </button>
-                  {c.threadExists && (
-                    <Link
-                      href={`/admin/texts?to=${c.digits}${c.name ? `&name=${encodeURIComponent(c.name)}` : ""}`}
-                      className="display text-xs text-muted border border-line px-3 py-2 inline-flex items-center gap-1.5 hover:border-brand/50 hover:text-foreground"
-                    >
-                      💬 Messages
-                    </Link>
-                  )}
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+              {row.recordingSid ? <CallPlayer src={"/api/admin/calls/recording/" + row.recordingSid} totalSec={row.recordingSec} /> :
+                <p className="mt-2 text-xs text-muted">{!row.inbound ? "Outbound recording is off." : audioUnavailable || partialAudio ? "No audio in loaded recordings." : "No recording available."}</p>}
+              {phone && caller && <>
+                {caller.records[0] && <p className="mt-2 truncate text-sm">{caller.records[0].reference} · {caller.records[0].label}</p>}
+                {caller.updatedBy && <p className="mt-2 text-xs text-muted">Last follow-up by {caller.updatedBy} · {fmtTime(caller.updatedAt)} ET</p>}
+                {caller.notes[0] && <p className="mt-2 line-clamp-2 text-sm text-muted">{caller.notes[0].staff || "Staff"} · {caller.notes[0].body}</p>}
+                {!caller.blocked && <div className="mt-3 flex flex-wrap gap-2">
+                  <button className={primary} onClick={() => window.dispatchEvent(new CustomEvent("slugger-dial", { detail: { phone } }))}>Call back</button>
+                  <Link prefetch={false} className={action} href={"/admin/texts?to=" + encodeURIComponent(phone)}>{caller.thread ? "Messages" : "New message"}</Link>
+                </div>}
+                <details className="mt-3">
+                  <summary className="cursor-pointer text-sm font-medium text-brand">Contact details · Notes &amp; outcomes</summary>
+                  <ContactPanel phone={phone} caller={caller} row={row} />
+                </details>
+              </>}
+            </article>;
+          })}
+        </section>;
+      })}
+      {more && (pages < 5 ? <button className={action} onClick={() => router.push("/admin/calls?pages=" + (pages + 1) + "&through=" + through, { scroll: false })}>Load older calls</button>
+        : <p>Set an earlier Through date to look further back.</p>)}
     </div>
   );
 }

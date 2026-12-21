@@ -46,11 +46,13 @@ export function AdminDialer() {
   const [error, setError] = useState("");
   const [muted, setMuted] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  const [recentsError, setRecentsError] = useState(false);
   const [recents, setRecents] = useState<Recent[] | null>(null);
   const [showPadInCall, setShowPadInCall] = useState(false);
   const [incoming, setIncoming] = useState<Call | null>(null);
   const [incomingFrom, setIncomingFrom] = useState("");
   const deviceRef = useRef<Device | null>(null);
+  const attempt = useRef<AbortController | null>(null);
   const callRef = useRef<Call | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -67,33 +69,7 @@ export function AdminDialer() {
     return () => window.removeEventListener("slugger-dial", onDial);
   }, []);
 
-  useEffect(() => () => { deviceRef.current?.destroy(); if (timerRef.current) clearInterval(timerRef.current); }, []);
-
-  // Register on load so INCOMING calls to (352) 414-7270 ring here too -
-  // the browser and the forward phone ring together; first answer wins.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const device = await getDevice();
-        if (!cancelled) await device.register();
-      } catch {
-        // No session / softphone off - stay quiet, calls still hit the cell.
-      }
-    })();
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Load call history when the Recents tab opens.
-  useEffect(() => {
-    if (!open || tab !== "recents") return;
-    setRecents(null);
-    fetch("/api/admin/voice/recents")
-      .then((r) => r.json())
-      .then((d) => setRecents(d.calls ?? []))
-      .catch(() => setRecents([]));
-  }, [open, tab]);
+  useEffect(() => () => { attempt.current?.abort(); deviceRef.current?.destroy(); if (timerRef.current) clearInterval(timerRef.current); }, []);
 
   async function getDevice(): Promise<Device> {
     if (deviceRef.current) return deviceRef.current;
@@ -139,6 +115,36 @@ export function AdminDialer() {
     callRef.current = null;
   }
 
+  // Register on load so INCOMING calls to (352) 414-7270 ring here too -
+  // the browser and the forward phone ring together; first answer wins.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const device = await getDevice();
+        if (!cancelled) await device.register();
+      } catch {
+        // No session / softphone off - stay quiet, calls still hit the cell.
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Load call history when the Recents tab opens.
+  useEffect(() => {
+    if (!open || tab !== "recents") return;
+    const controller = new AbortController();
+    fetch("/api/admin/voice/recents", { signal: controller.signal })
+      .then(async r => {
+        if (!r.ok) throw new Error("History unavailable");
+        const data = await r.json();
+        if (!controller.signal.aborted) { setRecentsError(false); setRecents(data.calls ?? []); }
+      })
+      .catch(() => { if (!controller.signal.aborted) { setRecentsError(true); setRecents([]); } });
+    return () => controller.abort();
+  }, [open, tab]);
+
   async function dial(target?: string) {
     const to = toE164(target ?? number);
     if (!to) { setError("Enter a valid 10-digit US number."); return; }
@@ -146,9 +152,20 @@ export function AdminDialer() {
     setError("");
     setTab("keypad");
     setStatus("connecting");
+    attempt.current?.abort();
+    const pending = new AbortController();
+    attempt.current = pending;
     try {
+      const check = await fetch("/api/admin/voice/check", {
+        signal: pending.signal, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: to }),
+      });
+      const permission = await check.json();
+      if (!check.ok || permission.ok !== true) throw new Error(permission.error || "Unable to verify calling permission.");
+      if (pending.signal.aborted) return;
       const device = await getDevice();
+      if (pending.signal.aborted) return;
       const call = await device.connect({ params: { To: to } });
+      if (pending.signal.aborted) { call.disconnect(); return; }
       callRef.current = call;
       setStatus("ringing");
       call.on("accept", () => { setStatus("in-call"); startTimer(); });
@@ -156,12 +173,14 @@ export function AdminDialer() {
       call.on("cancel", resetCallState);
       call.on("error", (e: Error) => { setStatus("error"); setError(e.message); stopTimer(); callRef.current = null; });
     } catch (e) {
+      if (pending.signal.aborted) return;
       setStatus("error");
       setError(e instanceof Error ? e.message : "Could not start the call");
     }
   }
 
   function hangUp() {
+    attempt.current?.abort();
     callRef.current?.disconnect();
     deviceRef.current?.disconnectAll();
     resetCallState();
@@ -179,6 +198,7 @@ export function AdminDialer() {
 
   function answerIncoming() {
     if (!incoming) return;
+    attempt.current?.abort();
     callRef.current = incoming;
     setNumber(prettyPhone(incomingFrom));
     setTab("keypad");
@@ -229,7 +249,7 @@ export function AdminDialer() {
                 <button
                   key={t}
                   type="button"
-                  onClick={() => setTab(t)}
+                  onClick={() => { if (t !== tab) setRecents(null); setTab(t); }}
                   className={`flex-1 display text-xs uppercase tracking-wide py-2 ${tab === t ? "text-brand border-b-2 border-brand" : "text-muted hover:text-foreground"}`}
                 >
                   {t === "keypad" ? "Keypad" : "Recents"}
@@ -241,7 +261,7 @@ export function AdminDialer() {
           {tab === "recents" && !inCall ? (
             <div className="max-h-80 overflow-y-auto">
               {recents === null && <p className="px-4 py-6 text-sm text-muted text-center">Loading call history…</p>}
-              {recents?.length === 0 && <p className="px-4 py-6 text-sm text-muted text-center">No calls yet.</p>}
+              {recents?.length === 0 && <p className="px-4 py-6 text-sm text-muted text-center">{recentsError ? "History unavailable. Reopen Recents to retry." : "No recent calls available."}</p>}
               {recents?.map((r, i) => (
                 <button
                   key={i}
@@ -280,7 +300,7 @@ export function AdminDialer() {
                 )}
               </div>
 
-              <div className="text-center text-xs text-muted h-4">
+              <div className="text-center text-xs text-muted min-h-4">
                 {status === "connecting" && "Connecting…"}
                 {status === "ringing" && "Ringing…"}
                 {status === "in-call" && <span className="text-green-400 display">● In call · {mmss}{muted ? " · muted" : ""}</span>}
