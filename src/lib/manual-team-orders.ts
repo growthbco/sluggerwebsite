@@ -1,10 +1,13 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { teamOrders } from "@/db/schema";
+import { teamOrders, designRequests } from "@/db/schema";
 import { createTeamOrder, getById, getRoster } from "@/lib/team-orders";
 import { buildDeliveryTimeline } from "@/lib/delivery-timeline";
 import { emailOrderTimelineConfirmation } from "@/lib/email";
+
+import { rosterRowIssue } from "@/lib/roster-validation";
+import { garmentPriceIssue } from "@/lib/garment-price-guard";
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -52,6 +55,9 @@ function calendarDate(value: string): Date {
 }
 
 export async function createManualTeamOrder(raw: unknown, actor = "Staff") {
+  if (raw && typeof raw === "object" && "mode" in raw) {
+    return createDepositDraft(raw, actor);
+  }
   const parsed = manualTeamOrderSchema.safeParse(raw);
   if (!parsed.success) {
     return {
@@ -122,4 +128,79 @@ export async function createManualTeamOrder(raw: unknown, actor = "Staff") {
   });
 
   return { ok: true as const, ...created, emailed };
+}
+
+const draftSchema = z.strictObject({
+  mode: z.literal("deposit"),
+  designId: z.uuid(),
+  revision: z.string().regex(/^\d+$/),
+  contactEmail: z.email(),
+  teamName: z.string().trim().min(1).max(150),
+  serviceLevel: z.literal("standard"),
+  productionStart: z.literal("after_deposit"),
+  requestedInHand: z.literal("asap"),
+  customerDatePromised: z.literal(false),
+  confirmProofReplacement: z.literal(true),
+  jerseyStyle: z.enum(["Standard Crew Neck", "V-Neck"]),
+  jerseyMaterial: z.enum(["dry-fit", "mesh"]),
+  unitCents: z.number().int().positive().max(100000),
+  instructions: z.string().trim().max(4000),
+  proofs: z.array(z.strictObject({
+    label: z.string().trim().min(1).max(60),
+    url: z.string().max(512).regex(/^https:\/\/wnbdipjkyfozqxrj\.public\.blob\.vercel-storage\.com\/design-proofs\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/),
+  })).min(1).max(8),
+  roster: z.array(z.strictObject({
+    design: z.string().trim().min(1).max(60),
+    name: z.string().trim().max(100),
+    number: z.string().trim().max(12),
+    sizes: z.strictObject({ jersey: z.string().min(1) }),
+    notes: z.string().max(500).optional(),
+  })).min(1).max(200),
+});
+
+export function validateDepositDraft(raw: unknown) {
+  const result = draftSchema.safeParse(raw);
+  if (!result.success) return { error: result.error.issues[0].path.join(".") + " — " + result.error.issues[0].message };
+  const input = result.data;
+  const issue = garmentPriceIssue(input);
+  if (issue) return { error: issue };
+  const labels = input.proofs.map(p => p.label);
+  if (new Set(labels.map(l => l.toLowerCase())).size !== labels.length ||
+      new Set(input.proofs.map(p => p.url)).size !== labels.length ||
+      input.proofs.some(p => !p.url.includes("/design-proofs/" + input.designId + "-") ||
+        !input.roster.some(r => r.design === p.label))) {
+    return { error: "Provide one distinct proof per roster design." };
+  }
+  for (const [index, row] of input.roster.entries()) {
+    const issue = rosterRowIssue(row, ["jersey"], "Baseball", input.proofs);
+    if (issue || !labels.includes(row.design)) return { error: "Row " + (index + 1) + " — " + (issue || "Check the design.") };
+  }
+  return { input };
+}
+
+async function createDepositDraft(raw: unknown, actor: string) {
+  const fail = (error: string) => ({ ok: false as const, error, fieldErrors: {} });
+  const result = validateDepositDraft(raw);
+  if (!result.input) return fail(result.error);
+  const input = result.input;
+  const db = getDb();
+  const [design] = await db.select().from(designRequests).where(eq(designRequests.id, input.designId)).limit(1);
+  if (!design || design.contactEmail.trim().toLowerCase() !== input.contactEmail.toLowerCase() ||
+      design.status !== "proof_sent" || !design.statusToken || design.archivedAt || design.rush || design.whiteLabel ||
+      design.approvedAt || design.approvedDesignUrl || design.approvedDesignUrls?.length ||
+      !/baseball/i.test(design.sport ?? "")) {
+    return fail("Select an active, standard baseball request awaiting approval for this customer.");
+  }
+  const [existing] = await db.select({ reference: teamOrders.reference }).from(teamOrders)
+    .where(eq(teamOrders.designRequestId, design.id)).limit(1);
+  if (existing) return fail("An order already exists for this request — " + existing.reference);
+  const created = await createTeamOrder({
+    teamName: input.teamName, contactName: design.contactName, contactEmail: design.contactEmail,
+    contactPhone: design.contactPhone ?? undefined, designRequestId: design.id,
+    discordThreadId: design.discordThreadId ?? undefined, sport: "Baseball", items: ["jersey"],
+    jerseyStyle: input.jerseyStyle, jerseyMaterial: input.jerseyMaterial,
+    requiresNames: input.roster.some(r => !!r.name),
+    namePlacement: input.roster.some(r => !!r.name) ? "back" : "none",
+  }, { ...input, design, actor });
+  return { ok: true as const, id: created.id, reference: created.reference, emailed: false };
 }

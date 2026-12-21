@@ -172,7 +172,20 @@ function ref() {
 }
 
 /** Coach creates a collecting order; returns tokens for the share + manage links. */
-export async function createTeamOrder(input: NewTeamOrder) {
+type ManualDraft = {
+  design: typeof designRequests.$inferSelect;
+  revision: string;
+  actor: string;
+  unitCents: number;
+  instructions: string;
+  proofs: { label: string; url: string }[];
+  roster: { name: string; number: string; sizes: { jersey: string }; design: string; notes?: string }[];
+};
+
+export async function createTeamOrder(input: NewTeamOrder, draft?: ManualDraft) {
+  if (draft && (input.reorder || input.manualTimeline || input.designRequestId !== draft.design.id)) {
+    throw new Error("A deposit draft requires its own current design.");
+  }
   const db = getDb();
   if (input.namePlacement !== undefined && !isNamePlacement(input.namePlacement)) {
     throw new Error("Choose a valid name placement.");
@@ -191,11 +204,19 @@ export async function createTeamOrder(input: NewTeamOrder) {
   const insert=db
     .insert(teamOrders)
     .values({
-      id, reference,
-      status: copy ? "in_production" : "collecting",
+      // Lock the reviewed design in the same transaction as the import. A stale
+      // version or a competing order returns NULL for the required primary key,
+      // rolling back the entire batch, including proof and audit changes.
+      id: draft ? sql`(select ${id}::uuid from design_requests d
+        where d.id = ${draft.design.id} and d.xmin::text = ${draft.revision}
+        and not exists (select 1 from team_orders t where t.design_request_id = d.id)
+        for update)` : id,
+      reference,
+      status: draft ? "draft" : copy ? "in_production" : "collecting",
       approvedDesignUrl: copy ? copy.approvedDesignUrl : input.approvedDesignUrl,
-      source:copy ? "Reorder "+copy.reference : undefined,
-      specialInstructions:copy?.instructions || undefined,
+      customJerseyCents: draft?.unitCents,
+      source: draft ? "Manual entry · deposit first" : copy ? "Reorder "+copy.reference : undefined,
+      specialInstructions: draft?.instructions || copy?.instructions || undefined,
       teamName: input.teamName,
       contactName: input.contactName,
       contactEmail: input.contactEmail,
@@ -213,9 +234,9 @@ export async function createTeamOrder(input: NewTeamOrder) {
       discordThreadId: input.discordThreadId,
       rushShipping: input.rushShipping ?? false,
       localPickup: copy?.localPickup ?? input.localPickup ?? false,
-      manualEntryAt: input.manualTimeline ? new Date() : undefined,
+      manualEntryAt: draft || input.manualTimeline ? new Date() : undefined,
       timelineStartAt: input.manualTimeline?.startAt,
-      turnaroundTier: input.manualTimeline?.tier,
+      turnaroundTier: draft ? "standard" : input.manualTimeline?.tier,
       requestedInHandAt: input.manualTimeline?.requestedInHandAt,
       customerDatePromised: input.manualTimeline?.customerDatePromised ?? false,
       promisedInHandAt: input.manualTimeline?.promisedInHandAt,
@@ -225,11 +246,39 @@ export async function createTeamOrder(input: NewTeamOrder) {
       smsOptInAt: input.smsOptIn ? new Date() : undefined,
       selfEntryToken,
       manageToken,
-      selfEntryOpen: !copy,
+      selfEntryOpen: !copy && !draft,
     })
     .returning();
 
-  if(copy){
+  if (draft) {
+    const { design, proofs, roster, actor } = draft;
+    const urls = proofs.map(p => p.url);
+    const previous = [...new Set([...(design.proofImages ?? []), ...(design.proofReviewUrls ?? []),
+      ...(design.supersededProofUrls ?? [])])];
+    // Stage the replacement set for review. Never change approvals, delivery
+    // timestamps or follow-up counters when saving an internal draft.
+    const stage = db.update(designRequests).set({
+      proofImages: [...new Set([...previous, ...urls])],
+      proofReviewUrls: urls,
+      supersededProofUrls: previous.filter(url => !urls.includes(url)),
+      proofLabels: { ...design.proofLabels, ...Object.fromEntries(proofs.map(p => [p.url, p.label])) },
+      updatedAt: new Date(),
+    }).where(eq(designRequests.id, design.id));
+    const rows = db.insert(teamOrderRoster).values(roster.map((row, position) => ({
+      teamOrderId: id, playerName: row.name || null, playerNumber: row.number || null,
+      size: row.sizes.jersey, sizes: row.sizes, notes: row.notes, design: row.design,
+      quantity: 1, position, filledBy: "coach",
+    })));
+    const event = db.insert(crmActivity).values({
+      email: input.contactEmail.toLowerCase(), actor, action: "Manual deposit draft created",
+      detail: { order: reference, note: [
+        design.reference, roster.length + " jerseys at " + draft.unitCents + " cents each",
+        "Proofs staged for review: " + proofs.map(p => p.label).join(", "),
+        "Standard after payment, ASAP, no promised date. No notification sent.",
+      ].join(" · ") },
+    });
+    await db.batch([insert, stage, rows, event]);
+  } else if(copy){
     const event=db.insert(crmActivity).values({email:input.contactEmail.trim().toLowerCase(),actor:copy.actor,
       action:"Reorder created",detail:{order:reference,note:"Copied "+copy.reference+" · "+copy.roster.length+" roster rows"}});
     if(copy.roster.length){
