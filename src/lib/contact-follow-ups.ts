@@ -1,6 +1,8 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { blocked, callbackState, unsuccessful } from "./call-state";
+import { and, desc, eq, inArray, max } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
+  callDialResults,
   designRequests,
   orderItems,
   orders,
@@ -13,7 +15,7 @@ import { toE164 } from "@/lib/sms";
 import { isTeamOrderPaidInFull } from "@/lib/team-order-payment-state";
 
 export type FollowUpCategory = "due" | "scheduled" | "needs_gary" | "closed" | "archived";
-export type FollowUpReasonKind = "roster_incomplete" | "deposit" | "design_fee" | "proof_review" | "approved_no_order";
+export type FollowUpReasonKind = "callback" | "roster_incomplete" | "deposit" | "design_fee" | "proof_review" | "approved_no_order";
 
 export type FollowUpReason = {
   kind: FollowUpReasonKind;
@@ -145,7 +147,7 @@ function matchesCandidate(candidate: Candidate, phone: string | null, email: str
  * a caller never chases a customer for something our team still owes them. */
 export async function getContactFollowUps(now = new Date()): Promise<ContactFollowUp[]> {
   const db = getDb();
-  const [teamOrderRows, designs, shopOrders, contacts] = await Promise.all([
+  const [teamOrderRows, designs, shopOrders, contacts, misses] = await Promise.all([
     db
       .select({
         id: teamOrders.id,
@@ -213,6 +215,7 @@ export async function getContactFollowUps(now = new Date()): Promise<ContactFoll
       .select({
         phone: smsContacts.phone,
         name: smsContacts.name,
+        callOutcome: smsContacts.callOutcome,
         followUpStatus: smsContacts.followUpStatus,
         nextFollowUpAt: smsContacts.nextFollowUpAt,
         followUpUpdatedAt: smsContacts.followUpUpdatedAt,
@@ -220,6 +223,8 @@ export async function getContactFollowUps(now = new Date()): Promise<ContactFoll
         doNotCallAt: smsContacts.doNotCallAt,
       })
       .from(smsContacts),
+    db.select({ phone: callDialResults.phone, at: max(callDialResults.receivedAt) })
+      .from(callDialResults).where(inArray(callDialResults.status, unsuccessful)).groupBy(callDialResults.phone),
   ]);
 
   const activeOrderDesignIds = new Set(
@@ -367,6 +372,25 @@ export async function getContactFollowUps(now = new Date()): Promise<ContactFoll
     }
   }
 
+  // Call-only contacts must survive even when no order or design is stalled.
+  // One callback per phone, independent of how often the provider retries.
+  const missedAt = new Map(misses.map(m => [m.phone, m.at]));
+  const contactByPhone = new Map(contacts.map(c => [c.phone, c]));
+  for (const phone of new Set([...missedAt.keys(), ...contactByPhone.keys()])) {
+    const contact = contactByPhone.get(phone);
+    const missed = missedAt.get(phone) ?? undefined;
+    const state = callbackState(contact, missed);
+    if (!state || (!missed && !contact?.callOutcome)) continue;
+    if (blocked(contact) && !candidates.has(phone)) continue;
+    const at = missed ?? contact?.followUpUpdatedAt;
+    if (!at) continue;
+    addCandidate(candidates, {
+      phone, name: contact?.name || phone, team: "",
+      reason: { kind: "callback", label: state, detail: "Phone follow-up", reference: "Phone",
+        sourceAt: at.toISOString(), resumeUrl: null, textMessage: null },
+    });
+  }
+
   const phones = [...candidates.keys()];
   if (phones.length === 0) return [];
   const candidateList = [...candidates.values()];
@@ -415,7 +439,7 @@ export async function getContactFollowUps(now = new Date()): Promise<ContactFoll
     shopItemsByOrder.set(row.orderId, item);
   }
 
-  const contactByPhone = new Map(contacts.map((contact) => [contact.phone, contact]));
+
   const notesByPhone = new Map<string, ContactFollowUp["notes"]>();
   for (const note of internalNotes) {
     const list = notesByPhone.get(note.phone) ?? [];
@@ -438,7 +462,11 @@ export async function getContactFollowUps(now = new Date()): Promise<ContactFoll
       candidate.reasons.some((reason) => new Date(reason.sourceAt).getTime() > contact.followUpUpdatedAt!.getTime()),
     );
     const savedStatus = contact?.followUpStatus ?? "active";
-    const status = contact?.doNotCallAt ? "do_not_call" : savedStatus === "closed" && hasNewSource ? "active" : savedStatus;
+    const newMiss = missedAt.get(candidate.phone);
+    const dueToMiss = newMiss && (!contact?.followUpUpdatedAt || newMiss > contact.followUpUpdatedAt);
+    const status = blocked(contact) ? "do_not_call"
+      : dueToMiss && savedStatus !== "needs_gary" ? "active"
+      : savedStatus === "closed" && hasNewSource ? "active" : savedStatus;
     const category: FollowUpCategory =
       status === "archived"
         ? "archived"
@@ -446,7 +474,7 @@ export async function getContactFollowUps(now = new Date()): Promise<ContactFoll
         ? "closed"
         : status === "needs_gary"
           ? "needs_gary"
-          : contact?.nextFollowUpAt && contact.nextFollowUpAt.getTime() > now.getTime()
+          : !dueToMiss && contact?.nextFollowUpAt && contact.nextFollowUpAt.getTime() > now.getTime()
             ? "scheduled"
             : "due";
     const orderHistory: FollowUpOrderHistory[] = [
@@ -524,14 +552,14 @@ export async function getContactFollowUps(now = new Date()): Promise<ContactFoll
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return {
       phone: candidate.phone,
-      name: candidate.name || contact?.name || candidate.phone,
+      name: contact?.name && toE164(contact.name) !== candidate.phone ? contact.name : candidate.name || candidate.phone,
       teams: [...candidate.teams],
       category,
       status,
       nextFollowUpAt: contact?.nextFollowUpAt?.toISOString() ?? null,
       followUpUpdatedAt: contact?.followUpUpdatedAt?.toISOString() ?? null,
       followUpUpdatedBy: contact?.followUpUpdatedBy ?? null,
-      doNotCall: Boolean(contact?.doNotCallAt),
+      doNotCall: blocked(contact),
       reasons: candidate.reasons.sort((a, b) => a.sourceAt.localeCompare(b.sourceAt)),
       orderHistory,
       designHistory,
@@ -543,6 +571,10 @@ export async function getContactFollowUps(now = new Date()): Promise<ContactFoll
     const category = categoryRank[a.category] - categoryRank[b.category];
     if (category) return category;
     if (a.category === "scheduled") return (a.nextFollowUpAt ?? "").localeCompare(b.nextFollowUpAt ?? "");
+    if (a.category === "due") {
+      const priority = (c: ContactFollowUp) => c.reasons.some(r => r.kind === "callback") ? 0 : 1;
+      if (priority(a) !== priority(b)) return priority(a) - priority(b);
+    }
     return a.reasons[0].sourceAt.localeCompare(b.reasons[0].sourceAt);
   });
 }

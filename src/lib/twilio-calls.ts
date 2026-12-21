@@ -1,7 +1,8 @@
 import "server-only";
+import type { Leg, Recording } from "./call-state";
 
 // Live call log straight from Twilio's REST API - no local table to keep in
-// sync, always accurate. We list recent calls, collapse the internal dial legs,
+// sync. We list recent calls, collapse the internal dial legs,
 // and attach each call's recording. Recording audio is streamed through an
 // authenticated admin route (Twilio media needs our credentials), never a
 // public link.
@@ -9,19 +10,6 @@ import "server-only";
 export function twilioVoiceEnabled(): boolean {
   return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN);
 }
-
-export type CallRecord = {
-  sid: string;
-  direction: "inbound" | "outbound";
-  otherParty: string; // the customer's number (from on inbound, to on outbound)
-  ourNumber: string;
-  status: string; // completed | no-answer | busy | failed | canceled | ...
-  answered: boolean;
-  startTime: string | null; // ISO
-  durationSec: number;
-  recordingSid?: string;
-  recordingSec?: number;
-};
 
 function auth(): string {
   return "Basic " + Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString("base64");
@@ -32,7 +20,7 @@ async function tw(path: string): Promise<Record<string, unknown> | null> {
   try {
     const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${acct}/${path}`, {
       headers: { Authorization: auth() },
-      cache: "no-store",
+      cache: "no-store", signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;
     return (await res.json()) as Record<string, unknown>;
@@ -41,58 +29,36 @@ async function tw(path: string): Promise<Record<string, unknown> | null> {
   }
 }
 
-/** Recent calls with recordings attached, newest first. Internal dial legs
- *  (a call with a parent) are collapsed into their parent so each row is one
- *  real conversation. */
-export async function listRecentCalls(limit = 40): Promise<CallRecord[]> {
-  if (!twilioVoiceEnabled()) return [];
-  const [callsRes, recsRes] = await Promise.all([
-    tw(`Calls.json?PageSize=${Math.min(limit * 2, 100)}`),
-    tw(`Recordings.json?PageSize=100`),
+// Only take pagination tokens from provider URLs. Never forward credentials
+// to a supplied URL. Consolidate across pages, since sibling legs can straddle them.
+async function pages(resource: "Calls" | "Recordings", count: number, through?: string) {
+  const key = resource.toLowerCase();
+  const params = new URLSearchParams({ PageSize: "100" });
+  if (through) params.set(resource === "Calls" ? "StartTime<" : "DateCreated<", through);
+  const rows: unknown[] = [];
+  for (let page = 0; page < count; page++) {
+    const data = await tw(resource + ".json?" + params);
+    if (!Array.isArray(data?.[key])) throw new Error("Could not load " + resource);
+    rows.push(...data[key]);
+    if (!data.next_page_uri) return { rows, more: false };
+    const next = new URL(String(data.next_page_uri), "https://api.twilio.com").searchParams;
+    const token = next.get("PageToken");
+    if (!token) throw new Error("Incomplete page from " + resource);
+    params.set("PageToken", token);
+    params.set("Page", next.get("Page") || String(page + 1));
+  }
+  return { rows, more: true };
+}
+
+export async function listRecentCalls(count: number, through?: string) {
+  const [calls, audio] = await Promise.all([
+    pages("Calls", count, through),
+    pages("Recordings", count, through).catch(() => null),
   ]);
-  const calls = (callsRes?.calls as any[]) ?? [];
-  const recordings = (recsRes?.recordings as any[]) ?? [];
-
-  // recording by the call sid it was captured on
-  const recByCall = new Map<string, { sid: string; duration: number }>();
-  for (const r of recordings) recByCall.set(r.call_sid, { sid: r.sid, duration: Number(r.duration) || 0 });
-
-  // child dial legs grouped by parent, so a parent can inherit a leg's recording
-  const childrenByParent = new Map<string, any[]>();
-  for (const c of calls) {
-    if (c.parent_call_sid) {
-      const arr = childrenByParent.get(c.parent_call_sid) ?? [];
-      arr.push(c);
-      childrenByParent.set(c.parent_call_sid, arr);
-    }
-  }
-
-  const out: CallRecord[] = [];
-  for (const c of calls) {
-    if (c.parent_call_sid) continue; // collapse legs into the parent row
-    const inbound = c.direction === "inbound";
-    // Find a recording on this call or any of its dial legs.
-    let rec = recByCall.get(c.sid);
-    if (!rec) {
-      for (const child of childrenByParent.get(c.sid) ?? []) {
-        const cr = recByCall.get(child.sid);
-        if (cr) { rec = cr; break; }
-      }
-    }
-    out.push({
-      sid: c.sid,
-      direction: inbound ? "inbound" : "outbound",
-      otherParty: inbound ? c.from : c.to,
-      ourNumber: inbound ? c.to : c.from,
-      status: c.status,
-      answered: c.status === "completed" && (Number(c.duration) || 0) > 0,
-      startTime: c.start_time ? new Date(c.start_time).toISOString() : null,
-      durationSec: Number(c.duration) || 0,
-      recordingSid: rec?.sid,
-      recordingSec: rec?.duration,
-    });
-  }
-  return out.slice(0, limit);
+  return {
+    calls: calls.rows as Leg[], more: calls.more,
+    recordings: (audio?.rows ?? []) as Recording[], audioUnavailable: !audio, partialAudio: Boolean(audio?.more),
+  };
 }
 
 /** Fetch one recording's MP3 bytes (authenticated) for the admin audio proxy. */
