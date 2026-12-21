@@ -1,3 +1,4 @@
+import { callPermission } from "@/lib/call-permission";
 import { NextResponse } from "next/server";
 import { validTwilioSignature, formParams } from "@/lib/twilio-webhook";
 
@@ -24,6 +25,8 @@ export async function POST(req: Request) {
   if (!/^\+1\d{10}$/.test(to)) {
     return xml(`<Say voice="Polly.Matthew">Invalid number.</Say>`);
   }
+  const denial = await callPermission(to);
+  if (denial) return xml(`<Say voice="Polly.Matthew">${denial}</Say>`);
   const callerId = process.env.TWILIO_FROM || "+13524147270";
   return xml(`<Dial callerId="${callerId}" answerOnBridge="true"><Number>${to}</Number></Dial>`);
 }

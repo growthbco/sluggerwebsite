@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ContactFollowUp, FollowUpCategory, FollowUpReasonKind } from "@/lib/contact-follow-ups";
 
-type Outcome = "no_answer" | "voicemail" | "spoke_follow_up" | "sent_link" | "needs_gary" | "completed" | "not_interested" | "do_not_call";
+import { outcomes as OUTCOMES, needsNext as NEEDS_NEXT, matchesSearch, type Outcome } from "@/lib/call-state";
 type QueueAction = Outcome | "archive" | "restore";
 type StageFilter = "all" | FollowUpReasonKind;
 
@@ -16,21 +16,16 @@ const TABS: Array<{ key: FollowUpCategory; label: string }> = [
   { key: "closed", label: "Closed" },
   { key: "archived", label: "Archived" },
 ];
-const OUTCOMES: Array<{ value: Outcome; label: string }> = [
-  { value: "no_answer", label: "No answer" },
-  { value: "voicemail", label: "Left voicemail" },
-  { value: "spoke_follow_up", label: "Spoke — call again" },
-  { value: "sent_link", label: "Sent link" },
-  { value: "needs_gary", label: "Needs Gary" },
-  { value: "completed", label: "Done / converted" },
-  { value: "not_interested", label: "Not interested" },
-  { value: "do_not_call", label: "Do not call" },
-];
 const STAGE_FILTERS: Array<{ key: StageFilter; label: string; description: string }> = [
   {
     key: "all",
     label: "All customer steps",
     description: "Everyone in the selected call-queue status.",
+  },
+  {
+    key: "callback",
+    label: "Callbacks",
+    description: "Missed calls and staff follow-ups, including callers without an order.",
   },
   {
     key: "roster_incomplete",
@@ -53,7 +48,7 @@ const STAGE_FILTERS: Array<{ key: StageFilter; label: string; description: strin
     description: "Proof sent; waiting for approval or requested changes.",
   },
 ];
-const NEEDS_NEXT = new Set<Outcome>(["no_answer", "voicemail", "spoke_follow_up", "sent_link"]);
+
 const prettyLabel = (value: string) => value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 const prettyPhone = (phone: string) => {
@@ -137,7 +132,7 @@ export function FollowUpQueue({ contacts, asOf, canText }: { contacts: ContactFo
     if (stage !== "all" && !contact.reasons.some((reason) => reason.kind === stage)) return false;
     const needle = query.trim().toLowerCase();
     if (!needle) return true;
-    return `${contact.name} ${contact.phone} ${contact.teams.join(" ")} ${contact.reasons.map((reason) => `${reason.label} ${reason.reference}`).join(" ")} ${contact.orderHistory.map((order) => `${order.reference} ${order.teamName ?? ""} ${order.items.join(" ")}`).join(" ")} ${contact.designHistory.map((design) => `${design.reference} ${design.teamName} ${design.products.join(" ")}`).join(" ")}`.toLowerCase().includes(needle);
+    return matchesSearch(needle, contact.phone, `${contact.name} ${contact.phone} ${contact.teams.join(" ")} ${contact.reasons.map((reason) => `${reason.label} ${reason.reference}`).join(" ")} ${contact.orderHistory.map((order) => `${order.reference} ${order.teamName ?? ""} ${order.items.join(" ")}`).join(" ")} ${contact.designHistory.map((design) => `${design.reference} ${design.teamName} ${design.products.join(" ")}`).join(" ")}`);
   });
 
   function openDetails(contact: ContactFollowUp) {
@@ -296,7 +291,7 @@ export function FollowUpQueue({ contacts, asOf, canText }: { contacts: ContactFo
           <p className="text-[10px] uppercase tracking-[0.22em] text-muted">Customer follow-up</p>
           <h1 className="display mt-1 text-3xl text-foreground sm:text-4xl">Call Queue</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            People stalled between design, roster, and payment. Filter by the exact step they still need to finish, then log every outcome so the next call is clear.
+            Missed calls, callbacks and customers waiting on a design, roster or payment step. Filter by the exact step they still need to finish, then log every outcome so the next call is clear.
           </p>
         </div>
         <div className="rounded-lg border border-brand/30 bg-brand/10 px-4 py-3 text-right">
@@ -327,7 +322,7 @@ export function FollowUpQueue({ contacts, asOf, canText }: { contacts: ContactFo
       </div>
       <div className="mt-4">
         <p className="text-[10px] uppercase tracking-[0.18em] text-muted">Filter by what the customer needs to do next</p>
-        <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-6">
           {STAGE_FILTERS.map((filter) => (
             <button
               key={filter.key}
@@ -389,6 +384,10 @@ export function FollowUpQueue({ contacts, asOf, canText }: { contacts: ContactFo
                   {contact.nextFollowUpAt && category === "scheduled" && (
                     <p className="mt-3 text-xs text-brand">Next call: {fmt(contact.nextFollowUpAt)} ET</p>
                   )}
+                  {category === "due" && contact.nextFollowUpAt && contact.nextFollowUpAt <= asOf && (
+                    <p className="mt-2 text-xs text-amber-600">Overdue since {fmt(contact.nextFollowUpAt)} ET</p>
+                  )}
+                  {contact.followUpUpdatedBy && <p className="mt-2 text-xs text-muted">Last updated by {contact.followUpUpdatedBy}</p>}
                   {notes[0] && (
                     <p className="mt-3 line-clamp-2 text-xs leading-5 text-muted">
                       Latest note: {notes[0].body.replaceAll("\n", " ")} · {notes[0].staff ?? "Staff"}

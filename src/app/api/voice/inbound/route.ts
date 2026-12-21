@@ -19,7 +19,7 @@ export async function POST(req: Request) {
   const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Say voice="Polly.Matthew">Thanks for calling Slugger Athletics. This call may be recorded for quality purposes.</Say>
-  <Dial record="record-from-answer-dual" recordingStatusCallback="${esc(`${SITE}/api/voice/recording`)}" answerOnBridge="true" callerId="${esc(params.To ?? "")}">
+  <Dial action="${esc(`${SITE}/api/voice/dial-result`)}" method="POST" record="record-from-answer-dual" recordingStatusCallback="${esc(`${SITE}/api/voice/recording`)}" answerOnBridge="true" callerId="${esc(params.To ?? "")}">
     <Client>slugger</Client>
     <Number>${esc(FORWARD_TO)}</Number>
   </Dial>

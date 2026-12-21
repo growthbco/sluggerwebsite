@@ -42,6 +42,7 @@ export async function POST(req: Request) {
   const nextFollowUpAt = new Date(now.getTime() + 48 * 60 * 60 * 1000);
   const state = {
     name: contact.name,
+    callOutcome: "sent_link",
     followUpStatus: "scheduled",
     nextFollowUpAt,
     followUpUpdatedAt: now,
