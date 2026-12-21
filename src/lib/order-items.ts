@@ -45,7 +45,7 @@ const DESIGN_PRODUCT_LABELS: Record<string, RegExp> = {
   jersey: /\b(jersey|shirt|uniform)\b/i,
   hockey_jersey: /\b(hockey|sweater)\b/i,
   flag_football_jersey: /\b(flag football|compression)\b/i,
-  practice_jersey: /\bpractice jersey\b/i,
+  practice_jersey: /\bpractice[ -]+(?:jerseys?|shirts?)\b/i,
   polo: /\bpolo\b/i,
   polo_pin_dot: /\b(pin[\s-]?dot polo|polo)\b/i,
   knickers: /\bknickers?\b/i,
@@ -311,6 +311,7 @@ export function itemKeysFromDesignProducts(productTypes?: string[] | null): stri
     if (/cheer/.test(p)) push(/rhinestone/.test(p) ? "cheer_uniform_rhinestone" : "cheer_uniform");
     else if (/polo/.test(p) && /pin[\s-]?dot/.test(p)) push("polo_pin_dot");
     else if (/polo/.test(p)) push("polo");
+    else if (DESIGN_PRODUCT_LABELS.practice_jersey.test(p)) push("practice_jersey");
     else if (/jersey|shirt/.test(p)) push("jersey");
     else if (/jacket|warm[\s-]?up/.test(p)) push("jacket");
     else if (/hoodie|sweat/.test(p)) push("hoodie");

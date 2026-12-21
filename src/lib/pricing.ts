@@ -7,13 +7,16 @@
 export type PriceRow = { item: string; priceCents: number; note?: string };
 export type PriceGroup = { group: string; rows: PriceRow[] };
 
+export const PRACTICE_JERSEY_CENTS = 2500;
+export const PRACTICE_JERSEY_PRICE = formatDollars(PRACTICE_JERSEY_CENTS);
+
 export const PRICE_LIST: PriceGroup[] = [
   {
     group: "Jerseys & Shirts",
     rows: [
       { item: "Round-Neck Jersey (any sport)", priceCents: 2800, note: "Baseball, softball, soccer, pickleball & more - your choice of mesh or dry-fit material" },
       { item: "V-Neck Jersey", priceCents: 3000, note: "Fully sublimated with names, numbers, and custom design included" },
-      { item: "Dry-Fit Practice Jersey", priceCents: 2000, note: "Lightweight practice-weight shirt (not a game jersey) - practice sets, coaches, parents & fans" },
+      { item: "Dry-Fit Practice Jersey", priceCents: PRACTICE_JERSEY_CENTS, note: "Lightweight practice-weight shirt (not a game jersey) - practice sets, coaches, parents & fans" },
       { item: "Custom Polo", priceCents: 3500, note: "Choose Dri-Fit or Pin-Dot material" },
       { item: "Long-Sleeve Shirt", priceCents: 3200 },
       { item: "Two-Button Jersey", priceCents: 3200 },
