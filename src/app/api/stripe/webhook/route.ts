@@ -2,7 +2,7 @@ import { approvedDesignOptions } from "@/lib/approved-design-options";
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { postOrderToDiscord, postStoreOrderToDiscord, postTeamOrderPaidToDiscord, postAddonToDesignerDiscord, postDesignThreadUpdate } from "@/lib/discord";
 import { dbEnabled, getDb } from "@/db";
 import { designRequests, teamOrders, teams } from "@/db/schema";
@@ -233,7 +233,9 @@ export async function POST(req: Request) {
                   ...deliveryPatch,
                 },
           )
-          .where(eq(teamOrders.id, session.metadata.teamOrderId))
+          // A redelivered payment must not overwrite the recorded payment
+          // date or move a fully paid order out of its staff-selected stage.
+          .where(and(eq(teamOrders.id, session.metadata.teamOrderId), isNull(teamOrders.invoicePaidAt)))
           .returning({
             id: teamOrders.id,
             reference: teamOrders.reference,

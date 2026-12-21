@@ -57,7 +57,7 @@ export async function POST(req: Request) {
       ok: true,
       reference: o.reference,
       team: o.teamName.trim(),
-      status: TEAM_STATUS[o.status] ?? o.status,
+      status: o.status === "in_production" && o.invoicePaidAt ? "In production · Paid in full" : TEAM_STATUS[o.status] ?? o.status,
       shipped: Boolean(o.shippedAt),
       tracking: o.trackingNumber ? { number: o.trackingNumber, url: trackingUrlForCarrier(o.trackingNumber, o.shipCarrier) } : null,
     });

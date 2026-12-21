@@ -5,7 +5,9 @@ import { redirect } from "next/navigation";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
 import { crmCosts, customers, designRequests, teamOrders, teamOrderAddons } from "@/db/schema";
-import { getAdminSession, adminEnabled } from "@/lib/admin-auth";
+import { getAdminSession, adminEnabled, canAccessApi } from "@/lib/admin-auth";
+import { editableStage } from "@/lib/team-order-stage";
+import { AdminTeamOrderStatus } from "@/components/admin-team-order-status";
 import { getRoster } from "@/lib/team-orders";
 import { reviewTeamPricing } from "@/lib/team-order-profit";
 import { computeTeamOrderPricing, estimateOrderWeightOz, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
@@ -264,8 +266,8 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
     });
   } else if (sort === "target") {
     activeOrders.sort((a, b) => {
-      const aComplete = a.shippedAt ? 2 : (a.invoicePaidAt || a.status === "paid" ? 1 : 0);
-      const bComplete = b.shippedAt ? 2 : (b.invoicePaidAt || b.status === "paid" ? 1 : 0);
+      const aComplete = a.shippedAt ? 2 : (a.status === "paid" ? 1 : 0);
+      const bComplete = b.shippedAt ? 2 : (b.status === "paid" ? 1 : 0);
       if (aComplete !== bComplete) return aComplete - bComplete;
       const at = orderTimelines.get(a.id)?.selectedTargetAt?.getTime() ?? Number.POSITIVE_INFINITY;
       const bt = orderTimelines.get(b.id)?.selectedTargetAt?.getTime() ?? Number.POSITIVE_INFINITY;
@@ -477,6 +479,7 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
                 const deposit = o.depositCents ?? (estimate ? Math.round(estimate / 2) : 0);
                 const payment = getTeamOrderPaymentSummary({ ...o, totalCents: estimate ?? null, depositCents: deposit });
                 const paid = payment.paidInFull;
+                const stage = canAccessApi(session.role, "money") ? editableStage(o) : null;
                 const balanceDue = payment.balanceCents;
                 const fulfilled = o.status === "shipped" || Boolean(o.shippedAt);
                 const timeline = orderTimelines.get(o.id)!;
@@ -535,7 +538,12 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
                     <td className="px-3 py-3">
                       <AdminFinalMockup teamName={o.teamName} images={finalMockups} />
                     </td>
-                    <td className="px-3 py-3"><Badge label={o.localPickup && o.deliveredAt ? "picked_up" : o.status} /></td>
+                    <td className="px-3 py-3">
+                      <div className="flex flex-col items-start gap-2">
+                        <Badge label={o.localPickup && o.deliveredAt ? "picked_up" : o.status} />
+                        {stage && <AdminTeamOrderStatus key={stage} id={o.id} team={o.teamName} reference={o.reference} status={stage} />}
+                      </div>
+                    </td>
                     <td className="px-3 py-3 text-foreground">
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span className="whitespace-nowrap">
@@ -666,6 +674,8 @@ export default async function AdminTeamOrdersPage({ searchParams }: { searchPara
                               {!o.localPickup && o.trackingNumber && <TrackingInfo trackingNumber={o.trackingNumber} labelUrl={o.labelUrl} />}
                             </>
                           )
+                        ) : stage === "in_production" ? (
+                          <span className="text-xs display text-green-400 whitespace-nowrap">Paid in full</span>
                         ) : paid ? (
                           o.localPickup ? (
                             <>

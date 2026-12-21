@@ -214,6 +214,7 @@ export async function TeamOrderManageSection({ order }: { order: TeamOrderRow })
   const money = (c: number) => `$${(c / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const titleCaseStatus = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
   const paid = Boolean(order.invoicePaidAt);
+  const paidInProduction = paid && order.status === "in_production" && !order.shippedAt && !order.deliveredAt;
   const started = Boolean(order.depositPaidAt);
   const payUrl = order.fullInvoiceUrl || order.invoiceUrl;
   const totalCents = order.quotedTotalCents ?? quote.totalCents;
@@ -246,6 +247,8 @@ export async function TeamOrderManageSection({ order }: { order: TeamOrderRow })
       ? "Pickup pending"
     : order.status === "shipped" || order.shippedAt
     ? "Shipped"
+    : paidInProduction
+      ? "In production · Paid in full"
     : paid
       ? "Paid"
     : started
@@ -259,6 +262,8 @@ export async function TeamOrderManageSection({ order }: { order: TeamOrderRow })
             : titleCaseStatus(order.status);
   const nextStepHeading = order.deliveredAt
     ? order.localPickup ? "Your pickup is complete" : "Your order was delivered"
+    : paidInProduction
+      ? "Production is underway"
     : order.localPickup && paid
       ? "Your pickup is being prepared"
     : outboundTrack

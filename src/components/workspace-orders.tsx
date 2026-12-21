@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import type { WorkspaceOrder } from "@/lib/workspace-orders";
+import { AdminTeamOrderStatus } from "./admin-team-order-status";
 import "./workspace-lists.css";
 
 const stages = {
@@ -52,6 +53,9 @@ function OrderCard({order:o, detail=false}:{order:WorkspaceOrder; detail?:boolea
         <span className="display text-brand">Open order →</span>
       </>}
     </Link>
+    {!detail && o.editableStage && <div className="px-3.5 pb-3.5">
+      <AdminTeamOrderStatus id={o.id} team={o.team} reference={o.reference} status={o.editableStage} />
+    </div>}
   </article>;
 }
 

@@ -21,8 +21,8 @@ function subscribe(l: () => void) {
 export const STAGE_CHIPS: { label: string; value: string }[] = [
   { label: "📋 New roster", value: "submitted" },
   { label: "🧾 Invoiced", value: "quoted" },
-  { label: "💰 Deposit paid", value: "in_production" },
-  { label: "💸 Paid in full", value: "paid" },
+  { label: "In production", value: "in_production" },
+  { label: "Paid", value: "paid" },
   { label: "🚚 Shipped", value: "shipped" },
 ];
 
@@ -34,7 +34,7 @@ export const ORDER_STAGES: { value: string; title: string }[] = [
   { value: "submitted", title: "Needs invoice" },
   { value: "quoted", title: "Awaiting payment" },
   { value: "in_production", title: "In production" },
-  { value: "paid", title: "Ready to ship" },
+  { value: "paid", title: "Paid" },
   { value: "shipped", title: "Shipped" },
 ];
 

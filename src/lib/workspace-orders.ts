@@ -3,6 +3,7 @@ import { getDb } from "@/db";
 import { teamOrders as o, designRequests as d } from "@/db/schema";
 import { buildDeliveryTimeline, type DeliveryTier } from "./delivery-timeline";
 import { approvedMockupImages } from "./design-requests";
+import { editableStage } from "./team-order-stage";
 
 // Only staff views with financial access use these summaries. Return the
 // selected artwork and timeline, never the original files or access tokens.
@@ -16,7 +17,7 @@ export async function workspaceOrders(filter?: {order: string} | {design: string
     rush:o.rushShipping, quote:o.quotedTotalCents, tier:o.turnaroundTier,
     submitted:o.submittedAt, started:o.timelineStartAt, pickup:o.localPickup,
     deposit:o.depositCents, deposited:o.depositPaidAt, paid:o.invoicePaidAt,
-    created:o.createdAt, shipped:o.shippedAt, promised:o.promisedInHandAt,
+    created:o.createdAt, shipped:o.shippedAt, delivered:o.deliveredAt, promised:o.promisedInHandAt,
     requested:o.requestedInHandAt,
   }).from(o).leftJoin(d, eq(o.designRequestId,d.id))
     .where(and(isNull(o.archivedAt), filter && ("order" in filter ? eq(o.id,filter.order) : eq(o.designRequestId,filter.design))))
@@ -42,6 +43,7 @@ export async function workspaceOrders(filter?: {order: string} | {design: string
     const warning = closed || ["on_track","no_date"].includes(timeline.risk) ? null : timeline.riskLabel;
     return {
       id, reference, team, contact, status, design, quote, deposit, artwork, warning,
+      editableStage: editableStage({ status, invoicePaidAt: paid, shippedAt: shipped, deliveredAt: row.delivered, archivedAt: null }),
       tier: timeline.tier, rush: timeline.tier !== "standard", closed,
       approvedCount: approved.length || (artwork ? 1 : 0),
       created:created.toISOString(), shipped:shipped?.toISOString(), paid:paid?.toISOString(),

@@ -16,7 +16,7 @@ const ORDER_LABELS: Record<string, string> = {
   collecting: "Roster: collecting players",
   submitted: "Roster submitted - awaiting deposit invoice",
   quoted: "Deposit invoice sent - awaiting payment",
-  in_production: "Deposit paid - IN PRODUCTION",
+  in_production: "IN PRODUCTION",
   paid: "PAID IN FULL - ready to ship",
   shipped: "SHIPPED",
   cancelled: "Order cancelled",

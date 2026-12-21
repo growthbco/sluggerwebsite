@@ -449,7 +449,7 @@ const ORDER_STATUS_MEANING: Record<string, string> = {
   collecting: "the roster link is open and players are still adding themselves",
   submitted: "the roster is in and we owe them the deposit invoice",
   quoted: "the invoice went out and we're waiting on the 50% deposit",
-  in_production: "the deposit is paid and their gear is being made now",
+  in_production: "their gear is being made now",
   paid: "it's paid in full and about to ship",
   shipped: "it already shipped",
 };

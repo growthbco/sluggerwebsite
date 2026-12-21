@@ -42,7 +42,7 @@ export function AdminSearch({ statuses, initialStatus }: { statuses: string[]; i
       el.style.display = (sectionCounts.get(sec) ?? 0) === 0 ? "" : "none";
     });
     void anyShown;
-  }, [q, status]);
+  }, [q, status, statuses]);
 
   return (
     <div ref={ref} className="mt-4 space-y-2">

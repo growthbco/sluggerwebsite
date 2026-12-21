@@ -11,6 +11,8 @@ import { getRoster, getPrintableJerseys, getSiblingPrintOrders, findRelatedOrder
 import { computeTeamOrderPricing, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { getTeamOrderPaymentSummary } from "@/lib/team-order-payment-state";
+import { editableStage } from "@/lib/team-order-stage";
+import { AdminTeamOrderStatus } from "@/components/admin-team-order-status";
 import { itemLabel, sizeBreakdown, formatSize } from "@/lib/order-items";
 import { quoteShippingCents } from "@/lib/ship-quote";
 import { inboundTrackingUrlFor } from "@/lib/tracking";
@@ -142,6 +144,8 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
   const deposit = o.depositCents ?? (estimate ? Math.round(estimate / 2) : 0);
   const payment = getTeamOrderPaymentSummary({ ...o, totalCents: estimate, depositCents: deposit });
   const paid = payment.paidInFull;
+  const stage = canAccessApi(session.role, "money") ? editableStage(o) : null;
+  const paidInProduction = stage === "in_production";
   const fulfilled = Boolean(o.shippedAt) || o.status === "shipped";
   const legacyRushDeposit = Boolean(o.rushShipping && o.depositPaidAt && !paid);
   const designBlocksOrder = !hasApprovedDesign && !o.timelineStartAt && !paid && !o.depositPaidAt && !fulfilled;
@@ -175,6 +179,8 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
       ? o.localPickup && !o.deliveredAt
         ? { text: "Local pickup needs customer handoff confirmation", tone: "text-amber-300" }
         : { text: `${o.localPickup ? "Picked up" : "Shipped"} - nothing left to do`, tone: "text-green-400" }
+      : paidInProduction
+        ? { text: "Production is underway. Change status back to Paid when ready for shipping or pickup.", tone: "text-sky-400" }
       : paid
         ? o.localPickup
           ? { text: "Paid in full - hand off the complete order and mark it picked up", tone: "text-green-400" }
@@ -203,7 +209,7 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
   // sections below keep only secondary / edge controls to avoid a second big
   // button for the same stage.
   const nextAction =
-    o.archivedAt || (fulfilled && paid && (!o.localPickup || o.deliveredAt)) ? null
+    o.archivedAt || paidInProduction || (fulfilled && paid && (!o.localPickup || o.deliveredAt)) ? null
       : fulfilled && !paid
         ? <a href={`/api/admin/team-order/invoice-view?id=${o.id}`} target="_blank" rel="noopener noreferrer" className="clip-slant bg-brand text-on-brand display text-sm px-5 py-2.5 hover:bg-brand-dark whitespace-nowrap">{payment.balanceCents != null && payment.balanceCents > 0 ? "View balance invoice" : "Review payment"}</a>
       : designBlocksOrder
@@ -241,10 +247,12 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
               <span className="font-mono">{o.reference}</span> · placed {fmtDate(o.createdAt)}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className={`text-xs display border px-2.5 py-1 rounded whitespace-nowrap ${STATUS_STYLE[o.status] ?? "text-muted border-line"}`}>
               {o.status.replace(/_/g, " ").toUpperCase()}
             </span>
+            {paidInProduction && <span className="rounded border border-green-500/40 px-2.5 py-1 text-xs font-semibold text-green-500">Paid in full</span>}
+            {stage && <AdminTeamOrderStatus key={stage} id={o.id} team={o.teamName} reference={o.reference} status={stage} />}
             <AdminArchiveButton kind="team_order" id={o.id} archived={Boolean(o.archivedAt)} />
           </div>
         </div>

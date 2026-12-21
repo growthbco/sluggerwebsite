@@ -16,8 +16,8 @@ export function AdminPipeline({ counts, linkTo }: { counts: Record<string, numbe
     { value: "collecting", title: "Collecting roster", action: "Join link open - players adding themselves", icon: "users", tone: "border-line" },
     { value: "submitted", title: "Needs invoice", action: "Roster in - send the 50% deposit", icon: "invoice", tone: "border-amber-300/50" },
     { value: "quoted", title: "Awaiting payment", action: "Invoice sent - waiting on deposit", icon: "clock", tone: "border-amber-300/50" },
-    { value: "in_production", title: "In production", action: "Deposit paid - send final invoice when ready", icon: "box", tone: "border-sky-400/50" },
-    { value: "paid", title: "Ready to ship", action: "Paid in full - buy label + ship", icon: "truck", tone: "border-green-400/50" },
+    { value: "in_production", title: "In production", action: "Check progress and any remaining balance", icon: "box", tone: "border-sky-400/50" },
+    { value: "paid", title: "Paid", action: "Awaiting shipping or pickup", icon: "truck", tone: "border-green-400/50" },
     { value: "shipped", title: "Shipped", action: "Done - tracking sent", icon: "check", tone: "border-line" },
   ];
 

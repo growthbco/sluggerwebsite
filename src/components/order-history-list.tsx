@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { AdminDiscordFeed } from "./admin-discord-feed";
 import type { HistoryEvent } from "@/lib/order-history";
 
-const filters = ["All", "Email", "Texts", "Discord", "Artwork", "Payment", "Issues"] as const;
+const filters = ["All", "Status", "Email", "Texts", "Discord", "Artwork", "Payment", "Issues"] as const;
 const when = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
 });

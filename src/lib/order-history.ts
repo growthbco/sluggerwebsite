@@ -6,6 +6,7 @@ import {
   type designRequests, type teamOrderAddons, type teamOrders,
 } from "@/db/schema";
 import { retryTarget } from "./order-email-retry";
+import { stageNames as orderStageNames } from "./team-order-stage";
 import { toE164 } from "./sms";
 
 type Order = typeof teamOrders.$inferSelect;
@@ -34,7 +35,7 @@ export async function recordInvoiceEmail(
 
 export type HistoryEvent = {
   at: string;
-  channel: "Email" | "Texts" | "Discord" | "Artwork" | "Payment";
+  channel: "Email" | "Texts" | "Discord" | "Artwork" | "Payment" | "Status";
   title: string;
   detail: string;
   issue: boolean;
@@ -149,7 +150,11 @@ export async function loadOrderHistory(db: Pick<Db, "select">, input: HistoryInp
   for (const row of rows) {
     const data = (row.detail ?? {}) as Record<string, unknown>;
     const stage = data.stage === "deposit" || data.stage === "balance" || data.stage === "full" ? stageNames[data.stage] : "";
-    if (/^(Proof|Receipt) email (accepted|unconfirmed)$/.test(row.action)) {
+    if (row.action === "Order status changed") {
+      if (data.teamOrderId !== order.id || (data.from !== "paid" && data.from !== "in_production")
+          || (data.to !== "paid" && data.to !== "in_production")) continue;
+      add(row.at, "Status", `${orderStageNames[data.from]} → ${orderStageNames[data.to]}`, row.actor);
+    } else if (/^(Proof|Receipt) email (accepted|unconfirmed)$/.test(row.action)) {
       const proof = row.action.startsWith("Proof");
       if (proof ? !design || data.designRequestId !== design.id : data.teamOrderId !== order.id) continue;
       const kind = proof ? "proof" : "receipt-" + stage;

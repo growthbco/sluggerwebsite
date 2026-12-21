@@ -27,6 +27,7 @@ function statusFor(o: TeamOrder): { label: string; tone: "green" | "amber" | "go
   if (o.deliveredAt) return { label: o.localPickup ? "Picked up" : "Delivered", tone: "green" };
   if (o.localPickup && o.status === "shipped") return { label: "Pickup pending", tone: "amber" };
   if (o.status === "shipped") return { label: "Shipped", tone: "green" };
+  if (o.status === "in_production" && o.invoicePaidAt) return { label: "In production · Paid in full", tone: "green" };
   if (o.invoicePaidAt) return { label: "Paid", tone: "green" };
   if (balanceDueCents(o) > 0) return { label: "Balance due", tone: "amber" };
   if (o.depositPaidAt) return { label: "In production", tone: "gold" };
