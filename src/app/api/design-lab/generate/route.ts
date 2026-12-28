@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin-auth";
 import { generateJson } from "@/lib/design-assistant";
 import { put } from "@vercel/blob";
+import { waitUntil } from "@vercel/functions";
 import { eq, sql } from "drizzle-orm";
 import { getDb, dbEnabled } from "@/db";
 import { designLabVisitors } from "@/db/schema";
@@ -226,22 +227,22 @@ export async function POST(req: Request) {
     payload.data = markedPreview;
     const mime = "image/png"; // watermarkImage always returns PNG
     console.log(`design-lab generation #${capUsage.used} of ${capUsage.cap} today`);
-    // Persist every render (fire-and-forget) so there's a reviewable history.
+    // Keep the invocation alive until the gallery preview and visitor link
+    // are saved, without holding up the response to the customer.
     try {
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const note = [sport, style, teamName, refinement ? `refine: ${refinement}` : idea].filter(Boolean).join(" | ").slice(0, 180);
-      void put(`design-lab/${stamp}.png`, Buffer.from(payload.data, "base64"), {
+      waitUntil(put(`design-lab/${stamp}.png`, Buffer.from(payload.data, "base64"), {
         access: "public", contentType: mime, addRandomSuffix: true,
       }).then(async (b) => {
-        console.log(`design-lab saved: ${b.url} :: ${note}`);
         // Link the render to the visitor so /admin/design-lab shows every
         // lead's concepts (non-fatal).
         try {
           const { designLabRenders } = await import("@/db/schema");
           await getDb().insert(designLabRenders).values({ visitorId: visitorCtx?.visitor.id ?? null, url: b.url, note });
-        } catch (e) { console.error("design-lab render log failed:", e); }
-      }).catch(() => {});
-    } catch {}
+        } catch { console.error("Design Lab preview association failed"); }
+      }).catch(() => { console.error("Design Lab preview upload failed"); }));
+    } catch { console.error("Could not schedule Design Lab preview"); }
     let ladderState: { used: number; free: number } | undefined;
     if (ladderActive && visitorCtx) {
       const [updated] = await getDb()

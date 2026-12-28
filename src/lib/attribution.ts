@@ -31,9 +31,12 @@ export async function attributionFromCookie(): Promise<string | null> {
   try {
     const raw = (await cookies()).get("slugger_attr")?.value;
     if (!raw) return null;
-    const d = JSON.parse(decodeURIComponent(raw)) as {
+    // Next can already have decoded the cookie. Decoding it twice loses
+    // valid campaign labels that include a literal percent sign.
+    const d = JSON.parse(raw.startsWith("{") ? raw : decodeURIComponent(raw)) as {
       r?: string; s?: string; m?: string; c?: string; g?: number; f?: number; l?: string;
     };
+    if (!d?.l && !d?.s && !d?.r && !d?.g && !d?.f) return null;
     const base = d.s?.trim() || (d.g ? "Google" : d.f ? "Facebook/Instagram" : d.r?.trim() || "");
     const src = base ? pretty(base) : "Direct";
     // Ad-click markers and utm medium/campaign add useful nuance.
@@ -50,8 +53,16 @@ export async function attributionFromCookie(): Promise<string | null> {
   }
 }
 
-export async function designAttributionFromCookie(ai: boolean): Promise<string | null> {
-  const first = await attributionFromCookie();
+export async function designAttributionFromCookie(
+  ai: boolean,
+  labSource?: () => Promise<string | null>,
+): Promise<string | null> {
+  let first = await attributionFromCookie();
+  if (!first && ai && labSource) {
+    // Keep valid first touches (including Direct) intact. A tracking
+    // failure must never cost a customer their submitted design.
+    try { first = await labSource(); } catch { /* optional attribution */ }
+  }
   try {
     const recent = (await cookies()).get(PROFILE_VISIT_COOKIE)?.value === "1";
     return designSource(first, recent, ai);

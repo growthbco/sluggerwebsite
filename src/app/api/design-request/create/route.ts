@@ -11,7 +11,7 @@ import { postDesignRequestToDiscord } from "@/lib/discord";
 import { emailDesignRequestToDesigner, emailDesignRequestConfirmation } from "@/lib/email";
 import { refCodeFromCookie } from "@/lib/referral-cookie";
 import { designAttributionFromCookie } from "@/lib/attribution";
-import { decryptCleanUrl } from "@/lib/design-lab";
+import { decryptCleanUrl, savedLabSource } from "@/lib/design-lab";
 import { conceptDecision, type ConceptApproval } from "@/lib/ai-concept-handoff";
 import { isBrandingProject } from "@/lib/branding-choice";
 
@@ -109,7 +109,11 @@ export async function POST(req: Request) {
   try {
     // Save the attribution with the request. A later update can be lost if
     // notification work fails or the submission is interrupted.
-    const source = await designAttributionFromCookie(Boolean(body.aiConcept));
+    const { contactEmail, contactPhone } = body;
+    const source = await designAttributionFromCookie(
+      Boolean(body.aiConcept),
+      () => savedLabSource(contactEmail, contactPhone),
+    );
     const { id: requestId, reference, statusToken, manageToken, rush, neededBy } = await createDesignRequest({
       source,
       teamName: body.teamName,

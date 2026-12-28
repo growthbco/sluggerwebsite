@@ -40,5 +40,8 @@
   "team stores reject Rush and retain normal weight-based shipping at every quantity",
   "the profile link survives navigation and a later campaign clears only the return flag",
   "profile counts use submitted designs once each, including AI and archived requests but excluding staff leads",
-  "Google Business Profile attribution requires exact, unambiguous campaign labels"
+  "Google Business Profile attribution requires exact, unambiguous campaign labels",
+  "AI source uses only a recent matching visitor and protects private paths",
+  "AI source keeps first visit and profile attribution and survives unavailable tracking",
+  "AI intake saves first-touch attribution and falls back to the lab visitor without trusting form data"
 ]

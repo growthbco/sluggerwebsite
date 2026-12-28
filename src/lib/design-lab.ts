@@ -16,6 +16,32 @@ export const LAB_COOKIE = "sa_lab";
 
 export type LabVisitor = typeof designLabVisitors.$inferSelect;
 
+// A fallback for a public AI submission when the original attribution
+// cookie is unavailable. Only look up this browser. Never create a visitor,
+// search by contact details, or use the full lifetime of the lab access key.
+export async function savedLabSource(email: string, phone?: string): Promise<string | null> {
+  const key = (await cookies()).get(LAB_COOKIE)?.value;
+  if (!key || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key) || !dbEnabled()) return null;
+  const [visitor] = await getDb().select({
+    source: designLabVisitors.source,
+    createdAt: designLabVisitors.createdAt,
+    email: designLabVisitors.email,
+    phone: designLabVisitors.phone,
+  }).from(designLabVisitors).where(eq(designLabVisitors.visitorKey, key)).limit(1);
+  if (!visitor?.source) return null;
+  const age = Date.now() - visitor.createdAt.getTime();
+  if (!Number.isFinite(age) || age < 0 || age >= 90 * 86_400_000) return null;
+  if (visitor.email && visitor.email.trim().toLowerCase() !== email.trim().toLowerCase()) return null;
+  const digits = (n: string) => n.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  if (visitor.phone && phone && digits(visitor.phone) !== digits(phone)) return null;
+  // Historical records can predate the private landing-page exclusion.
+  const [channel, landing] = visitor.source.split(" → ");
+  if (!channel.trim() || /[?#@\r\n]/.test(channel)) return null;
+  const isPublic = landing && (landing === "homepage" ||
+    /^\/(?!portal\b|design\/|team-order\b|store\b|admin\b|designer\b|invoice\b|checkout\b|r\/)[a-z0-9-]+$/i.test(landing));
+  return isPublic ? channel + " → " + landing : channel;
+}
+
 export async function getOrCreateVisitor(): Promise<{ visitor: LabVisitor; setCookie?: string } | null> {
   if (!dbEnabled()) return null;
   const db = getDb();

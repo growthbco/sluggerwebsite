@@ -180,7 +180,7 @@ export default async function AdminDesignRequestPage({ params, searchParams }: {
       colors={request.colors}
       colorHexes={request.colorHexes ?? []}
       contact={restricted ? { name: "Customer", email: "", phone: null } : { name: request.contactName, email: request.contactEmail, phone: request.contactPhone }}
-      source={restricted ? null : request.source ?? "Direct"}
+      source={restricted ? null : request.source ?? "Unknown"}
       inspirationImages={request.inspirationImages ?? []}
       proofImages={[...customerProofs(request).current, ...customerProofs(request).history]}
       reviewUrls={customerProofs(request).current}
