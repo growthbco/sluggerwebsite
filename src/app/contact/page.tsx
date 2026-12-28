@@ -10,8 +10,7 @@ export const metadata: Metadata = {
 };
 
 // Reference the single canonical business entity (defined sitewide in
-// layout.tsx) and just extend it with a ContactPoint, rather than emitting a
-// second, conflicting Organization node for the same business.
+// layout.tsx) and list both lines under its customer service contact.
 const jsonLd = {
   "@context": "https://schema.org",
   "@type": "LocalBusiness",
@@ -20,7 +19,7 @@ const jsonLd = {
     "@type": "ContactPoint",
     contactType: "customer service",
     email: "apparel@sluggerathletics.com",
-    telephone: "+1-352-414-7270",
+    telephone: ["+1-352-414-7270", "+1-352-660-1232"],
     areaServed: "US",
     availableLanguage: "English",
   },
@@ -76,8 +75,11 @@ export default async function ContactPage({ searchParams }: { searchParams: Prom
               </div>
               <div>
                 <dt className="text-muted">Call</dt>
-                <dd>
-                  <a href="tel:+13524147270" className="text-brand hover:underline">(352) 414-7270</a>
+                <dd className="flex flex-col items-start">
+                  <a href="tel:+13524147270" className="inline-flex min-h-11 items-center text-brand hover:underline lg:min-h-8">(352) 414-7270</a>
+                  <a href="tel:+13526601232" className="inline-flex min-h-11 items-center gap-2 text-brand hover:underline lg:min-h-8">
+                    (352) 660-1232 <span className="text-xs text-muted">Alternate</span>
+                  </a>
                 </dd>
               </div>
               <div>

@@ -71,7 +71,16 @@ export function SiteFooter() {
               </svg>
               Text (352) 414-7270
             </a>
-            <p className="mt-3 text-xs text-muted">
+            <p className="mt-2 flex flex-wrap items-center gap-x-1 text-sm text-muted">
+              <a href="tel:+13524147270" className="inline-flex min-h-11 items-center gap-1 hover:text-foreground lg:min-h-8">
+                Call <span className="underline underline-offset-4">(352) 414-7270</span>
+              </a>
+              or
+              <a href="tel:+13526601232" aria-label="Call (352) 660-1232" className="inline-flex min-h-11 items-center underline underline-offset-4 hover:text-foreground lg:min-h-8">
+                (352) 660-1232
+              </a>
+            </p>
+            <p className="mt-2 text-xs text-muted">
               Email <a href="mailto:apparel@sluggerathletics.com" className="underline hover:text-foreground">apparel@sluggerathletics.com</a>
             </p>
           </div>
