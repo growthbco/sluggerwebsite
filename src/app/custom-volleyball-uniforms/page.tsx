@@ -6,5 +6,5 @@ const page = SPORT_PAGES.find((p) => p.slug === "custom-volleyball-uniforms")!;
 export const metadata = sportMetadata(page);
 
 export default function Page() {
-  return <SportPageTemplate page={page} photoOffset={35} />;
+  return <SportPageTemplate page={page} />;
 }

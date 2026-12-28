@@ -43,7 +43,10 @@ export async function parseRoster(input: {
     "- number: jersey number digits only; empty string if none given.",
     `- sizes: an object whose keys are ONLY these item keys:\n${sizeRules}`,
     "- Map size synonyms onto the EXACT allowed size strings above (e.g. 'L'/'large' → 'Large', 'YM'/'youth med' → 'Youth Medium', 'XXL' → '2X-Large').",
-    "- If the source gives ONE size per player, apply it to every item key EXCEPT socks; only set a socks size when the source explicitly gives one.",
+    ...(items.includes("belt") ? ['- Only set "belt" to "One Size" when a team belt is explicitly requested. Never infer a belt from a clothing size.'] : []),
+    items.includes("belt")
+      ? "- Do not copy a clothing size to socks or belts. Include socks only when explicitly sized."
+      : "- If the source gives ONE size per player, apply it to every item key EXCEPT socks; only set a socks size when the source explicitly gives one.",
     "- If a size can't be mapped confidently, put the raw text as the value so a human can fix it, and mention it in notes.",
     "- notes: anything extra tied to that player (e.g. 'goalie', 'C on chest'); empty string if none.",
     "- Skip headers, totals, and rows that clearly aren't players.",

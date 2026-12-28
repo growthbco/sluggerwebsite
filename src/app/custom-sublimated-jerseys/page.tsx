@@ -11,6 +11,7 @@ export const metadata: Metadata = {
 export default function SublimatedJerseysPage() {
   return (
     <InfoPage
+      photo={{ src: "/media/449898839_1929020900870770_5573414662520506521_n.jpg", alt: "Front and back of custom American Outlaws jerseys with stars and red brushstrokes", position: "50% 37%" }}
       eyebrow="Full Dye Sublimation · Ocala, FL"
       h1="Custom Sublimated Jerseys"
       intro={

@@ -73,8 +73,8 @@ function ConversationRecord({channel, threadId, owner, onProofs, onIdentity}: Pr
         </select>
       </label>}
       {result.record ? <Project data={result.record} owner={owner}/> :
-        selector ? <p>Choose a project to see its artwork and order details.</p> :
-        <><h3>No linked projects</h3><p>No active order or design matches this conversation.</p>
+        selector ? <p>Select a project above.</p> :
+        <><h3>No linked projects</h3>
           <Link className="ir-action" href="/admin/team-orders">Search team orders →</Link></>}
     </>}
   </section>;
@@ -103,7 +103,7 @@ function Project({ data:r, owner }: {data:RecordData; owner?:string|null}) {
       })}</small></div>)}
       <Link className="ir-action" href={order ? order+"#order-history" : design}>{order ? "Full order history" : "Open design"} →</Link>
     </> : <>
-      <div className="ir-row"><small>{r.ref}</small><span className="ir-badge" data-step={step}>{label}</span></div>
+      <div className="ir-row"><small>{r.ref}</small><span className="ir-status" data-warning={r.status==="changes_requested" || r.status==="pending_payment"}>{label}</span></div>
       <h3>{r.team}</h3>
       {!!step && <div className="ir-progress" aria-hidden>{[1,2,3,4,5].map(i=><span key={i} data-active={i<=step}/>)}</div>}
       <div className="ir-pair">{r.promised ? "Promised" : "Requested"}<b>{due ? date(due) : "No date"}</b></div>

@@ -1,3 +1,4 @@
+import { getScheduleContext } from "@/lib/designer-schedule-store";
 import { NextResponse } from "next/server";
 import { and, asc, eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
@@ -34,13 +35,14 @@ async function project(input: ProjectInput) {
   const linkedId = order?.designRequestId ?? designId;
   const [design] = linkedId ? await db.select().from(designRequests).where(eq(designRequests.id, linkedId)).limit(1) : [];
   if (designId && !design) return null;
+  const context = await getScheduleContext(input);
   const roster = order ? await db.select().from(teamOrderRoster).where(eq(teamOrderRoster.teamOrderId, order.id)).orderBy(asc(teamOrderRoster.position)) : [];
   const site = (process.env.NEXT_PUBLIC_SITE_URL || "https://sluggerathletics.com").replace(/\/$/, "");
   return {
     threadId: order?.discordThreadId ?? design?.discordThreadId,
     projectKey: order ? `order:${order.id}` : `design:${design!.id}`,
-    sourceUpdatedAt: new Date(Math.max(order?.updatedAt.getTime() ?? 0, design?.updatedAt.getTime() ?? 0)),
-    preview: buildDiscordProjectSummary({ order, design, roster,
+    sourceUpdatedAt: new Date(Math.max(order?.updatedAt.getTime() ?? 0, design?.updatedAt.getTime() ?? 0, context?.updatedAt?.getTime() ?? 0)),
+    preview: buildDiscordProjectSummary({ order, design, roster, schedule: context?.schedule,
       ...(order ? { adminOrderUrl: `${site}/admin/team-order/${order.id}` } : {}),
       ...(design ? { adminDesignUrl: `${site}/admin/design-requests/${design.id}` } : {}),
     }),
@@ -95,7 +97,7 @@ export async function POST(request: Request) {
     )).limit(1);
   } catch { return NextResponse.json({ error: "Discord summary storage is unavailable. Check the deployment migration before refreshing.", reason: "summary_storage_unavailable", ok: false }, { status: 503 }); }
   try {
-    const result = await refreshDiscordThreadSummaries(current.threadId);
+    const result = await refreshDiscordThreadSummaries(current.threadId, { quiet: true });
     return NextResponse.json(result, { status: result.ok ? 200 : result.reason === "refresh_in_progress" ? 409 : ["database_unavailable", "summary_storage_unavailable", "bot_unavailable"].includes(result.reason ?? "") ? 503 : 502 });
   } catch { return NextResponse.json({ error: "Discord refresh could not be confirmed. Check the saved sync status before trying again.", reason: "summary_sync_failed", ok: false }, { status: 502 }); }
 }

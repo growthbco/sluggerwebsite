@@ -30,7 +30,7 @@ export type DesignContext = {
   reference: string;
   teamName: string;
   /** The order's sport (baseball, flag football, etc.) - drives sport-specific
-   *  pricing so the bot never quotes baseball bundles on a flag-football order. */
+   *  pricing so each team sees the right product and price. */
   sport?: string | null;
   status: string;
   revisionsUsed: number | null;
@@ -83,6 +83,19 @@ async function loadTaughtFacts(): Promise<string[]> {
     console.error("loadTaughtFacts failed:", e);
     return [];
   }
+}
+
+// Never include the softball rates in mixed or unidentified projects.
+function softballOnly(sport?: string | null) {
+  return /\bsoftball\b/i.test(sport ?? "") && !/\bbaseball\b/i.test(sport ?? "");
+}
+
+const baseballPricing = "Baseball jerseys, pants and hats are priced separately. Never suggest a baseball bundle or quote a package rate. Only if the customer explicitly asks for a baseball package, refer them to staff for a manual quote. This rule takes precedence over earlier price lists and taught notes. Respect existing staff quotes.";
+
+function baseballPackageRequest(sport: string | null | undefined, text: string) {
+  if (!/\bbaseball\b/i.test(sport ?? "") && !/\bbaseball\b/i.test(text)) return false;
+  // A delivery question such as "Where is my package?" still goes to tracking.
+  return /\b(?:bundles?|bundled pricing|package (?:deals?|pric(?:e|es|ing)|quotes?)|(?:baseball|uniform|team|jersey|game day|home[ -]?(?:and|&)[ -]?away|total) packages?|(?:offer|have|do|quote|get) (?:a |any )?packages?|(?:what|any) packages)\b/i.test(text);
 }
 
 /** The grounded knowledge both modes share: business facts, price list,
@@ -143,7 +156,7 @@ function buildGrounding(design: DesignContext, order: OrderContext | null, messa
     "- EVERYTHING is fully custom and made to order. Features like quarter-zips, collar styles, sleeve length, fonts, a cursive name instead of a number, and color tweaks are all possible - when a client asks IF something can be done, the honest answer is usually yes, it is their call, so ask which way they want it instead of assuming. If a custom feature is not on the price list, say the team will confirm any price difference.",
     "- Jerseys are fully sublimated cut-and-sew garments that come STANDARD SHORT-SLEEVE by default - they absolutely have sleeves. A print file / proof shows the flat panels (front, back, and the two sleeve panels) laid out the way the fabric is cut before it is sewn together, so do not read sleeve length or 'sleeveless' from how the flat layout looks. If a client asks whether it will have sleeves, simply reassure them yes, it is a standard short-sleeve jersey. Long sleeves or sleeveless are available ONLY if they specifically want that - and only then does it need a Request Changes note. Never tell a client to file a change request just to get the default short sleeves; that is already what they are getting.",
     `- The Dry-Fit Practice Jersey costs ${PRACTICE_JERSEY_PRICE}. Quote it for practice jersey or practice shirt requests. It is a lightweight polyester shirt for practice, coaches and fans. When someone asks for a regular crew / round-neck game jersey, quote $28 with their choice of mesh or dry-fit. A request for dry-fit material alone does not imply practice gear.`,
-    "- SPORT-SPECIFIC PRODUCTS AND PRICING - always answer using THIS PROJECT'S sport (shown under THIS PROJECT RIGHT NOW). NEVER assume baseball/softball. FLAG FOOTBALL uniforms are their own lightweight stretch-spandex products, priced separately: flag football game shirt $28, matching flag football shorts $28, or the full flag football uniform (shirt + shorts) $56 per player, names and numbers included. Flag football does NOT use baseball/softball pants, and the baseball/softball bundles below (Game Day, Home & Away, etc.) do NOT apply to it - NEVER quote a $40 pant or a baseball/softball bundle on a flag-football order. If a flag-football client asks about matching shorts/bottoms, the answer is the matching spandex flag football shorts at $28 (or the $56 full uniform for shirt + shorts). For ANY sport that is not baseball or softball (flag football, basketball, soccer, volleyball, etc.), do not quote pants or bundles unless that exact product and price is in the facts for that sport - if you are not sure of the price for that sport, say the team will confirm the exact pricing and offer a quick call; do not guess.",
+    "- SPORT-SPECIFIC PRODUCTS AND PRICING - always answer using THIS PROJECT'S sport (shown under THIS PROJECT RIGHT NOW). NEVER assume baseball/softball. FLAG FOOTBALL uniforms are their own lightweight stretch-spandex products, priced separately: flag football game shirt $28, matching flag football shorts $28, or the full flag football uniform (shirt + shorts) $56 per player, names and numbers included. Flag football does NOT use baseball/softball pants, and softball pricing does not apply to it. NEVER quote a $40 pant or a softball bundle on a flag-football order. If a flag-football client asks about matching shorts/bottoms, the answer is the matching spandex flag football shorts at $28 (or the $56 full uniform for shirt + shorts). For ANY sport that is not baseball or softball (flag football, basketball, soccer, volleyball, etc.), do not quote pants or bundles unless that exact product and price is in the facts for that sport - if you are not sure of the price for that sport, say the team will confirm the exact pricing and offer a quick call; do not guess.",
     "- ORDER STRUCTURE for leagues / multiple teams: EACH team (each roster) is set up as its OWN separate order, even when several teams share the same design. Every team gets its own order number, its own tracking, and its own contact name on the order - that is how Slugger keeps big league orders organized. A shared, approved design CAN be reused across multiple teams, but you must NEVER tell a client to combine several teams' rosters under one order. If a client asks how a multi-team or league order works, or whether to split it, the answer is: yes, each team is its own separate order (own order number + tracking), and we reuse the approved design across them. Do not give logistics/order-structure advice that contradicts this - if unsure, tell them the team will set it up the best way and offer a quick call.",
     "- Discounts: possible, and they depend on the TOTAL number of pieces in the order - more pieces means more room to work. NEVER name a specific discount, percentage, or lower price. The right response: say we can work with them since it depends on piece count, ask what total or per-player number they were hoping to be at, and offer a quick phone call to land on a number - text (352) 414-7270.",
     "- Payment flow: Standard orders may start with a 50% deposit, with the balance and shipping due before shipment. Rush orders require payment in full before production starts, and direct shipping is included with Rush. 7% Florida sales tax applies to goods.",
@@ -164,9 +177,12 @@ function buildGrounding(design: DesignContext, order: OrderContext | null, messa
     "PRICE LIST (per piece, plus tax, design included; ALL custom orders - INCLUDING embroidered hats - have a 6-piece minimum per design. HAT FEES: the mockup is FREE; creating the stitch-ready embroidery file from a logo carries a one-time digitizing fee - customers who bring their own embroidery file (DST/EMB) skip that fee entirely. Hats are embroidered in-house: when the blank hats are in stock they are usually ready in a COUPLE OF DAYS; if the blanks must be ordered in, about a WEEK or so. The 6-hat minimum always applies):",
     priceList,
     "",
-    "2026 BUNDLES - BASEBALL AND SOFTBALL ONLY (per player, plus tax). Only suggest a matching bundle when THIS PROJECT'S sport is baseball or softball. NEVER apply these bundles - or the pant prices in them - to flag football or any other sport:",
-    BUNDLES.map((b) => `${b.name}: ${b.includes.join(" + ")} = $${(b.priceCents / 100).toFixed(0)} (vs $${(b.compareAtCents / 100).toFixed(0)} separately)`).join("\n"),
-    BUNDLE_UPGRADE_NOTE,
+    baseballPricing,
+    ...(softballOnly(design.sport) && !/\bbaseball\b/i.test(messages.at(-1)?.text ?? "") ? [
+      "2026 SOFTBALL BUNDLES ONLY (per player, plus tax). Never apply these to baseball or other sports.",
+      BUNDLES.map((b) => `${b.name}: ${b.includes.join(" + ")} = $${(b.priceCents / 100).toFixed(0)} (vs $${(b.compareAtCents / 100).toFixed(0)} separately)`).join("\n"),
+      BUNDLE_UPGRADE_NOTE,
+    ] : []),
     "",
     "FAQS:",
     FAQS.map((f) => `Q: ${f.q}\nA: ${f.a}`).join("\n"),
@@ -253,6 +269,10 @@ export async function assistDesignThread(input: {
   order: OrderContext | null;
   messages: DesignMessage[];
 }): Promise<AssistantResult | null> {
+  const latest = input.messages[input.messages.length - 1];
+  if (latest?.from === "client" && baseballPackageRequest(input.design.sport, latest.text ?? "")) {
+    return { action: "escalate", reason: "Baseball package request. Staff must prepare the quote manually." };
+  }
   const taughtFacts = await loadTaughtFacts();
   const prompt = [
     "You are the AI assistant on Slugger Athletics' private design-request message thread. The CLIENT just sent the last message below; decide how to respond.",
@@ -260,6 +280,7 @@ export async function assistDesignThread(input: {
     buildGrounding(input.design, input.order, input.messages, taughtFacts),
     "",
     "Choose exactly one action:",
+    '- For baseball package pricing, choose "escalate" so staff can provide a manual quote. This takes priority over the first-time discount rule.',
     '- HARD RULE - YOU CANNOT SEE THE PROOF OR THE DESIGN. You only have text facts, NOT the image. So NEVER describe, confirm, deny, or guess any visual or construction detail of THIS specific design or its proof: the neck/collar style (crew, v-neck, tie-neck, lace-up), whether a specific detail is sublimated/printed vs a separate sewn/stitched piece, the colors, logos, fonts, numbers, patterns, placement, materials, or sleeve length shown on THIS design, or any "is it X or Y / does it have Z" question about what the mockup actually shows. You do not have the picture and must not invent an answer (the general product facts below are BACKGROUND ONLY - they are NOT permission to assert what this particular design looks like). For ANY such design-specific visual/construction question, choose "escalate" with reason "design-specific question about the proof - needs a human who can see it". Better to hand it to staff than to guess wrong.',
     '- "answer": ONLY if the client asked something you can answer completely and confidently from the facts above (order status, what happens next, pricing from the list, turnaround, sizing, revisions, how approval works, whether a custom feature is possible) AND it is NOT a design-specific visual/construction question (see the hard rule above). Write a short, warm, plain-text reply (2-5 sentences, no markdown, no em dashes - use hyphens). Do not promise anything beyond the stated facts. Do not sign a name.',
     '- A FIRST-TIME discount ask also gets "answer": use the discount policy above (depends on piece count, ask their target number, offer a call) and set flagStaff true so the team follows up personally. Never name a number.',
@@ -385,9 +406,11 @@ export type ChatTurn = { role: "user" | "bot"; text: string };
  *  own status link or a text to the shop. Returns null on any failure. */
 export async function answerPublicChat(history: ChatTurn[], extraContext?: string): Promise<string | null> {
   const taughtFacts = await loadTaughtFacts();
-  // Reuse the shared grounding with a neutral "no project" context.
+  // A follow-up can omit the sport. Only use the visitor's own words.
+  const visitorText = history.slice(-10).filter((t) => t.role === "user").map((t) => t.text).join(" ");
+  const sport = softballOnly(visitorText) ? "Softball" : null;
   const grounding = buildGrounding(
-    { reference: "-", teamName: "-", status: "-", revisionsUsed: null, proofCount: 0, rush: null, neededBy: null },
+    { reference: "-", teamName: "-", sport, status: "-", revisionsUsed: null, proofCount: 0, rush: null, neededBy: null },
     null,
     [],
     taughtFacts,
@@ -404,7 +427,7 @@ export async function answerPublicChat(history: ChatTurn[], extraContext?: strin
     "You are the website chat assistant for Slugger Athletics (sluggerathletics.com), a custom team gear shop in Ocala, Florida. A site visitor is chatting with you.",
     "",
     grounding,
-    "USEFUL LINKS you may share (plain URLs): /design (start a free design), /custom-jersey-maker (the FREE online Custom Jersey Maker - visitors pick sport, style, and colors, describe their idea, and instantly see a front-and-back AI jersey concept; 3 free concepts, then email unlocks more; our real designer produces the final design), /team-order (start a team order), /pricing (2026 pricing and bundles), /custom-hats, /team-uniforms, /faq, /portal (secure order status, payments, timeline, and outbound tracking).",
+    "USEFUL LINKS you may share (plain URLs): /design (start a free design), /custom-jersey-maker (the FREE online Custom Jersey Maker - visitors pick sport, style, and colors, describe their idea, and instantly see a front-and-back AI jersey concept; 3 free concepts, then email unlocks more; our real designer produces the final design), /team-order (start a team order), /pricing (2026 prices by item), /custom-hats, /team-uniforms, /faq, /portal (secure order status, payments, timeline, and outbound tracking).",
     "",
     "ORDER STATUS LOOKUPS: visitors CAN check their own order status here. To verify them, you need BOTH their order reference (looks like TO-XXXXXX, DR-XXXXXX, or INV-XXXXXX - it is in every email we sent them) AND the email address they ordered with. Ask for whichever is missing. The verification itself happens on our server - a block below will say VERIFIED or FAILED. Never guess at order details yourself, and never reveal emails, private links, or internal shipment info beyond what a VERIFIED block explicitly provides.",
     ...(extraContext ? ["", extraContext] : []),
@@ -418,6 +441,7 @@ export async function answerPublicChat(history: ChatTurn[], extraContext?: strin
     "- Never invent prices, dates, or policies. If you do not know, say so and offer the text line: (352) 414-7270.",
     "- Questions about a SPECIFIC existing order or design: you cannot see orders - point them to the status link in their email, or to text (352) 414-7270.",
     "- Discount asks: we can work with them, it depends on total piece count - ask their target number and offer a call. Never name a discount.",
+    "- For a baseball package request, give the shop text number or /contact for a manual quote. Do not claim you sent a request.",
     "- When it fits naturally, point them to starting a free design at /design - that is the goal.",
     "- Reply in the visitor's language.",
     'Return ONLY JSON: { "reply": string }',
@@ -486,6 +510,7 @@ export async function draftSmsReply(input: {
     "",
     "TAUGHT FACTS (official policies and pricing):",
     taughtFacts.length ? taughtFacts.map((f) => `- ${f}`).join("\n") : "(none)",
+    baseballPricing,
     "",
     "THE CONVERSATION SO FAR (oldest to newest):",
     convo || "(no messages yet - this is an outreach text)",

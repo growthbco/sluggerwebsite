@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
-import { smsContacts, smsMessages, teamOrders } from "@/db/schema";
+import { hasOrderTextPermission, orderReplyThreads } from "@/lib/team-order-replies";
+import { designRequests, smsContacts, smsMessages, teamOrders } from "@/db/schema";
 import { requireApiRole } from "@/lib/admin-auth";
 import { pickupReadyMessage } from "@/lib/pickup-ready-message";
 import { sendSms, textedRecently, toE164 } from "@/lib/sms";
@@ -26,12 +27,15 @@ export async function POST(req: Request) {
       contactName: teamOrders.contactName,
       contactPhone: teamOrders.contactPhone,
       smsOptInAt: teamOrders.smsOptInAt,
+      designPhone: designRequests.contactPhone,
+      designOptIn: designRequests.smsOptInAt,
       localPickup: teamOrders.localPickup,
       status: teamOrders.status,
       invoicePaidAt: teamOrders.invoicePaidAt,
       deliveredAt: teamOrders.deliveredAt,
     })
     .from(teamOrders)
+    .leftJoin(designRequests, eq(teamOrders.designRequestId, designRequests.id))
     .where(eq(teamOrders.id, teamOrderId))
     .limit(1);
 
@@ -41,10 +45,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "The order must be paid in full before sending a ready-for-pickup text." }, { status: 400 });
   }
   if (order.deliveredAt) return NextResponse.json({ error: "This order is already marked picked up." }, { status: 400 });
-  if (!order.smsOptInAt) return NextResponse.json({ error: "This customer did not opt in to SMS updates." }, { status: 400 });
+  if (!hasOrderTextPermission(order)) return NextResponse.json({ error: "This customer did not opt in to SMS updates." }, { status: 400 });
   const phone = toE164(order.contactPhone);
   if (!phone) return NextResponse.json({ error: "This order does not have a valid customer phone number." }, { status: 400 });
 
+  if ((await orderReplyThreads([phone])).get(phone)?.blocked) return NextResponse.json({error:"Customer opted out of texts."},{status:409});
   const duplicateNeedle = `${order.reference}) is ready for pickup`;
   if (await textedRecently(phone, duplicateNeedle, 24 * 60)) {
     return NextResponse.json({ ok: true, alreadySent: true });

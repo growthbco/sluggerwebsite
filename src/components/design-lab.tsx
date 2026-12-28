@@ -1,14 +1,45 @@
 "use client";
 
 import { useRef, useState, useEffect } from "react";
+import { trackLead } from "@/lib/marketing-analytics";
 import Image from "next/image";
 import { DropZone, firstImageFile } from "@/components/drop-zone";
 import { SmsConsentNote } from "@/components/sms-consent";
 import { hatReferenceAsset, SPORT_MENU } from "@/lib/product-mockups";
-import { AI_CONCEPT_CONSENT, AI_CONCEPT_CONSENT_VERSION } from "@/lib/ai-concept-handoff";
+import { conceptConsent, AI_CONCEPT_CONSENT_VERSION } from "@/lib/ai-concept-handoff";
+import { BrandingChoice } from "@/components/branding-choice";
+import { BRANDING_CONSENT_VERSION } from "@/lib/branding-choice";
+import { CustomerProof } from "@/components/slugger-proof";
+import { proofItem, type ProofSpec } from "@/lib/slugger-proof";
+import { nextProofVersion, readMakerDraft, type Concept, type MakerInputs } from "@/lib/design-lab-history";
+import css from "./team-tools.module.css";
 
-/** Private AI jersey designer preview. Each generation ~13 cents; the API
- *  enforces a daily cap and requires the test key or an admin session. */
+// Public, labeled examples are display-only. Nothing here is sent as a
+// reference or carried into a customer's generated design.
+const cuts: Record<string, string> = {
+  "Standard Crew Neck": "/styles/crew.jpg",
+  "V-Neck": "/styles/v-neck-sa.jpg",
+  "Two Button": "/styles/two-button-sa.jpg",
+  "Full Button": "/styles/full-button.jpg",
+  "Quarter-Zip": "/styles/quarter-zip.jpg",
+};
+const samples: Record<string, string> = {
+  basketball: "/sports/teams/basketball-wild-pack.webp",
+  flag_football: "/sports/teams/flag-unicorns.webp",
+  soccer: "/sports/teams/soccer-rangers.webp",
+  volleyball: "/home/nextgen.webp",
+  pickleball: "/styles/sport-pickleball.jpg",
+  bowling: "/sports/teams/bowling-pin-pals.webp",
+  hockey: "/sports/teams/hockey-all-night-grooves.webp",
+  cheer: "/styles/sport-cheer.jpg",
+  polo: "/home/pool.webp",
+  hoodie: "/outerwear/elite-green-hoodies.png",
+  jacket: "/outerwear/diamond-boyz-zip-jacket.png",
+  "hype-chain": "/products/chains/big-baller.jpg",
+};
+
+const LS_KEY = "slugger_jersey_maker_v1";
+
 export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; ladder?: boolean; paidJustNow?: boolean }) {
   // Sport -> Item -> Style cascade (shared with the staff studio via SPORT_MENU).
   const [sportKey, setSportKey] = useState<string>(SPORT_MENU[0].key);
@@ -20,6 +51,9 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
   const sport = currentItem.sport ?? "baseball"; // sport string sent to the AI
   const isHat = product === "hat";
   const selectedHatReference = isHat ? hatReferenceAsset(style) : null;
+  const sample = selectedHatReference?.src ?? (
+    product !== "jersey" ? samples[product] : sportKey === "baseball" ? cuts[style] : samples[sportKey]
+  );
   const [primaryColor, setPrimaryColor] = useState("#0A0A0A");
   const [secondaryColor, setSecondaryColor] = useState("#B8A36C");
   const [extraColors, setExtraColors] = useState<string[]>([]);
@@ -28,23 +62,41 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
   const [idea, setIdea] = useState("");
   const [logo, setLogo] = useState<string | null>(null);
   const [reference, setReference] = useState<string | null>(null);
-  const [image, setImage] = useState<string | null>(null);
-  const [cleanToken, setCleanToken] = useState<string | undefined>(undefined);
-  const [history, setHistory] = useState<{ img: string; token?: string }[]>([]);
+  const [active, setActive] = useState<Concept | null>(null);
+  const [history, setHistory] = useState<Concept[]>([]);
+  const image = active?.img;
+  const details = active?.details;
+  const proofSport = SPORT_MENU.find(s => s.key === details?.sportKey) ?? currentSport;
+  const proofProduct = proofSport.items[details?.itemIdx ?? 0];
+  const proofTeam = details?.legacy ? teamName.trim() : details?.teamName.trim() || teamName.trim();
+  const spec: ProofSpec | null = details ? {
+    team: proofTeam,
+    sport: proofSport.key === "extras" ? "Team apparel" : proofSport.label,
+    item: proofItem(proofProduct.product, details.style),
+    colors: details.legacy ? [] : [details.primaryColor, details.secondaryColor, ...details.extraColors],
+    option: details.option, revision: details.revision,
+  } : null;
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const proceedButton = useRef<HTMLButtonElement>(null);
+  const confirmation = useRef<HTMLDivElement>(null);
   const [refinement, setRefinement] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [need, setNeed] = useState<"email" | "upgrade" | null>(null);
   const [proceedOpen, setProceedOpen] = useState(false);
+  const [proofReady, setProofReady] = useState(false);
   const [contactName, setContactName] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [estimatedPieces, setEstimatedPieces] = useState("10-14");
+  const [estimatedJerseys, setEstimatedJerseys] = useState("12");
+  const [whiteLabel, setWhiteLabel] = useState(false);
+  const sending = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [decision, setDecision] = useState<"approve" | "changes">("approve");
   const [approvedImage, setApprovedImage] = useState<string | null>(null);
   const [changeNotes, setChangeNotes] = useState("");
-  const [submitted, setSubmitted] = useState<{ reference: string; statusUrl?: string; checkoutUrl?: string; appearanceApproved?: boolean } | null>(null);
+  const [submitted, setSubmitted] = useState<{ reference: string; statusUrl?: string; checkoutUrl?: string; appearanceApproved?: boolean; whiteLabel?: boolean } | null>(null);
   const [email, setEmail] = useState("");
   const [leadFirst, setLeadFirst] = useState("");
   const [leadLast, setLeadLast] = useState("");
@@ -54,14 +106,47 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
   const [smsOptIn, setSmsOptIn] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  function resetConceptForNewProduct() {
-    setImage(null);
-    setCleanToken(undefined);
-    setHistory([]);
+  function resetReview() {
+    setProofReady(false);
+    setSmsOptIn(false);
+    setWhiteLabel(false);
+    setApprovedImage(null);
+    setChangeNotes("");
+    setDecision("approve");
     setRefinement("");
     setSubmitted(null);
     setProceedOpen(false);
     setError(null);
+  }
+
+  function resetConceptForNewProduct() {
+    resetReview();
+    setActive(null);
+  }
+
+  function openProof() {
+    resetReview();
+    // A missing master cannot be automatically approved. Keep the review route.
+    if (!active?.token || details?.legacy) setDecision("changes");
+    setProceedOpen(true);
+    requestAnimationFrame(() => {
+      reviewHeading.current?.focus({ preventScroll: true });
+      reviewHeading.current?.scrollIntoView({ block: "start" });
+    });
+  }
+
+  function restoreInputs(inputs: MakerInputs) {
+    setSportKey(inputs.sportKey);
+    setItemIdx(inputs.itemIdx);
+    setStyle(inputs.style);
+    setPrimaryColor(inputs.primaryColor);
+    setSecondaryColor(inputs.secondaryColor);
+    setExtraColors(inputs.extraColors);
+    setTeamName(inputs.teamName);
+    setBackNumber(inputs.backNumber);
+    setIdea(inputs.idea);
+    setLogo(inputs.logo);
+    setReference(inputs.reference);
   }
 
   function pickSport(key: string) {
@@ -86,51 +171,39 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
 
   // Persist the whole working session to localStorage so an accidental reload
   // or a new window doesn't wipe the design in progress. Restored on mount.
-  const LS_KEY = "slugger_jersey_maker_v1";
-  const restored = useRef(false);
-  /* eslint-disable react-hooks/set-state-in-effect -- this one-time effect hydrates client-only localStorage state after SSR */
+  const [restored, setRestored] = useState(false);
+  /* eslint-disable react-hooks/set-state-in-effect -- hydrate localStorage after SSR */
   useEffect(() => {
-    if (restored.current) return;
-    restored.current = true;
     try {
       const raw = localStorage.getItem(LS_KEY);
-      if (!raw) return;
-      const d = JSON.parse(raw);
-      if (d.sportKey && SPORT_MENU.some((s) => s.key === d.sportKey)) setSportKey(d.sportKey);
-      if (typeof d.itemIdx === "number") setItemIdx(d.itemIdx);
-      if (d.style) setStyle(d.style);
-      if (d.primaryColor) setPrimaryColor(d.primaryColor);
-      if (d.secondaryColor) setSecondaryColor(d.secondaryColor);
-      if (Array.isArray(d.extraColors)) setExtraColors(d.extraColors);
-      if (typeof d.teamName === "string") setTeamName(d.teamName);
-      if (typeof d.backNumber === "string") setBackNumber(d.backNumber);
-      if (typeof d.idea === "string") setIdea(d.idea);
-      if (d.logo) setLogo(d.logo);
-      if (d.reference) setReference(d.reference);
-      if (d.image) setImage(d.image);
-      if (d.cleanToken) setCleanToken(d.cleanToken);
-      if (Array.isArray(d.history)) setHistory(d.history);
+      if (raw) {
+        const draft = readMakerDraft(raw);
+        restoreInputs(draft.inputs);
+        setActive(draft.active);
+        setHistory(draft.history);
+      }
     } catch { /* ignore corrupt/oversized */ }
+    setRestored(true);
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => {
-    if (!restored.current) return;
-    // Trim history images down until it fits localStorage's ~5MB quota.
-    let hist = history;
-    for (let attempt = 0; attempt < 5; attempt++) {
+    if (!restored) return;
+    // Save the selected concept once. Trim the oldest other previews first.
+    let hist = history.filter(h => h !== active);
+    for (;;) {
       try {
         localStorage.setItem(LS_KEY, JSON.stringify({
           sportKey, itemIdx, style, primaryColor, secondaryColor, extraColors, teamName, backNumber, idea,
-          logo, reference, image, cleanToken, history: hist,
+          logo, reference, image: active?.img, cleanToken: active?.token, details: active?.details, history: hist,
         }));
         return;
       } catch {
-        if (hist.length > 1) hist = hist.slice(0, Math.max(1, Math.floor(hist.length / 2)));
-        else break; // even one image too big; give up quietly
+        if (!hist.length) return;
+        hist = hist.slice(0, Math.floor(hist.length / 2));
       }
     }
-  }, [sportKey, itemIdx, style, primaryColor, secondaryColor, extraColors, teamName, backNumber, idea, logo, reference, image, cleanToken, history]);
+  }, [restored, sportKey, itemIdx, style, primaryColor, secondaryColor, extraColors, teamName, backNumber, idea, logo, reference, active, history]);
 
   const refFileRef = useRef<HTMLInputElement>(null);
 
@@ -172,10 +245,21 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
       if (res.status === 403 && data.need) { setNeed(data.need); return; }
       if (!res.ok || !data.image) { setError(data.error ?? "Generation failed"); return; }
       setNeed(null);
-      setImage(data.image);
-      setCleanToken(data.cleanToken);
-      setHistory((h) => [{ img: data.image, token: data.cleanToken }, ...h].slice(0, 12));
-      setRefinement("");
+      const concept: Concept = {
+        img: data.image,
+        token: data.cleanToken,
+        details: {
+          // Refinements edit the displayed image via the text instruction.
+          // Unapplied changes in the fresh-design controls are unrelated.
+          ...(refine && details ? details : {
+            sportKey, itemIdx, style, primaryColor, secondaryColor, extraColors, teamName, backNumber, idea, logo, reference,
+          }),
+          ...nextProofVersion(history, refine ? active : null),
+        },
+      };
+      resetReview();
+      setActive(concept);
+      setHistory((h) => [concept, ...h].slice(0, 12));
     } catch {
       setError("Connection problem - try again");
     } finally {
@@ -185,6 +269,16 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
 
   const input = "w-full bg-steel border border-line px-3 py-2.5 text-base sm:text-sm text-foreground focus:border-brand focus:outline-none";
   const label = "display text-xs text-muted tracking-wide";
+  const reviewing = proceedOpen && spec && image && active && details;
+  const canApprove = !!active?.token && !details?.legacy;
+  const showBranding = canApprove && decision === "approve" && proofProduct.product === "jersey";
+  const estimateValid = !showBranding || (/^\d{1,5}$/.test(estimatedJerseys) && Number(estimatedJerseys) > 0);
+  const hasChanges = details && (
+    (details.teamName.trim() && details.teamName !== teamName) ||
+    details.primaryColor !== primaryColor || details.secondaryColor !== secondaryColor ||
+    details.extraColors.join() !== extraColors.join() || details.backNumber !== backNumber ||
+    details.idea !== idea || details.logo !== logo || details.reference !== reference
+  );
 
   return (
     <div className="space-y-6">
@@ -194,25 +288,26 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
           <p className="text-sm text-muted mt-1">Unlimited concepts for this project - and your $10 is credited toward your order.</p>
         </div>
       )}
-    <div className="grid gap-8 lg:grid-cols-2">
+    <div className={css.workspace}>
       {/* Controls */}
-      <div className="space-y-4">
+      {!reviewing && (
+      <fieldset disabled={busy} className={`${css.controls} space-y-4`}>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label className={label}>SPORT</label>
-            <select value={sportKey} onChange={(e) => pickSport(e.target.value)} className={input}>
+            <label htmlFor="maker-sport" className={label}>Sport</label>
+            <select id="maker-sport" value={sportKey} onChange={(e) => pickSport(e.target.value)} className={input}>
               {SPORT_MENU.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
             </select>
           </div>
           <div>
-            <label className={label}>ITEM</label>
-            <select value={itemIdx} onChange={(e) => pickItem(Number(e.target.value))} className={input}>
+            <label htmlFor="maker-item" className={label}>Item</label>
+            <select id="maker-item" value={itemIdx} onChange={(e) => pickItem(Number(e.target.value))} className={input}>
               {currentSport.items.map((it, idx) => <option key={it.label} value={idx}>{it.label}</option>)}
             </select>
           </div>
           <div>
-            <label className={label}>STYLE</label>
-            <select value={style} onChange={(e) => pickStyle(e.target.value)} className={input}>
+            <label htmlFor="maker-style" className={label}>Style</label>
+            <select id="maker-style" value={style} onChange={(e) => pickStyle(e.target.value)} className={input}>
               {currentItem.styles.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </div>
@@ -228,24 +323,24 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
         ) : null}
         <div className="flex flex-wrap items-end gap-3">
           <div>
-            <label className={label}>PRIMARY</label>
+            <label htmlFor="maker-primary" className={label}>Primary</label>
             <div className="flex items-center gap-2">
-              <input type="color" value={primaryColor} onChange={(e) => setPrimaryColor(e.target.value)} className="h-10 w-12 bg-steel border border-line cursor-pointer rounded" />
+              <input type="color" id="maker-primary" value={primaryColor} onChange={(e) => setPrimaryColor(e.target.value)} className="h-10 w-12 bg-steel border border-line cursor-pointer rounded" />
               <span className="text-xs text-muted font-mono">{primaryColor}</span>
             </div>
           </div>
           <div>
-            <label className={label}>ACCENT</label>
+            <label htmlFor="maker-accent" className={label}>Accent</label>
             <div className="flex items-center gap-2">
-              <input type="color" value={secondaryColor} onChange={(e) => setSecondaryColor(e.target.value)} className="h-10 w-12 bg-steel border border-line cursor-pointer rounded" />
+              <input type="color" id="maker-accent" value={secondaryColor} onChange={(e) => setSecondaryColor(e.target.value)} className="h-10 w-12 bg-steel border border-line cursor-pointer rounded" />
               <span className="text-xs text-muted font-mono">{secondaryColor}</span>
             </div>
           </div>
           {extraColors.map((col, i) => (
             <div key={i}>
-              <label className={label}>COLOR {i + 3}</label>
+              <label htmlFor={`maker-extra-${i}`} className={label}>Color {i + 3}</label>
               <div className="flex items-center gap-2">
-                <input type="color" value={col} onChange={(e) => setExtraColors((a) => a.map((v, j) => (j === i ? e.target.value : v)))} className="h-10 w-12 bg-steel border border-line cursor-pointer rounded" />
+                <input type="color" id={`maker-extra-${i}`} value={col} onChange={(e) => setExtraColors((a) => a.map((v, j) => (j === i ? e.target.value : v)))} className="h-10 w-12 bg-steel border border-line cursor-pointer rounded" />
                 <button type="button" onClick={() => setExtraColors((a) => a.filter((_, j) => j !== i))} className="text-xs text-muted underline">remove</button>
               </div>
             </div>
@@ -256,24 +351,24 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
             </button>
           )}
         </div>
-        <div className="grid grid-cols-[1fr_7rem] gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] items-end gap-3">
           <div>
-            <label className={label}>{isHat ? "TEAM NAME / FRONT TEXT" : "TEAM NAME (ON THE CHEST)"}</label>
-            <input value={teamName} onChange={(e) => setTeamName(e.target.value)} placeholder="e.g. MONSTARS" className={input} maxLength={30} />
+            <label htmlFor="maker-name" className={label}>{isHat ? "Team name or front text" : "Team name"}</label>
+            <input id="maker-name" value={teamName} onChange={(e) => setTeamName(e.target.value)} placeholder="e.g. Monstars" className={input} maxLength={30} />
           </div>
           <div>
-            <label className={label}>BACK #</label>
-            <input value={backNumber} onChange={(e) => setBackNumber(e.target.value)} placeholder="12" className={input} maxLength={4} />
+            <label htmlFor="maker-number" className={label}>Back #</label>
+            <input id="maker-number" value={backNumber} onChange={(e) => setBackNumber(e.target.value)} placeholder="12" className={input} maxLength={4} />
           </div>
         </div>
         <div>
-          <label className={label}>DESCRIBE YOUR IDEA</label>
-          <textarea value={idea} onChange={(e) => setIdea(e.target.value)} rows={3} maxLength={500}
+          <label htmlFor="maker-idea" className={label}>Describe your idea</label>
+          <textarea id="maker-idea" value={idea} onChange={(e) => setIdea(e.target.value)} rows={3} maxLength={500}
             placeholder={isHat ? "e.g. black crown, red brim, 3D puff logo, player number on the back…" : "e.g. lightning bolts down the sides, faded smoke pattern, retro 90s vibe, pinstripes…"} className={`${input} resize-y`} />
         </div>
         <div className="grid sm:grid-cols-2 gap-3">
           <div>
-            <label className={label}>TEAM LOGO OR SKETCH (OPTIONAL)</label>
+            <label htmlFor="maker-logo" className={label}>Logo or sketch (optional)</label>
             <DropZone onFiles={(fs) => pickImage(firstImageFile(fs), setLogo)} className="flex items-center gap-2 mt-1">
               <button type="button" onClick={() => fileRef.current?.click()} className="border border-line text-foreground display text-sm px-3 py-2.5 hover:border-brand/60">
                 {logo ? "Change" : "Upload logo"}
@@ -286,11 +381,11 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
                 </>
               )}
             </DropZone>
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
+            <input id="maker-logo" ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
               onChange={(e) => pickImage(e.target.files?.[0], setLogo)} />
           </div>
           <div>
-            <label className={label}>REFERENCE {isHat ? "HAT" : "JERSEY"} (OPTIONAL)</label>
+            <label htmlFor="maker-reference" className={label}>Inspiration (optional)</label>
             <DropZone onFiles={(fs) => pickImage(firstImageFile(fs), setReference)} className="flex items-center gap-2 mt-1">
               <button type="button" onClick={() => refFileRef.current?.click()} className="border border-line text-foreground display text-sm px-3 py-2.5 hover:border-brand/60">
                 {reference ? "Change" : "Upload reference"}
@@ -304,7 +399,7 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
               )}
             </DropZone>
             <p className="mt-1 text-[11px] text-muted">A {isHat ? "hat" : "jersey"} you like - we restyle its look in your colors.</p>
-            <input ref={refFileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
+            <input id="maker-reference" ref={refFileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
               onChange={(e) => pickImage(e.target.files?.[0], setReference)} />
           </div>
         </div>
@@ -313,25 +408,47 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
           {busy ? "Designing… (about 15 seconds)" : image ? `Generate a Fresh ${currentItem.label}` : `Generate My ${currentItem.label}`}
         </button>
         {error && <p className="text-sm text-red-400">{error}</p>}
-      </div>
+      </fieldset>
+      )}
 
-      {/* Result */}
+      {reviewing ? (
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 className="display text-2xl scroll-mt-28 outline-none" tabIndex={-1} ref={reviewHeading}>Your design proof</h2>
+            <button type="button" disabled={submitting} className="text-sm font-medium text-brand underline underline-offset-4"
+              onClick={() => {
+                resetReview();
+                requestAnimationFrame(() => proceedButton.current?.focus());
+              }}>
+              ← Back to concepts
+            </button>
+          </div>
+          <CustomerProof image={image} spec={spec} notify={setProofReady} />
+        </div>
+      ) : (
       <div>
-        <div className={`relative aspect-[4/3] border border-line rounded overflow-hidden grid place-items-center ${image ? "bg-white" : "bg-steel"}`}>
+        <div className={css.canvasTitle}>
+          <span>{image ? "Your concept" : sample ? "Example design" : "Your concept"}</span>
+          <span>{currentItem.label}</span>
+        </div>
+        <div className={`relative aspect-[4/3] border border-line rounded overflow-hidden grid place-items-center ${image || sample ? "bg-white" : "bg-steel"}`}>
           {image ? (
             <button type="button" onClick={() => setZoomOpen(true)} className="h-full w-full cursor-zoom-in" title="Tap to zoom">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={image} alt={`AI ${currentItem.label.toLowerCase()} concept`} className="h-full w-full object-contain" />
               <span className="absolute bottom-1.5 right-2 text-[11px] bg-ink/80 text-foreground px-1.5 py-0.5 rounded">🔍 tap to zoom</span>
             </button>
+          ) : sample ? (
+            <Image src={sample} alt={`Example Slugger ${currentItem.label.toLowerCase()} design`} fill sizes="(max-width: 960px) 90vw, (max-width: 1450px) 44vw, 640px" className="object-contain"/>
           ) : (
             <div className="text-center px-8">
               <svg className="mx-auto mb-3 opacity-30" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M16 3l5 3-2 4-2-1v11H7V9L5 10 3 6l5-3c0 1.1 1.8 2 4 2s4-.9 4-2z" strokeLinejoin="round"/></svg>
               <p className="text-muted text-sm">Your {currentItem.label.toLowerCase()} concept appears here - two production-friendly views, side by side.</p>
             </div>
           )}
-          {busy && <div className="absolute inset-0 bg-black/40 grid place-items-center"><p className="display text-white">Designing…</p></div>}
+          {busy && <div className="absolute inset-0 bg-black/70 grid place-items-center"><p className="display text-white" role="status">Designing…</p></div>}
         </div>
+        {!image && sample && <p className={css.caption}>Generate your own concept to see your team’s colors and artwork here.</p>}
         {zoomOpen && image && (
           <div className="fixed inset-0 z-[90] bg-black/85 grid place-items-center p-3 cursor-zoom-out" onClick={() => setZoomOpen(false)}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -349,49 +466,90 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
                 Refine
               </button>
             </div>
+            {hasChanges && !details?.legacy && <p className={css.caption}>This proof uses the settings saved with the concept. Generate a fresh design to include your latest edits.</p>}
             <div className="flex items-center justify-between gap-3">
               <a href={image} download="slugger-ai-concept.png" className="text-sm text-brand underline underline-offset-2">
                 Download this concept
               </a>
               {!submitted && (
-                <button type="button" onClick={() => setProceedOpen((v) => !v)}
+                <button ref={proceedButton} type="button" disabled={busy} onClick={openProof}
                   className="clip-slant bg-brand hover:bg-brand-dark text-on-brand display text-sm px-5 py-2.5 transition-colors">
-                  Proceed With This Design →
+                  Proceed With This Design
                 </button>
               )}
             </div>
+          </div>
+        )}
+        {history.length > (image ? 1 : 0) && (
+          <div>
+            <p className="display text-xs text-muted tracking-wide mt-2">EARLIER CONCEPTS - TAP TO BRING BACK</p>
+            <div className="mt-1.5 flex gap-2 overflow-x-auto pb-1">
+              {history.map((h, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => { resetReview(); restoreInputs(h.details); setActive(h); }}
+                  className={`shrink-0 h-16 w-[5.3rem] bg-white rounded overflow-hidden border-2 ${h === active ? "border-brand" : "border-line opacity-70 hover:opacity-100"}`}
+                  aria-label={`Show option ${h.details.option}, revision ${h.details.revision}`}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={h.img} alt={`Concept ${history.length - i}`} className="h-full w-full object-cover" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      )}
+      {reviewing && (
+        <div>
             {submitted && (
-              <div className="border border-green-600/60 bg-green-600/10 p-4 rounded space-y-1">
+              <div role="status" ref={confirmation} tabIndex={-1} className="scroll-mt-28 border border-green-600/60 bg-green-600/10 p-4 rounded space-y-1">
                 <p className="display text-foreground">{submitted.appearanceApproved ? "Design approved — production prep next" : "Changes sent to our designer"} - {submitted.reference}</p>
-                <p className="text-sm text-muted">{submitted.appearanceApproved ? "We’ll apply official branding and prepare print files while preserving your selected look. Continue to your sizes and order details. Printing waits for the completed order, required payment, and print-file checks." : "Our designer will review your request and send a revised proof for approval."}</p>
+                <p className="text-sm text-muted">{submitted.appearanceApproved
+                  ? <>{submitted.whiteLabel ? "We’ll remove Slugger branding from every piece. Your final roster determines the removal fee." : "We’ll prepare the print files with standard branding where applicable."} Continue to your sizes and order details. Printing waits for the completed order, required payment, and print-file checks.</>
+                  : "Our designer will review your request and send a revised proof for approval."}</p>
                 {submitted.statusUrl ? (
                   <a href={submitted.statusUrl} className="text-sm text-brand underline">Track your design here</a>
                 ) : null}
               </div>
             )}
-            {proceedOpen && !submitted && (
-              <div className="border border-brand/50 bg-brand/10 p-4 rounded space-y-3">
-                <p className="display text-foreground">Ready to use this design?</p>
-                <p className="text-sm text-muted">Approve this look to move to production preparation. We correct the SA logo and jock tags using official artwork—not another design round. Any material visual changes come back to you for approval.</p>
+            {!submitted && (
+              <fieldset disabled={submitting} className="border border-line bg-steel p-4 sm:p-6 rounded-lg space-y-4">
+                <h2 className="display text-xl text-foreground">Review your design</h2>
+                <p className="text-sm text-muted">Check the artwork, style and colors. We’ll send any substantial changes back for approval.</p>
+                {(details.legacy || !details.teamName.trim()) && (
+                  <label className="block text-sm font-medium">Team name
+                    <input value={teamName} onChange={e => { setTeamName(e.target.value); setApprovedImage(null); }}
+                      className={`${input} mt-1`} placeholder="Your team name" maxLength={30} />
+                  </label>
+                )}
+                {!canApprove && <p className="text-sm text-brand">This saved concept needs a designer’s review. Please tell us which colors and details to confirm.</p>}
                 <fieldset className="space-y-3">
                   <legend className="sr-only">Design decision</legend>
-                  <label className="flex gap-3 items-start"><input type="radio" name="concept-decision" checked={decision === "approve"} onChange={() => { setDecision("approve"); setApprovedImage(null); }} />Approve this look</label>
-                  <label className="flex gap-3 items-start"><input type="radio" name="concept-decision" checked={decision === "changes"} onChange={() => { setDecision("changes"); setApprovedImage(null); }} />I want changes first</label>
-                  {decision === "changes" ? <textarea aria-label="Requested design changes" value={changeNotes} onChange={(e) => setChangeNotes(e.target.value)} maxLength={1000} className={input} placeholder="What would you like changed?" /> : <label className="flex gap-3 items-start text-sm"><input type="checkbox" checked={approvedImage === image} onChange={(e) => setApprovedImage(e.target.checked ? image : null)} className="mt-1 shrink-0" />{AI_CONCEPT_CONSENT}</label>}
+                  {canApprove && <label className="flex gap-3 items-center"><input type="radio" name="concept-decision" checked={decision === "approve"} onChange={() => { setDecision("approve"); setApprovedImage(null); }} />Approve this look</label>}
+                  {canApprove && <label className="flex gap-3 items-center"><input type="radio" name="concept-decision" checked={decision === "changes"} onChange={() => { setDecision("changes"); setApprovedImage(null); }} />I want changes first</label>}
+                  {showBranding && <BrandingChoice whiteLabel={whiteLabel} estimate={estimatedJerseys}
+                    onEstimate={qty => { setEstimatedJerseys(qty); setApprovedImage(null); }}
+                    onChange={remove => { setWhiteLabel(remove); setApprovedImage(null); }} />}
+                  {decision === "changes" ? <textarea aria-label="Requested design changes" value={changeNotes} onChange={(e) => setChangeNotes(e.target.value)} maxLength={1000} className={input} placeholder="What would you like changed?" /> : <label className="flex gap-3 items-start text-sm"><input type="checkbox" disabled={!proofTeam || !proofReady || !estimateValid} checked={approvedImage === image} onChange={(e) => setApprovedImage(e.target.checked ? image : null)} className="mt-1 shrink-0" />{conceptConsent(showBranding ? whiteLabel : undefined)}</label>}
                 </fieldset>
                 <div className="grid sm:grid-cols-2 gap-3">
                   <input value={contactName} onChange={(e) => setContactName(e.target.value)} placeholder="Your name" className={input} maxLength={60} />
                   <input value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} type="email" placeholder="Email" className={input} maxLength={100} />
                   <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} placeholder="Phone (optional)" className={input} maxLength={20} />
-                  <select value={estimatedPieces} onChange={(e) => setEstimatedPieces(e.target.value)} className={input}>
+                  {!showBranding && <select aria-label="Estimated pieces" value={estimatedPieces} onChange={(e) => setEstimatedPieces(e.target.value)} className={input}>
                     {["6-9", "10-14", "15-24", "25+"].map((r) => <option key={r} value={r}>{r} pieces</option>)}
-                  </select>
+                  </select>}
                 </div>
                 <SmsConsentNote onChange={setSmsOptIn} />
                 <button
                   type="button"
-                  disabled={submitting || !contactName.trim() || !contactEmail.includes("@") || !teamName.trim() || (decision === "approve" ? approvedImage !== image : !changeNotes.trim())}
+                  disabled={submitting || !contactName.trim() || !contactEmail.includes("@") || !proofTeam || (decision === "approve" ? !canApprove || !proofReady || !estimateValid || approvedImage !== image : !changeNotes.trim())}
                   onClick={async () => {
+                    if (sending.current) return;
+                    sending.current = true;
                     setSubmitting(true);
                     setError(null);
                     try {
@@ -401,19 +559,31 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
                         body: JSON.stringify({
                           key: testKey, contactName, contactEmail, contactPhone, smsConsent: smsOptIn,
                           decision, consentVersion: decision === "approve" ? AI_CONCEPT_CONSENT_VERSION : undefined,
+                          ...(showBranding ? { whiteLabel, brandingConsentVersion: BRANDING_CONSENT_VERSION } : {}),
                           changeNotes: decision === "changes" ? changeNotes : undefined,
-                          teamName, product, sport, style, backNumber, idea, estimatedPieces,
-                          colorHexes: [primaryColor, secondaryColor, ...extraColors],
-                          concept: image, cleanToken, logo: logo ?? undefined, reference: reference ?? undefined,
+                          teamName: proofTeam, product: proofProduct.product, sport: proofProduct.sport,
+                          style: details.style, backNumber: details.backNumber, idea: details.idea,
+                          estimatedPieces: showBranding ? String(Number(estimatedJerseys)) : estimatedPieces,
+                          option: spec.option, revision: spec.revision, proofSport: spec.sport, colorHexes: spec.colors,
+                          concept: image, cleanToken: active.token, logo: details.logo ?? undefined, reference: details.reference ?? undefined,
                         }),
                       });
                       const d = await r.json();
-                      if (!r.ok || !d.reference) { setError(d.error ?? "Could not send - try again"); return; }
-                      setSubmitted({ reference: d.reference, statusUrl: d.statusUrl, checkoutUrl: d.checkoutUrl, appearanceApproved: d.appearanceApproved });
-                      setProceedOpen(false);
+                      if (!r.ok || d?.ok !== true || typeof d.reference !== "string" || !d.reference.trim()) {
+                        setError(d?.error ?? "Could not send - try again");
+                        return;
+                      }
+                      // The AI prompt defaults to baseball for generic products. Report only the selected sport.
+                      trackLead("ai_design_request", d.reference, proofProduct.sport === "baseball" ? "baseball / softball" : proofProduct.sport);
+                      setSubmitted({ reference: d.reference, statusUrl: d.statusUrl, checkoutUrl: d.checkoutUrl, appearanceApproved: d.appearanceApproved, whiteLabel: d.whiteLabel });
+                      requestAnimationFrame(() => {
+                        confirmation.current?.focus({ preventScroll: true });
+                        confirmation.current?.scrollIntoView({ block: "nearest" });
+                      });
                     } catch {
                       setError("Could not send - try again");
                     } finally {
+                      sending.current = false;
                       setSubmitting(false);
                     }
                   }}
@@ -421,31 +591,11 @@ export function DesignLab({ testKey, ladder, paidJustNow }: { testKey?: string; 
                 >
                   {submitting ? "Saving…" : decision === "approve" ? "Approve This Design & Continue" : "Send Requested Changes"}
                 </button>
-                {!teamName.trim() && <p className="text-xs text-red-400">Add your team name above first.</p>}
-              </div>
+                {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+              </fieldset>
             )}
-            {history.length > 1 && (
-              <div>
-                <p className="display text-xs text-muted tracking-wide mt-2">EARLIER CONCEPTS - TAP TO BRING BACK</p>
-                <div className="mt-1.5 flex gap-2 overflow-x-auto pb-1">
-                  {history.map((h, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={() => { setImage(h.img); setCleanToken(h.token); }}
-                      className={`shrink-0 h-16 w-[5.3rem] bg-white rounded overflow-hidden border-2 ${h.img === image ? "border-brand" : "border-line opacity-70 hover:opacity-100"}`}
-                      aria-label={`Show concept ${history.length - i}`}
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={h.img} alt={`Concept ${history.length - i}`} className="h-full w-full object-cover" />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
 
       {/* Gate modal: unmissable, centered, dark scrim. */}

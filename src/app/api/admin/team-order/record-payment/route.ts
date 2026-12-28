@@ -1,10 +1,10 @@
 import { trackDiscordHandoff } from "@/lib/order-notification";
 import { approvedDesignOptions } from "@/lib/approved-design-options";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
 import { designRequests, teamOrders } from "@/db/schema";
-import { getRoster, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
+import { getRoster, teamOrderDiscordHandoff } from "@/lib/team-orders";
 import { computeTeamOrderQuote } from "@/lib/team-order-pricing";
 import { postTeamOrderPaidToDiscord } from "@/lib/discord";
 import { unarchiveDiscordThread } from "@/lib/discord-bot";
@@ -96,7 +96,7 @@ export async function POST(req: Request) {
   // Same Discord moment a Stripe payment gets, plus a heads-up that any
   // previously emailed Stripe links are now stale.
   await trackDiscordHandoff(order, stage, async () => {
-    const discordThreadId = await ensureTeamOrderDiscordThread(order.id);
+    const { discordThreadId, designerSchedule } = await teamOrderDiscordHandoff(order.id);
     await unarchiveDiscordThread(discordThreadId);
     const [linkedDesign] = order.designRequestId
       ? await db.select().from(designRequests)
@@ -105,6 +105,7 @@ export async function POST(req: Request) {
     const { approvedMockupImages } = await import("@/lib/design-requests");
     const approvedImages = linkedDesign ? approvedMockupImages(linkedDesign) : [];
     const posted = await postTeamOrderPaidToDiscord({
+      designerSchedule,
       reference: order.reference,
       teamName: order.teamName,
       totalCents: paidCents,
@@ -150,5 +151,9 @@ export async function POST(req: Request) {
     return posted;
   });
 
+  if (stage === "deposit" && paidCents > 0) after(async () => {
+    const { prepareDepositBalance } = await import("@/lib/team-order-invoicing");
+    await prepareDepositBalance(order.id);
+  });
   return NextResponse.json({ ok: true, stage, method, paidCents, paymentNote });
 }

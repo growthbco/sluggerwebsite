@@ -6,7 +6,7 @@ import { createTeamOrder, getById, getRoster } from "@/lib/team-orders";
 import { buildDeliveryTimeline } from "@/lib/delivery-timeline";
 import { emailOrderTimelineConfirmation } from "@/lib/email";
 
-import { rosterRowIssue } from "@/lib/roster-validation";
+import { pantsRosterIssue, rosterRowIssue } from "@/lib/roster-validation";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -74,6 +74,11 @@ export async function createManualTeamOrder(raw: unknown, actor = "Staff") {
     return {ok:false as const,fieldErrors:{},error:"Confirm a current order for the same customer before reordering."};
   }
   const roster=source && input.copyRoster ? await getRoster(source.id) : [];
+  for (const [index, row] of roster.entries()) {
+    const issue = pantsRosterIssue(row, input.items);
+    if (issue) return { ok: false as const, fieldErrors: {},
+      error: "Row " + (index + 1) + " — " + issue + " Uncheck Include roster to enter new sizes." };
+  }
   const created = await createTeamOrder({
     ...(source && {
       jerseyStyle:source.jerseyStyle??undefined, jerseyMaterial:source.jerseyMaterial??undefined,

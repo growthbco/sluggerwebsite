@@ -126,10 +126,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   let fundraiseTotal = 0; // team-fundraising portion across the order
   const lineItems = [];
   for (const item of items) {
-    const def = catalog.get(item.key);
-    if (!def) continue;
+    const def = catalog.get(item?.key);
+    if (!def) {
+      return NextResponse.json({ error: "An item is no longer available. Refresh the store and review your order." }, { status: 400 });
+    }
+    const size = item.size;
+    if (typeof size !== "string" || !size.trim() || !Array.isArray(def.sizes) || !def.sizes.includes(size)) {
+      return NextResponse.json({ error: `Refresh the store and select an available size for ${def.label}.` }, { status: 400 });
+    }
     const qty = Math.max(1, Math.min(99, Math.floor(Number(item.quantity) || 1)));
-    const size = def.sizes.includes(item.size ?? "") ? item.size : def.sizes[0];
     const details = [size];
     // Multi-design teams: the chosen colorway leads the line item so it
     // reaches production/Discord/emails unambiguously.

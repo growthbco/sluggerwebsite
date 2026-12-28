@@ -1,3 +1,4 @@
+import css from "@/components/shop-help.module.css";
 import type { Metadata } from "next";
 import { ContactForm } from "@/components/contact-form";
 
@@ -34,16 +35,17 @@ export default async function ContactPage({ searchParams }: { searchParams: Prom
     ? `Order reference: ${cleanReference || ""}\n\nThe order was ${reportingPickup ? "picked up" : "delivered"}, and I need help with:\n\nAffected player/item(s):\n\nPlease attach or send photos of the full item and close-ups of the issue.`
     : undefined;
   return (
-    <div className="mx-auto max-w-5xl px-4 sm:px-6 py-14">
+    <div className={css.contact}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
 
-      <header className="max-w-2xl">
+      <header>
         <span className="display text-brand text-sm">Get in Touch</span>
-        <h1 className="display text-4xl sm:text-5xl text-foreground mt-1">Contact Us</h1>
+        <h1 className="display">Contact <span>Us</span></h1>
         <p className="mt-3 text-muted">
           Questions about a team order, a custom design, or an existing order? Send us a
           note and we&apos;ll get back to you within one business day.
         </p>
+        <a className="mt-3 inline-flex min-h-11 items-center font-semibold text-brand underline underline-offset-4 lg:hidden" href="sms:+13524147270">Text us at (352) 414-7270</a>
       </header>
 
       <div className="mt-10 grid gap-10 lg:grid-cols-[1fr_320px]">
@@ -58,7 +60,7 @@ export default async function ContactPage({ searchParams }: { searchParams: Prom
               href="sms:+13524147270"
               className="mt-4 flex items-center justify-center gap-2 clip-slant bg-brand text-on-brand display text-base px-5 py-3 hover:bg-brand-dark transition-colors"
             >
-              💬 Text us: (352) 414-7270
+              Text us (352) 414-7270
             </a>
             <p className="mt-3 text-xs text-muted text-center">
               Text gets you a same-day reply during business hours.
@@ -92,8 +94,8 @@ export default async function ContactPage({ searchParams }: { searchParams: Prom
           <div className="bg-steel border border-line p-6">
             <h2 className="display text-lg text-foreground">Ready to order?</h2>
             <p className="mt-2 text-sm text-muted">
-              Skip the back-and-forth and start your team order - we&apos;ll send a free design
-              proof before anything goes to production.
+              Skip the back-and-forth and start your team order - we&apos;ll send a{" "}
+              <a href="/design" className="text-brand hover:underline">free design proof</a> before anything goes to production.
             </p>
             <a
               href="/team-order"

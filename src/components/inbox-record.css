@@ -13,11 +13,8 @@
 .inbox-record .ir-pair {margin:14px 0;color:var(--muted);font-size:13px}
 .inbox-record .ir-pair b {color:var(--foreground);font-weight:580;text-align:right}
 .inbox-record>h3 {font-size:17px;margin:19px 0 10px;font-weight:680;letter-spacing:-.035em}
-.inbox-record .ir-badge {font-size:11px;font-weight:630;color:#725314;background:#ffefc5;padding:4px 8px;border-radius:20px}
-.inbox-record .ir-badge[data-step="0"] {color:var(--muted);background:var(--steel-2)}
-.inbox-record .ir-badge[data-step="1"] {background:#ebe6fd;color:#563e99}
-.inbox-record .ir-badge[data-step="3"] {background:#deebff;color:#245194}
-.inbox-record .ir-badge[data-step="5"] {background:#d6f4e8;color:#13604e}
+.inbox-record .ir-status {font-size:13px;font-weight:600}
+.inbox-record .ir-status[data-warning=true] {color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent);padding:2px 6px;border-radius:5px}
 .inbox-record .ir-progress {display:flex;gap:4px;margin:12px 0 20px}
 .inbox-record .ir-progress span {flex:1;height:5px;border-radius:6px;background:var(--line)}
 .inbox-record .ir-progress span[data-active=true] {background:var(--brand-gold)}

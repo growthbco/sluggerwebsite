@@ -3,11 +3,12 @@
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import css from "@/components/shopping.module.css";
 import { useCart } from "@/lib/cart";
 import { formatPrice } from "@/lib/catalog";
 
 export default function CartPage() {
-  const { items, subtotalCents, setQuantity, remove } = useCart();
+  const { items, count, subtotalCents, setQuantity, remove } = useCart();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,67 +38,73 @@ export default function CartPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-4 sm:px-6 py-14">
-      <h1 className="display text-4xl text-foreground">Your Cart</h1>
+    <div className={css.shop}>
+      <div className={`${css.wrap} ${css.block}`}>
+        <p className={css.kicker}>Slugger Athletics</p>
+        <h1 className={css.title}>Your Cart</h1>
 
-      {items.length === 0 ? (
-        <div className="mt-8">
-          <p className="text-muted">Your cart is empty.</p>
-          <Link
-            href="/team-uniforms"
-            className="inline-block mt-5 clip-slant bg-brand text-on-brand display px-6 py-3 hover:bg-brand-dark transition-colors"
-          >
-            Shop Now
-          </Link>
-        </div>
-      ) : (
-        <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_320px]">
-          <ul className="divide-y divide-[color:var(--line)]">
-            {items.map((i) => (
-              <li key={i.key} className="flex gap-4 py-5">
-                <div className="relative h-24 w-24 shrink-0 bg-steel border border-line overflow-hidden">
-                  <Image src={i.image} alt={i.name} fill sizes="96px" className="object-cover" unoptimized />
-                </div>
-                <div className="flex-1">
-                  <h3 className="display text-foreground">{i.name}</h3>
-                  {i.size && <p className="text-sm text-muted">Size: {i.size}</p>}
-                  {i.customization &&
-                    Object.entries(i.customization).map(([k, v]) =>
-                      v ? <p key={k} className="text-sm text-muted">{k}: {v}</p> : null,
-                    )}
-                  <div className="mt-2 flex items-center gap-3">
-                    <div className="flex items-center border border-line text-sm">
-                      <button onClick={() => setQuantity(i.key, i.quantity - 1)} className="px-2.5 py-1 text-foreground hover:bg-foreground/5">−</button>
-                      <span className="w-8 text-center text-foreground">{i.quantity}</span>
-                      <button onClick={() => setQuantity(i.key, i.quantity + 1)} className="px-2.5 py-1 text-foreground hover:bg-foreground/5">+</button>
-                    </div>
-                    <button onClick={() => remove(i.key)} className="text-sm text-muted hover:text-brand">Remove</button>
-                  </div>
-                </div>
-                <p className="display text-foreground">{formatPrice(i.unitPriceCents * i.quantity)}</p>
-              </li>
-            ))}
-          </ul>
-
-          <aside className="bg-steel border border-line p-6 h-fit">
-            <h2 className="display text-xl text-foreground">Summary</h2>
-            <div className="mt-4 flex justify-between text-sm text-muted">
-              <span>Subtotal</span>
-              <span className="text-foreground">{formatPrice(subtotalCents)}</span>
+        {items.length === 0 ? (
+          <div className="mt-6">
+            <p className={css.intro}>Your cart is empty.</p>
+            <div className={css.actions}>
+              <Link href="/team-uniforms" className={css.gold}>Shop uniforms</Link>
+              <Link href="/custom-jersey-maker" className={css.outline}>Design with AI</Link>
             </div>
-            <p className="mt-1 text-xs text-muted">Shipping calculated at checkout.</p>
-            <button
-              onClick={checkout}
-              disabled={loading}
-              className="mt-5 w-full clip-slant bg-brand text-on-brand display text-lg py-3.5 hover:bg-brand-dark transition-colors disabled:opacity-60"
-            >
-              {loading ? "Starting checkout…" : "Checkout"}
-            </button>
-            {error && <p className="mt-3 text-xs text-brand text-center">{error}</p>}
-            <p className="mt-3 text-xs text-muted text-center">Secure checkout · Free design proofs</p>
-          </aside>
-        </div>
-      )}
+          </div>
+        ) : (
+          <div className="mt-8 grid gap-8 lg:gap-14 lg:grid-cols-[minmax(0,1fr)_minmax(320px,32%)]">
+            <div>
+              <ul className="border-t border-line">
+                {items.map((i) => (
+                  <li key={i.key} className={css.cartLine}>
+                    <Link href={`/product/${i.slug}`} aria-label={i.name}>
+                      <Image src={i.image} alt={i.name} width={96} height={96} unoptimized />
+                    </Link>
+                    <div className="min-w-0 wrap-anywhere">
+                      <h2 className="font-bold text-base sm:text-lg leading-tight">
+                        <Link href={`/product/${i.slug}`} className="hover:text-brand">{i.name}</Link>
+                      </h2>
+                      {i.size && <p className="mt-1 text-sm text-muted">Size {i.size}</p>}
+                      {i.customization && Object.entries(i.customization).map(([k, v]) =>
+                        v ? <p key={k} className="text-sm text-muted">{k} · {v}</p> : null,
+                      )}
+                    </div>
+                    <p className="font-semibold">{formatPrice(i.unitPriceCents * i.quantity)}</p>
+                    <div className={css.cartControls}>
+                      <div className={css.stepper} role="group" aria-label={`Quantity for ${i.name}`}>
+                        <button type="button" onClick={() => setQuantity(i.key, i.quantity - 1)} aria-label="Decrease quantity">−</button>
+                        <span aria-live="polite">{i.quantity}</span>
+                        <button type="button" onClick={() => setQuantity(i.key, i.quantity + 1)} aria-label="Increase quantity">+</button>
+                      </div>
+                      <button type="button" onClick={() => remove(i.key)} className={`${css.textLink} min-h-11 text-sm text-muted`}>Remove</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <Link href="/team-uniforms" className={`${css.textLink} inline-block mt-6 text-sm`}>Continue shopping</Link>
+            </div>
+
+            <aside className={css.summary}>
+              <h2 className={css.minor}>Order summary</h2>
+              <div className="mt-5 pt-4 border-t border-black/20 flex justify-between gap-3 text-base">
+                <span>Subtotal ({count} {count === 1 ? "item" : "items"})</span>
+                <strong aria-live="polite">{formatPrice(subtotalCents)}</strong>
+              </div>
+              <p className="mt-1 text-sm text-black/70">Shipping calculated at checkout.</p>
+              <button
+                type="button"
+                onClick={checkout}
+                disabled={loading}
+                className={`${css.gold} mt-5 w-full disabled:opacity-60`}
+              >
+                {loading ? "Starting checkout…" : "Checkout"}
+              </button>
+              {error && <p role="alert" className="mt-3 text-sm text-red-800">{error}</p>}
+              <p className="mt-3 text-xs text-black/70 text-center">Secure checkout · Free design proofs</p>
+            </aside>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

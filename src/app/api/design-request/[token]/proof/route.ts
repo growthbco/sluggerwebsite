@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { del } from "@vercel/blob";
+import { saveRecoloredMaster } from "@/lib/recolored-master";
+import { readStudioProof } from "@/lib/slugger-proof";
 import { dbEnabled } from "@/db";
 import { getByManageToken, addProofImages, removeProofImage, setProofAvailability } from "@/lib/design-requests";
 import { customerRosterLockMessage, getByDesignRequestId } from "@/lib/team-orders";
@@ -24,24 +27,57 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     return NextResponse.json({ error: `A new proof cannot be sent after production is funded. ${productionLock}` }, { status: 409 });
   }
 
-  let body: { urls?: string[]; labels?: Record<string, string>; replaceCurrentReview?: boolean };
+  let body: { urls?: string[]; labels?: Record<string, string>; replaceCurrentReview?: boolean; studioProof?: unknown };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
-  const urls = (body.urls ?? []).filter(Boolean);
+  const urls = Array.isArray(body?.urls) ? body.urls.filter(url => typeof url === "string" && url.trim()) : [];
   if (urls.length === 0) {
     return NextResponse.json({ error: "No proof URLs provided." }, { status: 400 });
   }
 
+  const studioProof = readStudioProof(body.studioProof);
+  const studio = request.aiDesignState;
+  const render = studioProof && studio?.versions.find(v => v.url === studioProof.sourceUrl);
+  if (Object.values(studio?.sentProofs ?? {}).some(p => p.masterUrl && urls.includes(p.masterUrl))) {
+    return NextResponse.json({ error: "Use the customer proof instead of a clean studio file." }, { status: 400 });
+  }
+  if (body.studioProof !== undefined && (!studioProof || !render || urls.length !== 1 ||
+      request.proofImages?.includes(urls[0]) ||
+      studio?.versions.some(v => v.url === urls[0] || v.cleanUrl === urls[0]))) {
+    return NextResponse.json({ error: "Open the saved design and check the proof colors before sending." }, { status: 400 });
+  }
+  // Only trust the server-resolved original. readStudioProof strips any
+  // browser-supplied master URL, including on a retry or an unchanged send.
+  const source = studioProof?.spec.sourceColors;
+  if (studioProof && source?.some((hex, i) => hex !== studioProof.spec.colors[i])) {
+    if (!render?.cleanUrl || render.cleanUrl === render.url) {
+      return NextResponse.json({ error: "This preview has no clean original. Generate a fresh studio design before sending new colors." }, { status: 409 });
+    }
+    try {
+      const master = await saveRecoloredMaster(request.reference, render.cleanUrl, source, studioProof.spec.colors);
+      if (!master) return NextResponse.json({ error: "Some color edits did not match the original jersey. Check your swatches before sending." }, { status: 422 });
+      studioProof.masterUrl = master;
+    } catch {
+      console.error("Could not save the recolored original", request.reference);
+      return NextResponse.json({ error: "Could not prepare the recolored original. No proof was sent. Please try again." }, { status: 502 });
+    }
+  }
+  const masterUrl = studioProof?.masterUrl;
   try {
     let proofAt: string | undefined;
     const saved = await addProofImages(request.id, urls, body.labels, {
       replaceCurrentReview: body.replaceCurrentReview === true,
+      studioProof,
       onSavedAt: at => { proofAt = at.toISOString(); },
     });
-    if (!saved) return NextResponse.json({ error: "Check the current proofs before sending. Restore previous files individually and keep approved designs." }, { status: 409 });
+    if (!saved) {
+      // A confirmed stale write cannot own this new, randomly suffixed file.
+      if (masterUrl) await del(masterUrl).catch(() => console.error("Unused recolor file", request.reference));
+      return NextResponse.json({ error: "Check the current proofs before sending. Restore previous files individually and keep approved designs." }, { status: 409 });
+    }
     const SITE = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
     const statusUrl = `${SITE}/design/status/${request.statusToken}`;
 
@@ -72,15 +108,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         : "NOT DELIVERED - the email failed and the client has no SMS opt-in. Send them the link manually.";
 
     // Log into the Discord thread so the team has a single timeline.
+    const colorNotice = masterUrl
+      ? "\n⚠️ Jersey colors changed. Earlier asset sheets may be outdated. Verify the approved colors before printing."
+      : "";
     await postDesignThreadUpdate({
       threadId: request.discordThreadId ?? undefined,
       title: `${undelivered ? "⚠️" : "📤"} Proof sent - ${request.teamName} (${request.reference})`,
-      description: `${urls.length} proof${urls.length === 1 ? "" : "s"} sent for review. ${notice}${undelivered ? `\nClient link: ${statusUrl}` : ""}`,
+      description: `${urls.length} proof${urls.length === 1 ? "" : "s"} sent for review. ${notice}${colorNotice}${undelivered ? `\nClient link: ${statusUrl}` : ""}`,
       imageUrl: urls[urls.length - 1],
       username: "Slugger Design Requests",
     });
     scheduleDiscordThreadSummaryRefresh(request.discordThreadId);
-    return NextResponse.json({ ok: true, emailed, texted, notice });
+    return NextResponse.json({ ok: true, emailed, texted, notice, masterUrl });
   } catch (e) {
     console.error("addProofImages failed:", e);
     return NextResponse.json({ error: "Could not save proof" }, { status: 500 });

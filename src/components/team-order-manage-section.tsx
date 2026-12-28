@@ -79,7 +79,7 @@ export async function TeamOrderManageSection({ order }: { order: TeamOrderRow })
       label: itemLabel(key),
       unitCents: key === "jersey" && order.customJerseyCents
         ? order.customJerseyCents
-        : itemPriceCents(key, order.jerseyStyle, order.localPricing, order.jerseyMaterial),
+        : itemPriceCents(key, order.jerseyStyle, order.localPricing, order.jerseyMaterial, orderItems),
     }))
     .filter((p) => p.unitCents > 0);
   const hasReversibleBasketballSet = isBasketball
@@ -103,7 +103,7 @@ export async function TeamOrderManageSection({ order }: { order: TeamOrderRow })
     k,
     k === "jersey" && order.customJerseyCents
       ? order.customJerseyCents
-      : itemPriceCents(k, order.jerseyStyle, order.localPricing, order.jerseyMaterial),
+      : itemPriceCents(k, order.jerseyStyle, order.localPricing, order.jerseyMaterial, orderItems),
   ]));
   // The "Add to this order" block: primary gold, placed right under the
   // submitted banner on the roster tab (where coaches actually look), so nobody
@@ -170,6 +170,7 @@ export async function TeamOrderManageSection({ order }: { order: TeamOrderRow })
           minPieces={orderMinimum}
           localPickup={order.localPickup}
           rushShipping={order.rushShipping}
+          whiteLabel={order.whiteLabel}
           quote={{ lines: customerQuote.lines, rushFeeCents: customerQuote.rushFeeCents, priorityFeeCents: customerQuote.priorityFeeCents, totalCents: customerQuote.totalCents }}
           nextIsDeposit={designState === "approved"}
           designState={designState}

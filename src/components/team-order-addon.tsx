@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { approvedDesignsNeedPlayerChoice, isOneSizeList, itemLabel, sizesFor, itemTakesName } from "@/lib/order-items";
+import { approvedDesignsNeedPlayerChoice, isOneSizeList, formatOrderSize, pantsCut, itemLabel, sizesFor, itemTakesName } from "@/lib/order-items";
 
 type Line = { key: string; size: string; name: string; number: string; design: string; quantity: number };
 
@@ -137,7 +137,7 @@ export function TeamOrderAddon({
           >
             <option value="">Pick a size</option>
             {draftSizes.map((s) => (
-              <option key={s}>{s}</option>
+              <option key={s} value={s}>{pantsCut(draft.key) ? formatOrderSize(draft.key, s) : s}</option>
             ))}
           </select>
         )}
@@ -200,7 +200,7 @@ export function TeamOrderAddon({
             {lines.map((l, i) => (
               <li key={i} className="flex items-center justify-between gap-3 text-sm">
                 <span className="text-foreground">
-                  {itemLabel(l.key)}{l.design ? ` · ${l.design}` : ""} · {l.size}
+                  {itemLabel(l.key)}{l.design ? ` · ${l.design}` : ""} · {pantsCut(l.key) ? formatOrderSize(l.key, l.size) : l.size}
                   {l.name ? ` · ${l.name.toUpperCase()}` : ""}
                   {l.number ? ` · #${l.number}` : ""}
                 </span>
@@ -233,7 +233,7 @@ export function TeamOrderAddon({
           </p>
         </div>
       )}
-      {error && <p className="mt-2 text-sm text-brand">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-brand">{error}</p>}
     </div>
   );
 }

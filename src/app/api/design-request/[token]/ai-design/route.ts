@@ -1,15 +1,21 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { put } from "@vercel/blob";
 import { dbEnabled, getDb } from "@/db";
-import { designRequests } from "@/db/schema";
+import { designRequests, type AiStudioVersion } from "@/db/schema";
 import { getByManageToken } from "@/lib/design-requests";
 import { parseDataUrl, watermarkImage, type ImagePart } from "@/lib/jersey-image";
 import { generateStudioImage } from "@/lib/studio-image";
-import { buildProductPrompt, buildRefinePrompt, buildReferencePrompt, hatReferenceAsset, colorName, PRODUCTS, type ProductType } from "@/lib/product-mockups";
+import { validProofColors } from "@/lib/slugger-proof";
+import { buildProductPrompt, buildRefinePrompt, buildReferencePrompt, hatReferenceAsset, colorName, PRODUCTS } from "@/lib/product-mockups";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
+
+// Give pre-template versions stable numbers before trimming the history.
+function numbered(versions: AiStudioVersion[] = []) {
+  return versions.map((v, i) => ({ ...v, option: v.option ?? i + 1, revision: v.revision ?? 1 }));
+}
 
 // Staff-only AI design studio for a specific design request. "generate" starts
 // a fresh mockup from the brief; "refine" edits the current version with a
@@ -31,35 +37,47 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     refImage?: string; // staff-uploaded reference, as a data URL
     product?: string;  // jersey | polo | cheer | hat | hype-chain | hoodie | pants | shorts | socks
     sport?: string;    // selected in the studio's Sport -> Item -> Style picker
+    proofSport?: string; // human-readable name on the sheet (e.g. Baseball / Softball)
   } = {};
   try { body = await req.json(); } catch {}
-  // Sport the studio picked (baseball, basketball, cheer, flag football) drives
-  // the prompt; falls back to the design request's own sport.
-  const sport = (body.sport ?? "").trim() || undefined;
   const action = body.action === "refine" ? "refine" : "generate";
   const instruction = (body.instruction ?? "").trim().slice(0, 800);
-  // Colors the staff typed in override the customer's on-file colors.
+  // Each proof belongs to its version, even if the picker later changes or
+  // staff refine an earlier option.
+  let state = request.aiDesignState;
+  let versions = numbered(state?.versions);
+  const base = action !== "refine" ? undefined : body.baseUrl
+    ? versions.find(v => v.cleanUrl === body.baseUrl || v.url === body.baseUrl)
+    : versions.at(-1);
+  // Match the editor's send order. A newer proof reverting to the original
+  // must supersede a previous recolor. Never take a master URL from the client.
+  const lastProof = base && request.proofImages?.findLast(url => state?.sentProofs?.[url]?.sourceUrl === base.url);
+  const sent = lastProof ? state?.sentProofs?.[lastProof] : undefined;
+  const recolored = sent?.masterUrl ? sent : undefined;
+  const sport = (base?.sport ?? body.sport ?? "").trim() || request.sport || undefined;
+  const proofSport = base?.proofSport || (typeof body.proofSport === "string" && body.proofSport.trim().slice(0, 60)) || sport;
   const staffColors = (body.colors ?? []).map((c) => (c || "").trim()).filter(Boolean).slice(0, 4);
+  const palette = recolored?.spec.colors ?? (staffColors.length ? staffColors : base?.colorHexes ?? request.colorHexes ?? []);
   const refImage = parseDataUrl(body.refImage);
-  const product: ProductType = PRODUCTS.some((p) => p.id === body.product)
-    ? (body.product as ProductType)
-    : "jersey";
+  const product = PRODUCTS.find(p => p.id === (base?.product ?? body.product))?.id ?? "jersey";
+  const style = (base?.style ?? body.style ?? (product === "jersey" ? request.jerseyStyle : "") ?? "").trim();
 
-  const state = request.aiDesignState ?? { versions: [] as { url: string; note: string; at: string }[] };
   const parts: ImagePart[] = [];
 
   if (action === "refine") {
     if (!instruction) return NextResponse.json({ error: "Describe the change you want." }, { status: 400 });
     // Base = the current mockup (keep it). The explicitly chosen version, else latest.
-    const baseUrl = body.baseUrl || state.versions[state.versions.length - 1]?.url;
+    const baseUrl = recolored?.masterUrl || base?.cleanUrl || base?.url;
     if (!baseUrl) return NextResponse.json({ error: "Nothing to revise yet - generate a mockup first." }, { status: 400 });
     // The team's real palette (staff override, else the customer's on-file
     // colors), named so the model can recolor when the change is about color.
-    const refineColorList = (staffColors.length ? staffColors : (request.colorHexes ?? [])).map(colorName);
+    const refineColorList = palette.map(colorName);
     const refineColors = refineColorList.length ? refineColorList.join(", ") : (request.colors || "");
     try {
-      const buf = Buffer.from(await (await fetch(baseUrl)).arrayBuffer());
-      parts.push({ text: buildRefinePrompt(product, request.sport, instruction, !!refImage, refineColors) });
+      const response = await fetch(baseUrl, { redirect: "error" });
+      if (!response.ok) throw new Error("Missing artwork");
+      const buf = Buffer.from(await response.arrayBuffer());
+      parts.push({ text: buildRefinePrompt(product, sport, instruction, !!refImage, refineColors) });
       parts.push({ inline_data: { mime_type: "image/png", data: buf.toString("base64") } });
     } catch {
       return NextResponse.json({ error: "Could not load the base image." }, { status: 502 });
@@ -73,9 +91,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     }
   } else {
     // Map hex codes to human color NAMES - image models ignore raw hex.
-    const colorList = (staffColors.length ? staffColors : (request.colorHexes ?? [])).map(colorName);
+    const colorList = palette.map(colorName);
     const colors = colorList.length ? colorList.join(", ") : (request.colors || "team colors");
-    const style = (body.style ?? request.jerseyStyle ?? "").trim();
     const fetchImage = async (url: string, mime = "image/png") => {
       try {
         const response = await fetch(url);
@@ -167,31 +184,57 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   // Save the CLEAN master first (the designer works from this and refines edit
   // from it), then a Slugger-watermarked copy that's what the customer sees.
+  const watermarked = await watermarkImage(result.data);
+  if (!watermarked || watermarked === result.data) {
+    return NextResponse.json({ error: "Could not protect the preview. No proof was sent. Please try again." }, { status: 502 });
+  }
   const cleanBlob = await put(`design-studio/${request.reference}-${stamp}-clean.png`, Buffer.from(result.data, "base64"), {
     access: "public", contentType: result.mime, addRandomSuffix: true,
   });
-  const watermarked = await watermarkImage(result.data);
   const blob = await put(`design-studio/${request.reference}-${stamp}.png`, Buffer.from(watermarked, "base64"), {
     access: "public", contentType: "image/png", addRandomSuffix: true,
   });
   const productLabel = product === "hat"
-    ? (/snap|trucker/i.test(body.style ?? "") ? "Snapback Hat" : "Fitted Hat")
+    ? (/snap|trucker/i.test(style) ? "Snapback Hat" : "Fitted Hat")
     : PRODUCTS.find((p) => p.id === product)?.label ?? "Jersey";
-  const version = {
+  const render = {
     url: blob.url,
     cleanUrl: cleanBlob.url,
     product,
+    sport, proofSport, style,
+    colorHexes: validProofColors(palette),
     note: (instruction || (action === "generate" ? `${productLabel} mockup` : "revision")).slice(0, 200),
     at: new Date().toISOString(),
   };
-  const nextState = {
-    sport: sport ?? request.sport ?? undefined,
-    style: (body.style ?? request.jerseyStyle) ?? undefined,
-    primaryColor: request.colorHexes?.[0],
-    secondaryColor: request.colorHexes?.[1],
-    teamName: request.teamName,
-    versions: [...state.versions, version].slice(-20),
-  };
-  await getDb().update(designRequests).set({ aiDesignState: nextState }).where(eq(designRequests.id, request.id));
-  return NextResponse.json({ ok: true, version, usedFallback: result.usedFallback });
+  // Rendering can take minutes. Merge into the current document so a sent
+  // palette survives, and retry just the append if a coworker added artwork.
+  const column = designRequests.aiDesignState;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const lastOption = Math.max(state?.lastOption ?? 0, ...versions.map(v => v.option));
+    const option = base?.option ?? lastOption + 1;
+    const revision = 1 + Math.max(base?.revision ?? 0, ...versions.filter(v => v.option === option).map(v => v.revision));
+    const version = { ...render, option, revision };
+    const nextState = {
+      lastOption: Math.max(option, lastOption),
+      // Keep the existing order hints separate from proof-only refinements.
+      sport: body.sport?.trim() || request.sport || undefined,
+      style: body.style ?? request.jerseyStyle ?? undefined,
+      primaryColor: request.colorHexes?.[0],
+      secondaryColor: request.colorHexes?.[1],
+      teamName: request.teamName,
+      versions: [...versions, version].slice(-20),
+    };
+    const [saved] = await getDb().update(designRequests).set({
+      aiDesignState: sql`coalesce(${column}, '{}'::jsonb) || ${JSON.stringify(nextState)}::jsonb`,
+    }).where(and(
+      eq(designRequests.id, request.id),
+      sql`coalesce(${column}->'versions', '[]'::jsonb) = ${JSON.stringify(state?.versions ?? [])}::jsonb`,
+    )).returning({ id: designRequests.id });
+    if (saved) return NextResponse.json({ ok: true, version, versions: nextState.versions, usedFallback: result.usedFallback });
+    const current = await getByManageToken(token);
+    if (current?.id !== request.id) break;
+    state = current.aiDesignState;
+    versions = numbered(state?.versions);
+  }
+  return NextResponse.json({ error: "This design changed while rendering. Reload the studio to review its latest versions." }, { status: 409 });
 }

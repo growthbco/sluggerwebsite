@@ -1,4 +1,4 @@
-import { approvedDesignsNeedPlayerChoice, missingCheerSizeLabels, sizeFieldsForItems } from "./order-items";
+import { approvedDesignsNeedPlayerChoice, missingCheerSizeLabels, pantsCut, sizeFieldsForItems, sizesFor } from "./order-items";
 
 type Row = {
   sizes?: Record<string, string> | null;
@@ -6,6 +6,24 @@ type Row = {
   design?: string | null;
   quantity?: number | null;
 };
+
+/** Copied rosters and staff corrections also need the current cut's size list.
+ * Only check fields being changed. A historical jersey size never stands for pants. */
+export function pantsRosterIssue(row: Row, items: string[]): string | null {
+  for (const [key, size] of Object.entries(row.sizes ?? {})) {
+    const cut = pantsCut(key);
+    if (!cut || size === "" || size == null) continue;
+    if (!items.includes(key)) return "Select the matching pants style or clear the size for that item.";
+    if (!sizesFor(cut).includes(size)) {
+      return cut === "knickers" ? "Choose a current knicker size from Youth XXS through Adult 2X-Large."
+        : "Choose a current long pants size from Youth XXS through Adult 5X-Large.";
+    }
+  }
+  if (row.size && !Object.values(row.sizes ?? {}).some(Boolean) && items.some(pantsCut) && !items.includes("jersey")) {
+    return "Select a size for the specific pants style.";
+  }
+  return null;
+}
 
 /** Customer writes must use the same size list and proof labels as the picker.
  * A legacy lone size is valid for older single-garment rosters. */
@@ -19,6 +37,8 @@ export function rosterRowIssue(
   if (row.sizes != null && (typeof row.sizes !== "object" || Array.isArray(row.sizes))) return "Choose a size.";
   const sizes = Object.entries(row.sizes ?? {}).filter(([, size]) => size !== "" && size != null);
   if (!sizes.length && !(typeof row.size === "string" && row.size.trim())) return "Choose a size.";
+  const pantsIssue = pantsRosterIssue(row, items);
+  if (pantsIssue) return pantsIssue;
   const fields = sizeFieldsForItems(items, sport);
   for (const [key, size] of sizes) {
     if (!fields.some(field => field.key === key && field.sizes.includes(size))) return "Check the item and size.";

@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import sitemap from "../src/app/sitemap";
+import Christmas from "../src/app/christmas-jerseys/page";
+import { homepageHtml, seasonalRequests } from "./seasonal-ui";
 import { CHRISTMAS_DESIGNS, christmasDesignUrl, resolveChristmasConcept, withChristmasContext } from "../src/lib/christmas-designs";
 import { resolveHalloweenConcept, withHalloweenContext } from "../src/lib/halloween-designs";
 import { jerseyPriceCents } from "../src/lib/team-order-pricing";
@@ -25,13 +30,23 @@ test("Christmas examples round-trip into the designer brief without changing ord
   assert.equal(withChristmasContext(undefined, withHalloweenContext("original", "Orange")), withHalloweenContext("original", "Orange"));
 });
 
-test("seasonal pages share actual order starting prices and expose Christmas discovery", () => {
+test("customers can find both seasonal pages, see jersey prices and submit the selected Christmas brief", (t) => {
+  const home = homepageHtml();
+  const paths = sitemap().map(entry => new URL(entry.url).pathname);
+  for (const path of ["/christmas-jerseys", "/halloween-jerseys"]) {
+    assert.ok(home.includes('href="' + path + '"'), "Missing homepage link to " + path);
+    assert.ok(paths.includes(path), "Missing sitemap entry for " + path);
+  }
+  const html = renderToStaticMarkup(createElement(Christmas));
   assert.equal(jerseyPriceCents("Standard Crew Neck"), 2800);
   assert.equal(jerseyPriceCents("Full Button"), 3500);
-  for (const campaign of ["halloween", "christmas"]) {
-    assert.ok(readFileSync(`src/app/${campaign}-jerseys/page.tsx`, "utf8").includes("<SeasonalJerseyPricing />"));
+  assert.match(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "), /Short-sleeve crewneck From \$28 .*?Full-button jersey From \$35 /);
+  const submit = seasonalRequests(t);
+  for (const christmasConcept of ["christmas-crewneck", "christmas-long-sleeve", "original"] as const) {
+    const design = CHRISTMAS_DESIGNS[christmasConcept];
+    const result = submit({ christmasConcept });
+    assert.ok(result.html.includes(design.title));
+    assert.equal(result.body.vision, withChristmasContext(christmasConcept, design.brief));
+    assert.deepEqual(result.body.productTypes, ["Jersey / Shirt"]);
   }
-  assert.ok(readFileSync("src/app/sitemap.ts", "utf8").includes('"/christmas-jerseys"'));
-  assert.ok(readFileSync("src/app/page.tsx", "utf8").includes('href="/christmas-jerseys"'));
-  assert.ok(readFileSync("src/components/design-intake-form.tsx", "utf8").includes("withChristmasContext(christmasConcept, withHalloweenContext(halloweenConcept, vision))"));
 });

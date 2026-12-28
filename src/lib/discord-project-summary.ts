@@ -1,3 +1,6 @@
+import { automaticPriority, type DesignerPriority } from "@/lib/designer-schedule";
+import { loadScheduleContexts, type ScheduleContext } from "@/lib/designer-schedule-store";
+import { syncDesignerNotices } from "@/lib/discord-designer-notices";
 import { randomUUID } from "node:crypto";
 import { waitUntil } from "@vercel/functions";
 import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
@@ -5,7 +8,7 @@ import { dbEnabled, getDb } from "@/db";
 import { designRequests, teamOrderRoster, teamOrders } from "@/db/schema";
 import { discordProjectSummaries as summaries } from "@/db/discord-summary-schema";
 import { discordBotEnabled, setThreadStageTag, upsertDiscordCurrentSummary, type StageTag } from "@/lib/discord-bot";
-import { buildDiscordProjectSummary, getDiscordProjectSummaryStage, type DiscordProjectSummaryInput } from "@/lib/discord-project-summary-format";
+import { buildDiscordProjectSummary, getDiscordProjectSummaryStage, isActiveDesignerProject, type DiscordProjectSummaryInput } from "@/lib/discord-project-summary-format";
 
 const LEASE_KEY = "thread:lease";
 const LEASE_MS = 300_000;
@@ -35,7 +38,7 @@ async function loadThreadProjects(threadId: string) {
   const roster = orders.length
     ? await db.select().from(teamOrderRoster).where(inArray(teamOrderRoster.teamOrderId, orders.map((order) => order.id))).orderBy(asc(teamOrderRoster.position)) : [];
   const site = (process.env.NEXT_PUBLIC_SITE_URL || "https://sluggerathletics.com").replace(/\/$/, "");
-  const projects: Array<{ key: string; designId: string | null; sourceUpdatedAt: Date | null; input: DiscordProjectSummaryInput }> = [];
+  const projects: Array<{ key: string; designId: string | null; sourceUpdatedAt: Date | null; context?: ScheduleContext; input: DiscordProjectSummaryInput }> = [];
   for (const design of threadDesigns) {
     projects.push({ key: `design:${design.id}`, designId: design.id, sourceUpdatedAt: design.updatedAt,
       input: { design, adminDesignUrl: `${site}/admin/design-requests/${design.id}` } });
@@ -51,14 +54,22 @@ async function loadThreadProjects(threadId: string) {
       ...(order.designRequestId ? { adminDesignUrl: `${site}/admin/design-requests/${order.designRequestId}` } : {}),
     } });
   }
+  const contexts = await loadScheduleContexts({ designRequestIds: designIds, teamOrderIds: orders.map(order => order.id) });
+  for (const project of projects) {
+    const context = contexts.get(project.key.split(":")[1]);
+    if (!context) continue;
+    project.context = context;
+    project.input.schedule = context.schedule;
+    if (context.updatedAt && (!project.sourceUpdatedAt || context.updatedAt > project.sourceUpdatedAt)) project.sourceUpdatedAt = context.updatedAt;
+  }
   return projects;
 }
 
-/** Quietly refresh the existing thread. It cannot create an unrelated forum
+/** Refresh the existing thread. Staff can also request a quiet pin repair. It cannot create an unrelated forum
  * thread, release an order, alter a payment, or unlock customer roster edits.
  * Persisting IDs and a per-thread DB lease prevents duplicate pinned cards.
  * Ambiguous creates are held for reconciliation instead of blindly repeated. */
-export async function refreshDiscordThreadSummaries(threadId?: string | null): Promise<DiscordSummaryRefreshResult> {
+export async function refreshDiscordThreadSummaries(threadId?: string | null, options: { quiet?: boolean } = {}): Promise<DiscordSummaryRefreshResult> {
   const result: DiscordSummaryRefreshResult = { ok: false, summaries: [] };
   if (!threadId || !/^\d{15,20}$/.test(threadId)) return { ...result, reason: "missing_thread" };
   if (!dbEnabled()) return { ...result, reason: "database_unavailable" };
@@ -137,17 +148,23 @@ export async function refreshDiscordThreadSummaries(threadId?: string | null): P
       const stages = new Set<StageTag>(stageProjects.map((project) => getDiscordProjectSummaryStage(project.input)));
       const precedence: StageTag[] = ["🛠️ Needs Changes", "👀 Awaiting Review", "🎨 Designing", "💳 Awaiting Payment", "📋 Roster In", "💰 Deposit Paid", "💸 Paid in Full", "🏭 In Production", "✅ Approved", "🚚 Shipped", "🚫 Cancelled", "💤 Unresponsive"];
       const stage = precedence.find((value) => stages.has(value));
-      const orderInputs = projects.flatMap((project) => project.input.order ? [project.input.order] : []);
-      const tiers = orderInputs.map((order) => order.turnaroundTier === "priority" ? "priority"
-        : order.rushShipping || order.turnaroundTier === "rush" ? "rush"
-        : order.turnaroundTier === "standard" ? "standard"
-        : order.specSnapshot?.serviceLevel === "Priority" ? "priority"
-        : order.specSnapshot?.serviceLevel === "Rush" ? "rush" : "standard");
-      const serviceLevel = tiers.includes("priority") ? "priority"
-        : tiers.includes("rush") || (!orderInputs.length && projects.some((project) => project.input.design?.rush)) ? "rush" : "standard";
+      const active = stageProjects.filter(({ input }) => isActiveDesignerProject(input));
+      const priorities = (active.length ? active : stageProjects).map(({ input }) => input.schedule?.priority ?? automaticPriority(input));
+      const precedenceBySpeed: DesignerPriority[] = ["priority", "rush", "pending", "standard"];
+      const serviceLevel = precedenceBySpeed.find(level => priorities.includes(level)) ?? "standard";
       const tagged = stage ? await setThreadStageTag(threadId, stage, { serviceLevel, deadline }) : true;
-      result.ok = tagged && result.summaries.every((summary) => summary.messageId && summary.pinned && !summary.reason);
-      if (!tagged) result.reason = "tag_update_failed";
+      // Keep the manual "refresh quietly" operation silent. A newer revision
+      // arriving during a quiet repair still gets its usual change notification.
+      const changes = new Map<string, { context: ScheduleContext; reference: string }>();
+      if (!options.quiet || pass > 0) {
+        for (const { context, input } of active) {
+          if (context) changes.set(context.key, { context, reference: input.order?.reference ?? input.design!.reference });
+        }
+      }
+      const notified = !changes.size || await syncDesignerNotices(threadId, changes, deadline);
+      result.ok = tagged && notified && result.summaries.every((summary) => summary.messageId && summary.pinned && !summary.reason);
+      if (!notified) result.reason = "designer_alert_failed";
+      else if (!tagged) result.reason = "tag_update_failed";
       else if (!result.ok) result.reason = result.summaries.find((summary) => summary.reason)?.reason ?? "summary_update_failed";
       const released = await db.update(summaries).set({ lockOwner: null, lockedUntil: null })
         .where(and(keyWhere(threadId, LEASE_KEY), eq(summaries.lockOwner, owner), eq(summaries.revision, revision))).returning();
@@ -182,8 +199,12 @@ export async function refreshDiscordOrderSummary(orderId: string) {
   try {
     const [order] = await getDb().select({ threadId: teamOrders.discordThreadId, designRequestId: teamOrders.designRequestId })
       .from(teamOrders).where(eq(teamOrders.id, orderId));
-    const [design] = !order?.threadId && order?.designRequestId
+    const [design] = order?.designRequestId
       ? await getDb().select({ threadId: designRequests.discordThreadId }).from(designRequests).where(eq(designRequests.id, order.designRequestId)) : [];
+    if (order?.threadId && design?.threadId && order.threadId !== design.threadId) {
+      const results = await Promise.all([refreshDiscordThreadSummaries(order.threadId), refreshDiscordThreadSummaries(design.threadId)]);
+      return results.find(result => !result.ok) ?? results[0];
+    }
     return await refreshDiscordThreadSummaries(order?.threadId ?? design?.threadId);
   } catch { return { ok: false, reason: "summary_sync_failed", summaries: [] } satisfies DiscordSummaryRefreshResult; }
 }

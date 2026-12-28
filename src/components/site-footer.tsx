@@ -8,6 +8,8 @@ const cols = [
     links: [
       { href: "/custom-sublimated-jerseys", label: "Custom Jerseys" },
       { href: "/team-uniforms", label: "Team Uniforms" },
+      { href: "/custom-hoodies", label: "Team Hoodies" },
+      { href: "/custom-jackets", label: "Team Jackets" },
       { href: "/custom-hats", label: "Custom Embroidered Hats" },
       { href: "/custom-beanies", label: "Custom Beanies" },
       { href: "/embroidery", label: "Embroidery - Ocala, FL" },
@@ -17,6 +19,8 @@ const cols = [
   {
     title: "Teams",
     links: [
+      { href: "/custom-jersey-maker", label: "Design with AI" },
+      { href: "/design", label: "Free Design" },
       { href: "/team-order", label: "Start a Team Order" },
       { href: "/team-stores", label: "Team Stores" },
       { href: "/custom-kickball-jerseys", label: "Kickball Jerseys" },
@@ -42,10 +46,10 @@ const cols = [
 
 export function SiteFooter() {
   return (
-    <footer className="bg-ink border-t border-line mt-24">
+    <footer className="border-t border-line shop-footer">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 py-14">
-        <div className="grid gap-10 md:grid-cols-4">
-          <div>
+        <div className="grid gap-x-5 gap-y-8 sm:grid-cols-3 lg:grid-cols-[1.3fr_1fr_1fr_1fr]">
+          <div className="sm:col-span-3 lg:col-span-1">
             <Image
               src="/slugger-logo.png"
               alt="Slugger Athletics"
@@ -65,20 +69,20 @@ export function SiteFooter() {
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              Text us: (352) 414-7270
+              Text (352) 414-7270
             </a>
             <p className="mt-3 text-xs text-muted">
-              Fastest way to reach us. Or email <a href="mailto:apparel@sluggerathletics.com" className="underline hover:text-foreground">apparel@sluggerathletics.com</a>.
+              Email <a href="mailto:apparel@sluggerathletics.com" className="underline hover:text-foreground">apparel@sluggerathletics.com</a>
             </p>
           </div>
 
           {cols.map((col) => (
             <div key={col.title}>
-              <h3 className="display text-sm text-foreground tracking-wide">{col.title}</h3>
-              <ul className="mt-4 space-y-2.5">
+              <h3 className="text-xs text-brand uppercase tracking-widest font-bold">{col.title}</h3>
+              <ul className="mt-3 space-y-1.5">
                 {col.links.map((l) => (
                   <li key={l.href}>
-                    <Link href={l.href} className="text-sm text-muted hover:text-foreground transition-colors">
+                    <Link href={l.href} className="text-sm inline-flex py-1 text-muted hover:text-foreground hover:underline underline-offset-4 transition-colors">
                       {l.label}
                     </Link>
                   </li>
@@ -90,7 +94,7 @@ export function SiteFooter() {
 
         <div className="mt-12 pt-6 border-t border-line flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted">
           <p>© {new Date().getFullYear()} Slugger Athletics LLC · Ocala, FL. All rights reserved.</p>
-          <div className="flex gap-5 items-center">
+          <div className="flex flex-wrap justify-center gap-4 items-center">
             <a href="https://www.instagram.com/sluggerathletics/" target="_blank" rel="noopener noreferrer" className="hover:text-foreground">Instagram</a>
             <a href="https://www.facebook.com/sluggerathletics/" target="_blank" rel="noopener noreferrer" className="hover:text-foreground">Facebook</a>
             <Link href="/privacy" className="hover:text-foreground">Privacy</Link>

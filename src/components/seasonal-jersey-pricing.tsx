@@ -20,7 +20,7 @@ export function SeasonalJerseyPricing() {
           ))}
         </div>
         <p className="mt-5 text-sm leading-relaxed text-muted">6-piece minimum per design. Prices are merchandise only, plus applicable tax. Standard shipping is extra; confirmed Rush includes shipping. Long sleeves, premium fabrics, and other styles are quoted separately.</p>
-        <Link href="/pricing" className="mt-2 inline-flex min-h-11 items-center text-sm text-brand underline underline-offset-4">See all styles and pricing →</Link>
+        <Link href="/pricing" className="mt-2 inline-flex min-h-11 items-center text-sm text-brand underline underline-offset-4">See all styles and pricing</Link>
       </div>
     </section>
   );

@@ -3,6 +3,7 @@ import Image from "next/image";
 import { galleryPhotos, allMedia } from "@/lib/gallery";
 import { ReviewsSection } from "@/components/reviews-section";
 import { FAQS as SITE_FAQS } from "@/lib/faqs";
+import styles from "./home-sections.module.css";
 
 /* "Elevate Your Game" - feature section carried over from the current site. */
 const ELEVATE_BENEFITS = [
@@ -81,34 +82,24 @@ const SYSTEM_FEATURES = [
 
 export function SystemSection() {
   return (
-    <section id="how-it-works" className="scroll-mt-28 bg-steel border-y border-line">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16 sm:py-20">
-        <div className="max-w-2xl">
-          <span className="display text-brand text-sm">Why Ordering With Us Is Easy</span>
-          <h2 className="display text-3xl sm:text-4xl text-foreground mt-1">
-            A Smarter Way to Order Team Gear
-          </h2>
-          <p className="mt-3 text-muted">
-            We built our own ordering system so you never deal with email chains,
-            spreadsheets, or surprise misprints. Here&apos;s what&apos;s working for you
-            behind the scenes:
-          </p>
+    <section id="how-it-works" className={styles.dark} aria-labelledby="ordering-title">
+      <div className={styles.split}>
+        <div>
+          <span className={styles.eyebrow}>How it works</span>
+          <h2 id="ordering-title">A smarter way to order team gear</h2>
+          <p>Approve the mockup on your phone, share one roster link and track your order through delivery.</p>
+          <div className={styles.actions}>
+            <Link href="/design">Get a free design</Link>
+            <Link href="/team-order">Start a team order</Link>
+          </div>
         </div>
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className={styles.answers}>
           {SYSTEM_FEATURES.map((f) => (
-            <div key={f.t} className="bg-ink border border-line p-6">
-              <h3 className="display text-lg text-foreground">{f.t}</h3>
-              <p className="mt-2 text-sm text-muted">{f.d}</p>
-            </div>
+            <details key={f.t}>
+              <summary>{f.t}</summary>
+              <p>{f.d}</p>
+            </details>
           ))}
-        </div>
-        <div className="mt-8 flex flex-wrap gap-4">
-          <Link href="/design" className="clip-slant bg-brand text-on-brand display px-6 py-3 hover:bg-brand-dark transition-colors">
-            Get a Free Design
-          </Link>
-          <Link href="/team-order" className="clip-slant border border-line text-foreground display px-6 py-3 hover:bg-foreground/5 transition-colors">
-            Start a Team Order
-          </Link>
         </div>
       </div>
     </section>
@@ -117,16 +108,8 @@ export function SystemSection() {
 
 export function Reviews() {
   return (
-    <section className="bg-steel border-y border-line">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16 sm:py-20">
-        <div className="text-center max-w-2xl mx-auto">
-          <span className="display text-brand text-sm">Don&apos;t Take Our Word For It</span>
-          <h2 className="display text-3xl sm:text-4xl text-foreground mt-1">What Teams Are Saying</h2>
-        </div>
-        <div className="mt-10">
-          <ReviewsSection />
-        </div>
-      </div>
+    <section className={styles.reviews} aria-labelledby="team-reviews">
+      <ReviewsSection />
     </section>
   );
 }
@@ -146,7 +129,7 @@ export function SocialGrid() {
           rel="noopener noreferrer"
           className="display text-sm text-muted hover:text-foreground"
         >
-          Follow us →
+          Follow us
         </a>
       </div>
       <div className="mt-8 grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2">
@@ -170,26 +153,27 @@ export function SocialGrid() {
 export function AboutBand() {
   const photo = galleryPhotos[1]?.file ?? galleryPhotos[0]?.file;
   return (
-    <section className="bg-steel border-y border-line">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16 sm:py-20 grid md:grid-cols-2 gap-10 items-center">
+    <section className={styles.dark} aria-labelledby="about-slugger">
+      <div className={styles.split}>
         {photo && (
-          <div className="relative aspect-[4/3] overflow-hidden border border-line order-last md:order-first">
-            <Image src={photo} alt="Slugger Athletics gear in action" fill sizes="(max-width: 768px) 100vw, 50vw" className="object-cover" unoptimized />
+          <div className={styles.teamPhoto}>
+            <Image src={photo} alt="Slugger Athletics gear in action" fill sizes="(max-width: 760px) 91vw, 42vw" className="object-cover" />
           </div>
         )}
         <div>
-          <span className="display text-brand text-sm">Quality From Experience</span>
-          <h2 className="display text-3xl sm:text-4xl text-foreground mt-2">More Than a Uniform Supplier</h2>
-          <p className="mt-5 text-muted">
+          <span className={styles.eyebrow}>Slugger Athletics · Ocala, Florida</span>
+          <h2 id="about-slugger">More than a uniform supplier</h2>
+          <p>
             We design every team&apos;s look, coordinate the production details, and
             keep the order visible from proof through final shipment. From private
             roster links to full uniform programs, the process stays in one place.
           </p>
-          <ul className="mt-6 space-y-2 text-foreground/90">
-            {["Material and style confirmed before payment", "Free in-house design proofs", "Order early; approved rush service starts at $100 ($150 for 50+ pieces)", "Real people, real customer support"].map((b) => (
-              <li key={b} className="flex gap-2"><span className="text-brand">✓</span> {b}</li>
+          <ul className={styles.benefits}>
+            {["Material and style confirmed before payment", "Free in-house design proofs", "Confirmed rush service from $100 ($150 for 50+ pieces)", "Real people, real customer support"].map((b) => (
+              <li key={b}><span aria-hidden="true">✓</span>{b}</li>
             ))}
           </ul>
+          <Link className={styles.textLink} href="/about">About Slugger</Link>
         </div>
       </div>
     </section>
@@ -201,6 +185,8 @@ const HOME_FAQ_QUESTIONS = new Set([
   "Is there a minimum order?",
   "How long does production take?",
   "How does sizing work?",
+  "Does the three-week turnaround include shipping?",
+  "Can we check sizing and fabric before ordering?",
   "Do you really design for free?",
 ]);
 const FAQS = SITE_FAQS.filter((faq) => HOME_FAQ_QUESTIONS.has(faq.q));
@@ -219,25 +205,22 @@ const FAQ_JSONLD = {
 
 export function FaqTeaser() {
   return (
-    <section className="mx-auto max-w-3xl px-4 sm:px-6 py-16 sm:py-20">
+    <section id="faq" className={styles.split} aria-labelledby="home-questions">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(FAQ_JSONLD) }} />
-      <div className="text-center">
-        <span className="display text-brand text-sm">Questions?</span>
-        <h2 className="display text-3xl sm:text-4xl text-foreground mt-1">Frequently Asked</h2>
+      <div>
+        <h2 id="home-questions">Frequently asked questions</h2>
+        <div className={styles.help}>
+          <Link href="/faq" className={styles.textLink}>All FAQs</Link>
+          <Link href="/contact" className={styles.textLink}>Contact us</Link>
+        </div>
       </div>
-      <div className="mt-8 divide-y divide-[color:var(--line)] border-y border-line">
+      <div className={styles.answers}>
         {FAQS.map((f) => (
-          <details key={f.q} className="group py-4">
-            <summary className="flex cursor-pointer items-center justify-between gap-4 list-none">
-              <span className="display text-foreground">{f.q}</span>
-              <span className="text-brand text-xl transition-transform group-open:rotate-45">+</span>
-            </summary>
-            <p className="mt-3 text-muted">{f.a}</p>
+          <details key={f.q}>
+            <summary>{f.q}</summary>
+            <p>{f.a}{f.link && <> <Link href={f.link.href} className={styles.textLink}>{f.link.label}</Link></>}</p>
           </details>
         ))}
-      </div>
-      <div className="text-center mt-8">
-        <Link href="/contact" className="display text-sm text-muted hover:text-foreground">Still have a question? Contact us →</Link>
       </div>
     </section>
   );

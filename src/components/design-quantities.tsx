@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { formatSize } from "@/lib/order-items";
+import { formatOrderSize, formatSize } from "@/lib/order-items";
 import type { ImportedRow } from "./roster-import";
 
 type Props = {
@@ -55,7 +55,7 @@ export function DesignQuantities({labels,field,roster,allowAdd,onAdd}:Props) {
       </div>
       <p className="text-sm text-muted">{[...g.breakdown].map(([s,n])=>formatSize(s)+" × "+n).join(" · ")}</p>
       {allowAdd && <div className="grid grid-cols-[repeat(auto-fit,minmax(64px,1fr))] gap-2 mt-3">
-        {g.cells.map(c=><label className="flex flex-col justify-end text-xs text-muted" key={c.key}>{formatSize(c.size)}
+        {g.cells.map(c=><label className="flex flex-col justify-end text-xs text-muted" key={c.key}>{formatOrderSize(field.key, c.size)}
           <input type="number" inputMode="numeric" min={0} max={200} disabled={saving} aria-label={g.label+" "+c.size}
             className="block bg-ink text-foreground border border-line w-full p-2 mt-1" placeholder="0" value={values[c.key]??""}
             onChange={e=>{setValues({...values,[c.key]:e.target.value});setNotice("")}}/>

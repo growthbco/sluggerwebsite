@@ -1,0 +1,186 @@
+/* Shared customer tools. Keep heading structure, labels and focus order intact. */
+.tool {
+  width: var(--shop-width);
+  margin-inline: auto;
+  padding-block: clamp(26px, 3vw, 46px) clamp(38px, 5vw, 75px);
+  --tool-gap: clamp(24px, 2.7vw, 40px);
+}
+.intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: var(--tool-gap);
+  margin-bottom: var(--tool-gap);
+  border-bottom: 1px solid var(--line);
+}
+.intro > div { min-width: 0 }
+.tool .intro h1 {
+  font-size: clamp(2.25rem, 5vw, 4.75rem);
+  margin-block: .18em;
+  text-wrap: balance;
+  padding-right: .14em;
+}
+.intro h1 span { color: var(--brand-gold); white-space: nowrap }
+.intro h1 + p {
+  font-size: clamp(.94rem, 1.22vw, 1.1rem);
+  line-height: 1.5;
+  max-width: 72ch;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+.intro .alternate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 46px;
+  flex-shrink: 0;
+  font-size: .93rem;
+  font-weight: 630;
+  border: 1px solid #ffffff69;
+  border-radius: 5px;
+  padding: 10px 18px;
+  color: var(--foreground);
+}
+.alternate svg { color: var(--brand-gold) }
+.intro .alternate:hover { color: var(--brand-gold); border-color: currentColor }
+.tool :is(fieldset,input,select,textarea) { min-width: 0 }
+.tool :is(label,legend)[class~="display"]:not([class~="text-xl"]) {
+  color: var(--foreground);
+  font-size: .88rem;
+}
+.tool :is(select, input:not([type=checkbox], [type=radio], [type=file], [type=color])) { min-height: 44px }
+.tool label:has(input[name=smsConsent]) > span { font-size: .78rem; line-height: 1.5; color: var(--muted) }
+
+/* Design lab */
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 65px);
+  align-items: start;
+}
+.workspace > *, .controls > div > div { min-width: 0 }
+.controls label[class~="display"] { display: block; margin-bottom: 6px }
+.controls :is(button[class~="border"], input[type=color]) { min-height: 44px }
+.controls input[type=color] { padding: 3px; background: transparent }
+.controls button[class~="border"] { font-size: .86rem; border-color: #ffffff50 }
+.controls button[class~="border"]:hover { border-color: var(--brand-gold) }
+.controls :is(div:has(> img[alt="Logo preview"]),div:has(> img[alt="Reference preview"])) { flex-wrap: wrap }
+.canvasTitle {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  color: var(--muted);
+  font-size: .88rem;
+  margin-bottom: 6px;
+}
+.canvasTitle span:first-child { font-weight: 650; color: var(--brand-gold) }
+.caption { margin-top: 12px; font-size: .875rem; line-height: 1.45; color: var(--muted) }
+.guide { margin-top: clamp(38px, 5vw, 80px); padding-top: var(--tool-gap); border-top: 1px solid var(--line) }
+.guide summary span { color: var(--brand-gold) }
+
+/* Designer-led proof request */
+.design { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(270px, 1fr); column-gap: clamp(32px, 5vw, 86px) }
+.design .intro { grid-column: 1 / -1 }
+.brief { min-width: 0; scroll-margin-top: 95px }
+.brief legend[class~="text-xl"] {
+  font: 400 clamp(1.32rem, 1.9vw, 1.8rem)/1.22 var(--home-display), Impact, sans-serif;
+  letter-spacing: -.005em;
+  text-transform: uppercase;
+  transform: skewX(-4deg);
+  transform-origin: bottom left;
+  margin-bottom: 9px;
+}
+.brief fieldset:has(> legend[class~="text-xl"]):not(:last-of-type) {
+  padding-bottom: 28px;
+  border-bottom: 1px solid var(--line);
+}
+.brief fieldset:first-of-type > div:has([name=contactEmail]) { grid-column: 1 / -1 }
+.brief fieldset:first-of-type > div:has([name=contactName]) { grid-column: 1 / -1 }
+.brief fieldset:first-of-type label[for] { display: block }
+.nextSteps { align-self: start; background: #f8f7f2; color: #10110f; border-radius: 7px; overflow: hidden }
+.nextSteps > img { width: 100%; height: auto }
+.nextSteps > div { padding: clamp(20px, 2vw, 30px) }
+.nextSteps h2 { font-size: clamp(1.65rem, 2vw, 2rem) }
+.nextSteps ol { margin: 20px 0; display: grid; gap: 15px; counter-reset: step }
+.nextSteps li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 25px 1fr;
+  gap: 10px;
+  line-height: 1.45;
+  font-size: .94rem;
+}
+.nextSteps li::before {
+  content: counter(step);
+  background: #f2bc4d;
+  color: #10110f;
+  display: grid;
+  place-items: center;
+  height: 25px;
+  border-radius: 4px;
+  font-weight: 680;
+  font-size: .82rem;
+}
+.nextSteps a { color: #10110f; text-decoration: underline; text-underline-offset: 4px; font-size: .94rem; font-weight: 625 }
+
+/* Roster and size collection */
+.order { max-width: 1100px }
+.approval { margin-bottom: 24px; background: var(--steel); border-left: 3px solid var(--brand-gold); padding: 14px 20px }
+.approval p { margin-top: 5px; font-size: .93rem; color: var(--muted) }
+.roster [role=alert]:has(> a[href="/design"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 18px;
+  align-items: center;
+  padding: 18px 22px;
+}
+.roster [role=alert] > a[href="/design"] { grid-column: 2; grid-row: 1 / 3; margin: 0 }
+.roster ol[aria-label="Team order progress"] > li {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 0;
+  border: none;
+  border-bottom: 2px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+.roster ol[aria-label="Team order progress"] > li[aria-current] { border-color: var(--brand-gold) }
+.roster ol[aria-label="Team order progress"] span:first-child { margin: 0 }
+.roster ol[aria-label="Team order progress"] span:last-child, .roster button > span[class~="display"] {
+  font: 620 .92rem/1.32 var(--font-geist-sans), Arial, sans-serif;
+  letter-spacing: -.012em;
+  text-transform: none;
+}
+.roster button > span[class~="display"] { font-size: 1rem }
+@media (max-width: 960px) {
+  .workspace, .design { grid-template-columns: minmax(0, 1fr); gap: 28px }
+  .design .intro { margin-bottom: 0 }
+  .nextSteps { display: grid; grid-template-columns: 40% minmax(0, 1fr) }
+  .nextSteps > img { height: 100%; object-fit: cover }
+}
+@media (max-width: 740px) {
+  .intro { flex-direction: column; align-items: flex-start; gap: 7px; padding-bottom: 10px; margin-bottom: 20px }
+  .tool .intro h1 { font-size: clamp(2rem, 7.95vw, 3.4rem); margin-block: 10px }
+  .intro .alternate { min-height: 44px; padding: 0; border: 0; color: var(--brand-gold); font-size: .9rem; text-decoration: underline; text-underline-offset: 4px }
+  .design { gap: 20px }
+  .nextSteps { grid-template-columns: minmax(0, 1fr) }
+  .nextSteps > img { height: auto }
+  .roster [role=alert]:has(> a[href="/design"]) { display: block; padding: 16px }
+  .roster [role=alert] > a[href="/design"] { margin-top: 12px }
+  .roster ol[aria-label="Team order progress"] { gap: 3px }
+  .roster ol[aria-label="Team order progress"] li { flex-direction: column }
+  .roster ol[aria-label="Team order progress"] span:last-child { font-size: .75rem }
+  .tool :is(input,select,textarea) { font-size: 1rem }
+  .controls input[type=color] { width: 38px }
+}
+@media (max-width: 540px) {
+  .brief fieldset:first-of-type > div:has([name=contactEmail]) { grid-template-columns: minmax(0, 1fr) }
+}
+.workspace :is(input[type=checkbox],input[type=radio]) {
+  flex-shrink:0; width:16px; height:16px; accent-color:var(--brand-gold);
+}

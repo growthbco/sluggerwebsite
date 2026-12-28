@@ -29,9 +29,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   try {
     ({ rows: inputs } = await req.json());
   } catch {}
-  const { rows, totalCents } = priceAddonRows(order, Array.isArray(inputs) ? inputs : []);
-  if (rows.length === 0 || totalCents <= 0) {
-    return NextResponse.json({ error: "Nothing valid to add." }, { status: 400 });
+  const { rows, totalCents, error } = priceAddonRows(order, Array.isArray(inputs) ? inputs : []);
+  if (error || rows.length === 0 || totalCents <= 0) {
+    return NextResponse.json({ error: error ?? "Nothing valid to add." }, { status: 400 });
   }
 
   try {
@@ -107,7 +107,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         ? { shipping_address_collection: { allowed_countries: ["US"] }, shipping_options: shippingOptions }
         : {}),
       metadata: { kind: "team_order_addon", addonId: addon.id, teamOrderId: order.id, teamName: order.teamName },
-      after_completion: { type: "redirect", redirect: { url: `${SITE}/checkout/success` } },
+      after_completion: { type: "redirect", redirect: { url: `${SITE}/checkout/success?session_id={CHECKOUT_SESSION_ID}` } },
     });
     await setAddonSession(addon.id, link.id);
     return NextResponse.json({ url: link.url });

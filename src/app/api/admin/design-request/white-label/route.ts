@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
-import { designRequests, teamOrders } from "@/db/schema";
+import { saveStaffBranding } from "@/lib/staff-branding";
+import { getByDesignRequestId } from "@/lib/team-orders";
+import { designRequests } from "@/db/schema";
 import { requireApiRole } from "@/lib/admin-auth";
 import { postDesignThreadUpdate } from "@/lib/discord";
 
@@ -26,21 +28,10 @@ export async function POST(req: Request) {
   const [design] = await db.select().from(designRequests).where(eq(designRequests.id, body.designRequestId)).limit(1);
   if (!design) return NextResponse.json({ error: "Design request not found" }, { status: 404 });
 
-  const [order] = await db.select().from(teamOrders).where(eq(teamOrders.designRequestId, design.id)).limit(1);
-  if (order && (order.invoiceUrl || order.depositPaidAt || order.invoicePaidAt)) {
-    return NextResponse.json({ error: "Pricing is already locked. Update and reissue the invoice from the linked team order." }, { status: 409 });
+  const order = await getByDesignRequestId(design.id);
+  if (!await saveStaffBranding(design, order, body.whiteLabel)) {
+    return NextResponse.json({error:"Review the linked order. Its price is confirmed or the order has changed."}, {status:409});
   }
-
-  if (design.whiteLabel === body.whiteLabel && (!order || order.whiteLabel === body.whiteLabel)) {
-    return NextResponse.json({ ok: true, unchanged: true });
-  }
-
-  await Promise.all([
-    db.update(designRequests).set({ whiteLabel: body.whiteLabel, updatedAt: new Date() }).where(eq(designRequests.id, design.id)),
-    order
-      ? db.update(teamOrders).set({ whiteLabel: body.whiteLabel, updatedAt: new Date() }).where(eq(teamOrders.id, order.id))
-      : Promise.resolve(),
-  ]);
 
   await postDesignThreadUpdate({
     threadId: design.discordThreadId ?? undefined,

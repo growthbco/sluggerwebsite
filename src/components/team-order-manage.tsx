@@ -9,7 +9,8 @@ import {
   approvedDesignsNeedPlayerChoice,
   itemLabel,
   sizeBreakdown,
-  formatSize,
+  formatOrderSize,
+  pantsCut,
   isOneSizeField,
   JERSEY_MATERIALS,
   fixedJerseyMaterialFor,
@@ -56,6 +57,7 @@ type Props = {
   minPieces?: number; // order minimum (6 default, cheer 12)
   localPickup?: boolean;
   rushShipping?: boolean;
+  whiteLabel?: boolean;
   // True when this order came from an already-approved design (proof is done) -
   // so the post-submit next step is the 50% deposit invoice, not a proof.
   nextIsDeposit?: boolean;
@@ -74,7 +76,7 @@ function rowSizes(r: RosterRow, items: string[], sport?: string | null): string 
   return sizeFieldsForItems(items, sport)
     .map((field) => {
       const v = sizeValueForField(field, r.sizes, r.size);
-      return v ? `${field.label}: ${formatSize(v)}` : null;
+      return v ? `${field.label}: ${formatOrderSize(field.key, v)}` : null;
     })
     .filter(Boolean)
     .join(" · ");
@@ -82,7 +84,7 @@ function rowSizes(r: RosterRow, items: string[], sport?: string | null): string 
 
 const money = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, items, sport, designs = [], shareUrl, roster, submitted, colors, locked, lockMessage, requiresNames = true, namePlacement, minPieces = 6, localPickup = false, rushShipping = false, quote, nextIsDeposit = false, designState = "approved", addonSlot, orderSpec }: Props) {
+export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, items, sport, designs = [], shareUrl, roster, submitted, colors, locked, lockMessage, requiresNames = true, namePlacement, minPieces = 6, localPickup = false, rushShipping = false, whiteLabel = false, quote, nextIsDeposit = false, designState = "approved", addonSlot, orderSpec }: Props) {
   // Multiple colorways need a picker. Separate product mockups do not.
   const needsDesign = approvedDesignsNeedPlayerChoice(designs, items);
   const soleDesign = designs.length === 1 ? designs[0].label : "";
@@ -246,7 +248,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
       const res = await fetch(`/api/team-order/${token}/submit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ localPickup: pickupChoice, deliveryTermsAccepted: true, specConfirmed: true, rushShipping, reviewedTotalCents: quote?.totalCents, reviewedNamePlacement: placementChoice }),
+        body: JSON.stringify({ localPickup: pickupChoice, deliveryTermsAccepted: true, specConfirmed: true, rushShipping, reviewedTotalCents: quote?.totalCents, reviewedWhiteLabel: whiteLabel, reviewedNamePlacement: placementChoice }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not submit");
@@ -414,7 +416,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
                     >
                       <option value="">{field.label}: -</option>
                       {field.sizes.map((s) => (
-                        <option key={s} value={s}>{formatSize(s)}</option>
+                        <option key={s} value={s}>{formatOrderSize(field.key, s)}</option>
                       ))}
                     </select>
                   ))}
@@ -921,7 +923,9 @@ function RosterRowItem({ token, row, index, items, sport, designs = [], needsDes
           ) : (
             <select key={field.key} value={sizes[field.key] ?? ""} onChange={(e) => setSizes((s) => ({ ...s, [field.key]: e.target.value }))} className="bg-ink border border-line px-2 py-2 text-sm text-foreground focus:border-brand focus:outline-none" aria-label={`${field.label} size`}>
               <option value="">{field.label}: -</option>
-              {field.sizes.map((s) => (<option key={s} value={s}>{formatSize(s)}</option>))}
+              {pantsCut(field.key) && sizes[field.key] && !field.sizes.includes(sizes[field.key]) &&
+                <option disabled value={sizes[field.key]}>Unavailable · {sizes[field.key]}</option>}
+              {field.sizes.map((s) => (<option key={s} value={s}>{formatOrderSize(field.key, s)}</option>))}
             </select>
           ))}
         </div>

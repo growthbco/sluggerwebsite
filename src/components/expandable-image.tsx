@@ -11,6 +11,7 @@ export function ExpandableImage({
   src,
   alt,
   unoptimized,
+  preload,
   imgClassName = "object-cover",
   sizes = "(max-width: 768px) 50vw, 33vw",
   block = false,
@@ -18,6 +19,7 @@ export function ExpandableImage({
   src: string;
   alt: string;
   unoptimized?: boolean;
+  preload?: boolean;
   imgClassName?: string;
   sizes?: string;
   block?: boolean;
@@ -40,7 +42,7 @@ export function ExpandableImage({
         </button>
       ) : (
         <button type="button" onClick={() => setOpen(true)} className="absolute inset-0 cursor-zoom-in group" title="Click to expand" aria-label={`Expand image: ${alt}`}>
-          <Image src={src} alt={alt} fill sizes={sizes} className={imgClassName} unoptimized={unoptimized} />
+          <Image src={src} alt={alt} fill sizes={sizes} className={imgClassName} unoptimized={unoptimized} preload={preload} />
           {expandIcon}
         </button>
       )}

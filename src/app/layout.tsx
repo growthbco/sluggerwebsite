@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
-import { Analytics } from "@vercel/analytics/next";
+import { MarketingAnalytics } from "@/components/marketing-analytics";
 import "./globals.css";
+import "./storefront.css";
+import { StorefrontFrame } from "@/components/storefront-frame";
 import { SiteHeader } from "@/components/site-header";
 import { HideOnAdmin } from "@/components/hide-on-admin";
 import { HideOnStore } from "@/components/hide-on-store";
@@ -79,6 +81,7 @@ import { CartProvider } from "@/lib/cart";
 const geistSans = localFont({ src: "./fonts/geist.woff2", variable: "--font-geist-sans", weight: "100 900" });
 const geistMono = localFont({ src: "./fonts/geist-mono.woff2", variable: "--font-geist-mono", weight: "100 900" });
 const display = localFont({ src: "./fonts/oswald.woff2", variable: "--font-display", weight: "200 700" });
+const anton = localFont({ src: "./fonts/anton.ttf", weight: "400", variable: "--home-display" });
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://sluggerathletics.com"),
@@ -114,7 +117,7 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} ${display.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${display.variable} ${anton.variable} h-full antialiased`}
     >
       <head>
         {/* Apply saved theme before paint to avoid a flash / hydration mismatch. */}
@@ -126,26 +129,28 @@ export default function RootLayout({
       </head>
       <body className="min-h-full flex flex-col bg-background text-foreground">
         <CartProvider>
-          <HideOnAdmin>
-            <HideOnStore>
-              <SiteHeader />
-            </HideOnStore>
-          </HideOnAdmin>
-          <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(LOCAL_BUSINESS_JSONLD) }} />
-          <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(WEBSITE_JSONLD) }} />
-          <main className="flex-1">{children}</main>
-          <HideOnAdmin>
-            {/* Private team stores render their own minimal footer, so the
-                marketing footer/chat/staff shortcut are hidden there too. */}
-            <HideOnStore>
-              <SiteFooter />
-              <StaffShortcut />
-              <SiteChat />
-            </HideOnStore>
-          </HideOnAdmin>
+          <StorefrontFrame>
+            <HideOnAdmin>
+              <HideOnStore>
+                <SiteHeader />
+              </HideOnStore>
+            </HideOnAdmin>
+            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(LOCAL_BUSINESS_JSONLD) }} />
+            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(WEBSITE_JSONLD) }} />
+            <main className="flex-1">{children}</main>
+            <HideOnAdmin>
+              {/* Private team stores render their own minimal footer, so the
+                  marketing footer/chat/staff shortcut are hidden there too. */}
+              <HideOnStore>
+                <SiteFooter />
+                <StaffShortcut />
+                <SiteChat />
+              </HideOnStore>
+            </HideOnAdmin>
+          </StorefrontFrame>
           <AttributionCapture />
         </CartProvider>
-        <Analytics />
+        <MarketingAnalytics />
       </body>
     </html>
   );

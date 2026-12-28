@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { boxSides, defaultBoxDimensions, isBoxDimensions, type BoxDimensions } from "@/lib/order-shipping-parcel";
 
 type Rate = { rateId: string; provider: string; service: string; costCents: number; estimatedDays: number | null; insuranceCostCents: number };
 type Protection = { selected: boolean; paidCents: number; valueCents: number; coveredCents: number; remainingCents: number };
@@ -30,7 +31,8 @@ function arrivalLabel(days: number | null, shipDateIso: string): string {
 }
 
 /** Buy a real USPS/UPS label via Shippo, fully in-modal (no browser prompts):
- *  enter weight → pick a rate → confirm. Tracking + customer email fire on buy. */
+ *  enter dimensions → pick a rate → confirm. Team orders retain a separate
+ *  shipping confirmation for the primary label. */
 export function AdminLabelButton({
   kind,
   id,
@@ -39,6 +41,8 @@ export function AdminLabelButton({
   additional = false,
   autoShipOnBuy = false,
   label,
+  customBox = false,
+  className,
 }: {
   kind: "team_order" | "order";
   id: string;
@@ -52,11 +56,21 @@ export function AdminLabelButton({
    * bought, so the API marks fulfilled and sends tracking in the same step. */
   autoShipOnBuy?: boolean;
   label?: string;
+  customBox?: boolean;
+  className?: string;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [step, setStep] = useState<"weight" | "rates">("weight");
+  const [destination, setDestination] = useState<{ name: string; street1: string; street2?: string; city: string; state: string; zip: string } | null>(null);
+  const [step, setStep] = useState<"weight" | "rates" | "warning">("weight");
   const [weightLb, setWeightLb] = useState(String(suggestedLb ?? 2));
+  const [box, setBox] = useState<Record<keyof BoxDimensions, string> | null>(null);
+  const weightOz = Math.round(Number(weightLb) * 16);
+  const preset = defaultBoxDimensions(weightOz);
+  const dimensions = box
+    ? { length: Number(box.length), width: Number(box.width), height: Number(box.height) }
+    : preset;
+  const boxSummary = customBox ? ` · ${dimensions.length} × ${dimensions.width} × ${dimensions.height} in` : "";
   const [shipDate, setShipDate] = useState(isoToday());
   const [rates, setRates] = useState<Rate[]>([]);
   const [confirming, setConfirming] = useState<Rate | null>(null);
@@ -76,6 +90,7 @@ export function AdminLabelButton({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not load order details");
+      setDestination(data.to);
       setProtection(data.protection);
       setInsuredValue(data.protection.selected ? (data.protection.remainingCents / 100).toFixed(2) : "");
     } catch (e) {
@@ -84,19 +99,25 @@ export function AdminLabelButton({
   }
 
   function reset() {
+    if (step === "warning") router.refresh();
     setOpen(false);
     setStep("weight");
+    setDestination(null);
     setRates([]);
     setConfirming(null);
     setError("");
     setProtection(null);
     setInsuredValue("");
+    setBox(null);
   }
 
   async function getRates() {
-    const lb = parseFloat(weightLb);
-    if (!lb || lb <= 0) {
-      setError("Enter a weight in pounds, like 2.5");
+    if (!Number.isFinite(weightOz) || weightOz < 1 || Number(weightLb) > 70) {
+      setError("Enter a weight of 1 oz to 70 lb in pounds. Split heavier orders into multiple boxes.");
+      return;
+    }
+    if (customBox && !isBoxDimensions(dimensions)) {
+      setError("Enter all three box dimensions in inches (0.1 to 96).");
       return;
     }
     setBusy(true);
@@ -109,13 +130,15 @@ export function AdminLabelButton({
           action: "quote",
           kind,
           id,
-          weightOz: Math.round(lb * 16),
+          weightOz,
+          dimensions: customBox ? dimensions : undefined,
           insuredValueCents: Math.max(0, Math.round((parseFloat(insuredValue) || 0) * 100)),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not get rates");
       setRates(data.rates);
+      setDestination(data.to);
       setProtection(data.protection);
       setInsuredValue(data.insuredValueCents > 0 ? (data.insuredValueCents / 100).toFixed(2) : "0.00");
       setStep("rates");
@@ -144,14 +167,16 @@ export function AdminLabelButton({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Purchase failed");
-      window.open(data.labelUrl, "_blank");
-      if (data.warning) {
+      window.open(data.labelUrl, "_blank", "noopener,noreferrer");
+      if (data.warning || (data.additional && data.emailed === false)) {
         setConfirming(null);
-        setError(data.warning);
-        router.refresh();
+        setStep("warning");
+        setBusy(false);
+        setError(data.warning || "The extra label was purchased, but the tracking email failed. Do not buy another label.");
         return;
       }
       reset();
+      setBusy(false);
       router.refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -164,23 +189,35 @@ export function AdminLabelButton({
       <button
         type="button"
         onClick={openModal}
-        className="text-xs display text-foreground border border-brand/50 px-2.5 py-1 hover:bg-brand/10 whitespace-nowrap"
+        className={className ?? "text-xs display text-foreground border border-brand/50 px-2.5 py-1 hover:bg-brand/10 whitespace-nowrap"}
       >
         {label ?? "Buy label"}
       </button>
 
       {open && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" onClick={() => !busy && reset()}>
+        <div className="fixed inset-0 z-[110] grid h-dvh grid-cols-1 grid-rows-1 place-items-center bg-black/60 p-2 sm:p-4" onClick={() => !busy && reset()}>
           <div
-            className="w-full max-w-md bg-ink border border-line max-h-[88vh] overflow-y-auto"
+            key={confirming ? "confirm" : step}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Shipping label for ${who}`}
+            className="max-h-full min-w-0 w-full max-w-md overflow-y-auto overscroll-contain rounded-xl bg-ink border border-line text-left whitespace-normal [overflow-wrap:anywhere]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-line sticky top-0 bg-ink">
+            <div className="flex items-center justify-between gap-2 pl-4 pr-1 py-1 border-b border-line sticky top-0 z-10 bg-ink">
               <p className="display text-foreground">🏷 {additional ? "Buy another label" : "Buy label"} - {who}</p>
-              <button type="button" onClick={reset} disabled={busy} className="text-muted hover:text-foreground text-xl leading-none">✕</button>
+              <button type="button" aria-label="Close label" onClick={reset} disabled={busy} className="size-11 shrink-0 text-muted hover:text-foreground text-xl leading-none">✕</button>
             </div>
 
-            <div className="p-4 space-y-4">
+            <div className="p-3 sm:p-4 space-y-3">
+              <section className="rounded-lg border border-line p-3 text-sm text-foreground whitespace-normal">
+                <strong>Ship to</strong>
+                {destination ? <address className="not-italic break-words">
+                  {destination.name}<br />{destination.street1}<br />
+                  {destination.street2 && <>{destination.street2}<br /></>}
+                  {destination.city}, <strong>{destination.state}</strong> {destination.zip}
+                </address> : <p>{protection || error ? "No complete shipping address available." : "Loading address…"}</p>}
+              </section>
               {/* Step 1: weight */}
               {step === "weight" && (
                 <>
@@ -218,21 +255,44 @@ export function AdminLabelButton({
                     <span className="text-sm text-foreground">Package weight (pounds)</span>
                     <input
                       value={weightLb}
+                      disabled={busy}
                       onChange={(e) => setWeightLb(e.target.value.replace(/[^0-9.]/g, ""))}
                       inputMode="decimal"
-                      autoFocus
+                      autoFocus={window.matchMedia("(pointer: fine)").matches}
                       className="mt-1 w-full bg-steel border border-line px-3 py-3 text-lg text-foreground focus:border-brand focus:outline-none"
                       placeholder="e.g. 2.5"
                     />
                     <span className="mt-1 block text-xs text-muted">Weigh the actual box. We quote live USPS & UPS rates to the address on file.</span>
                   </label>
+                  {customBox && (
+                    <fieldset disabled={busy}>
+                      <legend className="text-sm text-foreground">Box dimensions (inches)</legend>
+                      <div className="mt-1 grid grid-cols-3 gap-2">
+                        {boxSides.map((side) => (
+                          <label key={side} className="text-xs capitalize text-muted">
+                            {side}
+                            <input
+                              type="number" min="0.1" max="96" step="any" inputMode="decimal"
+                              className="mt-1 block w-full min-w-0 border border-line bg-steel px-2 py-2 text-base text-foreground focus:border-brand"
+                              value={box?.[side] ?? preset[side]}
+                              onChange={(event) => setBox({
+                                length: String(preset.length), width: String(preset.width), height: String(preset.height),
+                                ...box, [side]: event.target.value,
+                              })}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                      {box && <button type="button" onClick={() => setBox(null)} className="min-h-11 text-sm text-brand underline">Use suggested dimensions</button>}
+                    </fieldset>
+                  )}
                   <button
                     type="button"
                     onClick={getRates}
-                    disabled={busy}
+                    disabled={busy || !destination}
                     className="w-full clip-slant bg-brand text-on-brand display px-6 py-3 hover:bg-brand-dark disabled:opacity-50"
                   >
-                    {busy ? "Getting rates…" : "Get rates"}
+                    {busy ? "Getting rates…" : customBox ? "Compare rates" : "Get rates"}
                   </button>
                 </>
               )}
@@ -241,16 +301,16 @@ export function AdminLabelButton({
               {step === "rates" && !confirming && (
                 <>
                   <p className="text-xs text-muted">
-                    Weighing {weightLb} lb. Pick a service - the label buys at cost; the customer already paid shipping on their invoice.
+                    {weightLb} lb{boxSummary}. Choose a service. These are carrier costs.
                   </p>
-                  <label className="flex items-center justify-between gap-3 border border-line px-3 py-2">
+                  <label className="flex flex-wrap items-center justify-between gap-2 border border-line px-3 py-2">
                     <span className="text-sm text-foreground">Shipping out on</span>
                     <input
                       type="date"
                       value={shipDate}
                       min={isoToday()}
                       onChange={(e) => setShipDate(e.target.value || isoToday())}
-                      className="bg-steel border border-line px-2 py-1 text-sm text-foreground"
+                      className="min-h-11 max-w-full bg-steel border border-line px-2 py-1 text-sm text-foreground"
                     />
                   </label>
                   <p className="text-[11px] text-muted -mt-1">Arrival dates below are estimated from this ship date.</p>
@@ -269,8 +329,8 @@ export function AdminLabelButton({
                       <span className="display text-base text-foreground shrink-0">{money(r.costCents)}</span>
                     </button>
                   ))}
-                  <button type="button" onClick={() => setStep("weight")} className="w-full text-xs display text-muted border border-line py-2 hover:border-brand/50">
-                    ← Change weight
+                  <button type="button" onClick={() => setStep("weight")} className="w-full min-h-11 text-sm display text-muted border border-line py-2 hover:border-brand/50">
+                    ← {customBox ? "Change package" : "Change weight"}
                   </button>
                 </>
               )}
@@ -280,6 +340,7 @@ export function AdminLabelButton({
                 <>
                   <div className="border border-brand/40 bg-brand/5 p-4">
                     <p className="display text-foreground">{confirming.provider} {confirming.service}</p>
+                    {customBox && <p className="mt-1 text-xs text-muted">{weightLb} lb{boxSummary}</p>}
                     <p className="text-xs text-muted mt-0.5">{arrivalLabel(confirming.estimatedDays, shipDate)}</p>
                     <p className="display text-2xl text-foreground mt-2">{money(confirming.costCents)}</p>
                     {confirming.insuranceCostCents > 0 && (
@@ -296,18 +357,19 @@ export function AdminLabelButton({
                   <button
                     type="button"
                     onClick={() => buy(confirming)}
-                    disabled={busy}
+                    disabled={busy || !destination}
                     className="w-full clip-slant bg-brand text-on-brand display px-6 py-3 hover:bg-brand-dark disabled:opacity-50"
                   >
                     {busy ? "Buying label…" : `Buy this label - ${money(confirming.costCents)}`}
                   </button>
-                  <button type="button" onClick={() => setConfirming(null)} disabled={busy} className="w-full text-xs display text-muted border border-line py-2 hover:border-brand/50">
+                  <button type="button" onClick={() => setConfirming(null)} disabled={busy} className="w-full min-h-11 text-sm display text-muted border border-line py-2 hover:border-brand/50">
                     ← Back to rates
                   </button>
                 </>
               )}
 
               {error && <p className="text-sm text-brand">{error}</p>}
+              {step === "warning" && <button type="button" onClick={reset} className="w-full bg-brand py-3 text-on-brand">Close and refresh</button>}
             </div>
           </div>
         </div>

@@ -1,0 +1,48 @@
+.heading, .help, .charts, .account, .contact {
+  width:var(--shop-width);
+  margin-inline:auto;
+  padding-block:var(--shop-space);
+}
+.heading h1, .account h1, .contact h1 {font-size:clamp(2.38rem,5.15vw,4.8rem);padding-right:.16em}
+.heading h1 span, .account h1 span, .contact h1 span {color:var(--brand-gold)}
+.heading > p, .account > div > p, .contact header p {font-size:clamp(1rem,1.3vw,1.16rem);max-width:62ch;text-wrap:pretty;color:var(--muted);margin-top:1rem}
+.search {display:flex;align-items:center;gap:12px;background:var(--steel);border:1px solid #ffffff45;padding:0 16px;border-radius:6px;margin-top:24px;max-width:640px}
+.search:focus-within {outline:2px solid var(--brand-gold)}
+.search svg {color:var(--brand-gold);flex:none}
+.search input {min-width:0;width:100%;min-height:54px}
+.search input:focus-visible {outline:none}
+.search input::placeholder {color:#cecec8}
+.help {display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:6vw;align-items:start}
+.help aside {border-left:1px solid var(--line);padding-left:4vw}
+.help aside p a, .help aside nav a {font-weight:620;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#b39250}
+.help aside nav {display:grid;margin-top:18px}
+.help aside nav a {display:flex;align-items:center;min-height:42px}
+.match {font-weight:680;color:var(--brand-gold);font-size:.8rem;text-transform:uppercase;letter-spacing:.085em;margin-bottom:14px}
+.charts {font-variant-numeric:tabular-nums}
+.charts h2 {font-size:clamp(1.8rem,3.5vw,2.5rem)}
+.charts :is(td,th) {padding:11px clamp(10px,1.5vw,20px)}
+.charts th {font-weight:660}
+.charts thead tr {background:#10110f;color:#f8f7f2}
+.charts section:target h2 {color:var(--brand-gold)}
+.charts :where(section+section) {padding-top:32px;border-top:1px solid var(--line)}
+.shortcuts {margin-top:25px;display:flex;flex-wrap:wrap;gap:9px}
+.shortcuts a {display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border:1px solid #ffffff50;border-radius:5px;font-size:.91rem;font-weight:620}
+.shortcuts a:hover {color:var(--brand-gold);border-color:currentColor}
+.account {display:grid;grid-template-columns:1fr 1fr;gap:6vw;align-items:center;max-width:1100px;min-height:min(580px,63vh)}
+.account form {padding:clamp(20px,3vw,44px)}
+.account form label {font-size:1.1rem}
+.account form input {min-height:49px}
+.account form button[type="submit"] {margin-top:6px;min-height:48px}
+.contact {max-width:1150px}
+.contact header {padding-bottom:clamp(22px,3vw,40px);border-bottom:1px solid var(--line)}
+.contact aside > div {padding:clamp(18px,2vw,28px)}
+@media(max-width:760px){
+ .help,.account {grid-template-columns:minmax(0,1fr);gap:30px}
+ .account {min-height:0}
+ .help aside {border:none;padding:0}
+ .shortcuts {gap:6px}
+ .shortcuts a {font-size:.84rem;padding:7px 11px}
+ .charts :is(td,th) {padding:9px}
+ .contact aside dl {display:flex;flex-wrap:wrap;gap:10px 24px}
+ .contact aside dl > div {margin:0}
+}

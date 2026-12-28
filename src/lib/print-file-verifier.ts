@@ -69,6 +69,8 @@ function normSize(s: string | undefined | null): string {
   // Collapse separators so "2X-LARGE" / "2X LARGE" / "2XLARGE" all match.
   const t = raw.replace(/[^A-Z0-9]/g, "");
   const map: Record<string, string> = {
+    YOUTHXXS: "YXXS", YOUTH2XS: "YXXS", Y2XS: "YXXS", YXXSMALL: "YXXS", YOUTHXXSMALL: "YXXS",
+    YOUTHXS: "YXS", YXSMALL: "YXS", YOUTHXSMALL: "YXS",
     YOUTHSMALL: "YS", YSMALL: "YS", YS: "YS",
     YOUTHMEDIUM: "YM", YMEDIUM: "YM", YMED: "YM", YM: "YM",
     YOUTHLARGE: "YL", YLARGE: "YL", YL: "YL",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { formatOrderSize } from "@/lib/order-items";
 import { RosterImport, type ImportedRow } from "@/components/roster-import";
 
 type StoreItem = {
@@ -27,6 +28,9 @@ type Selection = {
   playerNumber?: string;
   quantity: number;
 };
+
+const displaySize = (key: string, size: string) =>
+  key === "knickers" || key === "baseball_pants" || key === "long_pants" ? formatOrderSize(key, size) : size;
 
 const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
@@ -123,8 +127,8 @@ export function TeamStoreShop({ token, items, addToRef }: { token: string; items
 
   function add(item: StoreItem) {
     const d = draft(item.key, item.sizes);
-    if (!d.size) {
-      setError("Pick a size first.");
+    if (!d.size || !item.sizes.includes(d.size)) {
+      setError("Pick an available size first.");
       return;
     }
     const number = (item.nameNumber || item.numberAddOnCents) && d.playerNumber.trim() ? d.playerNumber.trim() : undefined;
@@ -188,16 +192,22 @@ export function TeamStoreShop({ token, items, addToRef }: { token: string; items
   // the person's name kept for tracking.
   function importRows(rows: ImportedRow[]) {
     const next: Selection[] = [];
-    for (const r of rows) {
+    for (const [index, r] of rows.entries()) {
+      if (!Object.values(r.sizes).some(Boolean)) {
+        throw new Error(`Choose at least one size for row ${index + 1} before adding the roster.`);
+      }
       for (const [key, size] of Object.entries(r.sizes)) {
+        if (!size) continue;
         const def = items.find((i) => i.key === key);
-        if (!def || !size) continue;
+        if (!def || !def.sizes.includes(size)) {
+          throw new Error(`Check the size for ${def?.label ?? "this item"} on ${r.name || "the roster"}. Choose an available size or clear that entry.`);
+        }
         const number = r.number && (def.nameNumber || def.numberAddOnCents) ? r.number : undefined;
         next.push({
           key,
           label: def.label,
           priceCents: def.priceCents + (number && def.numberAddOnCents ? def.numberAddOnCents : 0),
-          size: def.sizes.includes(size) ? size : def.sizes[0],
+          size,
           design: def.designs?.[0]?.label,
           playerName: r.name || undefined,
           playerNumber: number,
@@ -284,7 +294,7 @@ export function TeamStoreShop({ token, items, addToRef }: { token: string; items
                 <div>
                   <p className="text-foreground">{s.label}</p>
                   <p className="text-xs text-muted">
-                    {[s.design, s.size, s.playerName?.toUpperCase(), s.playerNumber ? `#${s.playerNumber}` : null]
+                    {[s.design, displaySize(s.key, s.size), s.playerName?.toUpperCase(), s.playerNumber ? `#${s.playerNumber}` : null]
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
@@ -437,7 +447,7 @@ export function TeamStoreShop({ token, items, addToRef }: { token: string; items
                 >
                   <option value="" disabled>Pick a size</option>
                   {item.sizes.map((sz) => (
-                    <option key={sz} value={sz}>{sz}</option>
+                    <option key={sz} value={sz}>{displaySize(item.key, sz)}</option>
                   ))}
                 </select>
                 {item.nameNumber ? (

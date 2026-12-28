@@ -5,6 +5,7 @@
 export type ServiceArea = {
   slug: string;
   city: string;
+  heroPhoto: { src: string; alt: string; position: string };
   /** "20 minutes south of our Ocala shop" - the local hook. */
   proximity: string;
   /** One paragraph of city-specific context (leagues, scene, delivery). */
@@ -45,7 +46,7 @@ const metroProcess = (city: string) => [
 
 // Common closing FAQs every metro shares (cost, minimum, drive, turnaround).
 const metroCommonFaqs = (city: string) => [
-  { q: `How much do custom uniforms cost in ${city}?`, a: "Sublimated jerseys start at $28 with the design, names, and numbers included: $30 V-neck, $32 two-button, $35 full-button, $40 quarter-zip. Pants are $40 and embroidered hats $25 to $30. The same price applies to every size, and there are no per-color charges." },
+  { q: `How much do custom uniforms cost in ${city}?`, a: "Sublimated jerseys start at $28 with the design, names, and numbers included: $30 V-neck, $32 two-button, $35 full-button, $40 quarter-zip. Pants are $40 and embroidered hats start at $30. The same price applies to every size, and there are no per-color charges." },
   { q: "Is there a minimum order?", a: `We run a six-piece minimum per design, which most ${city} teams clear easily. Embroidered hats have a six-hat minimum per design and are often ready in days.` },
   { q: "Do I have to drive to Ocala to order?", a: `No. We deliver finished orders to ${city} or ship them, and the whole design and roster process happens online, so you never have to make the drive.` },
   { q: `How long does a ${city} uniform order take?`, a: "Standard production is 3 weeks after the final proof, final roster, and deposit are complete. Confirmed 2-week Rush is $100 for 1–49 pieces or $150 for 50+ pieces, requires full payment before production, and includes direct shipping." },
@@ -54,6 +55,7 @@ const metroCommonFaqs = (city: string) => [
 export const SERVICE_AREAS: ServiceArea[] = [
   {
     slug: "orlando",
+    heroPhoto: { src: "/media/455824800_1420343798631403_2155812645751668072_n.jpg", alt: "Runner sliding home past the catcher in a youth baseball game", position: "50% 58%" },
     city: "Orlando",
     metro: true,
     proximity: "from our Central Florida shop in Ocala",
@@ -84,8 +86,8 @@ export const SERVICE_AREAS: ServiceArea[] = [
       { src: "/styles/football-game-jersey.jpg", alt: "Custom sublimated football game jersey by Slugger Athletics" },
     ],
     faqs: [
-      { q: "How much do custom uniforms cost in Orlando?", a: "Sublimated jerseys start at $28 with the design, names, and numbers included: $30 V-neck, $32 two-button, $35 full-button, $40 quarter-zip. Pants are $40 and embroidered hats $25 to $30. The same price applies to every size, and there are no per-color charges." },
-      { q: "What sports do you make uniforms for in Orlando?", a: "Baseball, softball, basketball, soccer, flag football, and volleyball, plus custom hats and full uniform bundles. Every sport uses the same free-design, roster-based ordering." },
+      { q: "How much do custom uniforms cost in Orlando?", a: "Sublimated jerseys start at $28 with the design, names, and numbers included: $30 V-neck, $32 two-button, $35 full-button, $40 quarter-zip. Pants are $40 and embroidered hats start at $30. The same price applies to every size, and there are no per-color charges." },
+      { q: "What sports do you make uniforms for in Orlando?", a: "Baseball, softball, basketball, soccer, flag football, and volleyball, plus custom hats and matching apparel. Every sport uses the same free-design, roster-based ordering." },
       { q: "Is there a minimum order for Orlando teams?", a: "We run a six-piece minimum per design, which most Orlando teams clear easily. Embroidered hats have a six-hat minimum per design and are often ready in days." },
       { q: "Do I have to drive to Ocala to order?", a: "No. We deliver finished orders to Orlando or ship them, and the whole design and roster process happens online, so you never have to make the drive." },
       { q: "How long does an Orlando uniform order take?", a: "Standard production is 3 weeks after the final proof, final roster, and deposit are complete. Confirmed 2-week Rush is $100 for 1–49 pieces or $150 for 50+ pieces, requires full payment before production, and includes direct shipping." },
@@ -94,6 +96,7 @@ export const SERVICE_AREAS: ServiceArea[] = [
   },
   {
     slug: "tampa",
+    heroPhoto: { src: "/media/455167455_1472131353675389_758860667722073596_n.jpg", alt: "Infielder reaching for a tag at the base", position: "46% 35%" },
     city: "Tampa",
     metro: true,
     proximity: "about 90 minutes south of our Ocala shop",
@@ -120,6 +123,7 @@ export const SERVICE_AREAS: ServiceArea[] = [
   },
   {
     slug: "st-petersburg",
+    heroPhoto: { src: "/media/449725468_851891273080227_6026313470500103264_n.jpg", alt: "Black pinstripe jersey with lavender lettering and a player number", position: "50% 33%" },
     city: "St. Petersburg",
     metro: true,
     proximity: "about two hours south of our Ocala shop",
@@ -146,6 +150,7 @@ export const SERVICE_AREAS: ServiceArea[] = [
   },
   {
     slug: "clearwater",
+    heroPhoto: { src: "/sports/teams/bowling-clearwater-legacy.webp", alt: "Clearwater Legacy bowling shirt with a coastal palm tree design", position: "50% 43%" },
     city: "Clearwater",
     metro: true,
     proximity: "about two hours south of our Ocala shop",
@@ -172,6 +177,7 @@ export const SERVICE_AREAS: ServiceArea[] = [
   },
   {
     slug: "lakeland",
+    heroPhoto: { src: "/media/455635129_1549588292324525_1591157103506782135_n.jpg", alt: "Baseball teammates in white and red jerseys meeting at the plate", position: "50% 2%" },
     city: "Lakeland",
     metro: true,
     proximity: "about an hour south of our Ocala shop",
@@ -198,6 +204,7 @@ export const SERVICE_AREAS: ServiceArea[] = [
   },
   {
     slug: "kissimmee",
+    heroPhoto: { src: "/media/454974499_429663400085317_9075028255649884947_n.jpg", alt: "Catcher in red protective gear making a play at home plate", position: "47% 10%" },
     city: "Kissimmee",
     metro: true,
     proximity: "about an hour and fifteen minutes southeast of our Ocala shop",
@@ -210,20 +217,21 @@ export const SERVICE_AREAS: ServiceArea[] = [
     blurb:
       "Kissimmee travel teams play weekend after weekend, and their uniforms have to keep up. Slugger delivers real design proofs with revisions, per-player roster entry so nobody chases sizes, a free team store for parent orders, and delivery to Kissimmee. Big-shop sublimation, small-shop service.",
     deepDive: [
-      "Kissimmee is tournament country, and tournament teams wear their uniforms harder than anyone. Fully sublimated construction is built for it: your colors, logos, numbers, and pinstripes are dyed into the fabric, so a full weekend-after-weekend season will not crack a number or peel a logo. Home-and-away bundles give your team two looks in one order.",
+      "Kissimmee is tournament country, and tournament teams wear their uniforms harder than anyone. Fully sublimated construction is built for it: your colors, logos, numbers, and pinstripes are dyed into the fabric, so a full weekend-after-weekend season will not crack a number or peel a logo. You can choose different designs for home and away games.",
       "One process outfits the whole roster. Our in-house designer sends a free mockup, you approve it, and a shared roster link lets every Kissimmee player pick their own size, name, and number, checked against a print file before anything is produced.",
     ],
     process: metroProcess("Kissimmee"),
     delivery:
       "Kissimmee is about an hour and fifteen minutes from our Ocala shop, so distance is a non-issue. We deliver your finished set to Kissimmee or ship it, and the whole design and roster process happens online.",
     faqs: [
-      { q: "Do you outfit Kissimmee travel and tournament teams?", a: "Constantly. Full-dye sublimated sets built to survive a full tournament season, with a free team store so every family orders their own gear, and home-and-away bundles for teams that need two looks." },
+      { q: "Do you outfit Kissimmee travel and tournament teams?", a: "Constantly. Full-dye sublimated sets built to survive a full tournament season, with a free team store so every family orders their own gear, and home and away designs for teams that need two looks." },
       ...metroCommonFaqs("Kissimmee"),
     ],
     realPhotos: PORTFOLIO_PHOTOS,
   },
   {
     slug: "clermont",
+    heroPhoto: { src: "/media/455420847_1214903632972187_5302803729544561429_n.jpg", alt: "Batter following through on a swing in a dark team jersey", position: "42% 41%" },
     city: "Clermont",
     metro: true,
     proximity: "about 45 minutes southeast of our Ocala shop",
@@ -250,6 +258,7 @@ export const SERVICE_AREAS: ServiceArea[] = [
   },
   {
     slug: "the-villages",
+    heroPhoto: { src: "/media/DSCF3183-scaled.jpg", alt: "Softball players in bright tropical jerseys walking off the diamond", position: "50% 56%" },
     city: "The Villages",
     proximity: "about 40 minutes south of our Ocala shop",
     blurb:
@@ -257,6 +266,7 @@ export const SERVICE_AREAS: ServiceArea[] = [
   },
   {
     slug: "gainesville",
+    heroPhoto: { src: "/media/449776094_511337798004253_1781339784976090823_n.jpg", alt: "Blue team caps with raised embroidered initials", position: "50% 50%" },
     city: "Gainesville",
     proximity: "under an hour north of our Ocala shop",
     blurb:
@@ -264,6 +274,7 @@ export const SERVICE_AREAS: ServiceArea[] = [
   },
   {
     slug: "belleview",
+    heroPhoto: { src: "/media/454795836_1475977219725956_170822776248267207_n.jpg", alt: "Youth baseball teammates in matching caps and jerseys", position: "50% 5%" },
     city: "Belleview",
     proximity: "just 15 minutes south of our Ocala shop",
     blurb:
@@ -271,6 +282,7 @@ export const SERVICE_AREAS: ServiceArea[] = [
   },
   {
     slug: "summerfield",
+    heroPhoto: { src: "/media/SA-4434-1-scaled.jpg", alt: "Black and teal Slugger Athletics cap with embroidered lettering", position: "50% 50%" },
     city: "Summerfield",
     proximity: "about 20 minutes southeast of our Ocala shop",
     blurb:
@@ -278,6 +290,7 @@ export const SERVICE_AREAS: ServiceArea[] = [
   },
   {
     slug: "dunnellon",
+    heroPhoto: { src: "/media/455039895_3878036265809976_8056806344988691991_n-scaled.jpg", alt: "Young ballplayer in an American Outlaws jersey and cap", position: "50% 0%" },
     city: "Dunnellon",
     proximity: "about 25 minutes southwest of our Ocala shop",
     blurb:
@@ -285,6 +298,7 @@ export const SERVICE_AREAS: ServiceArea[] = [
   },
   {
     slug: "leesburg",
+    heroPhoto: { src: "/media/455635677_1798955574182592_5115118593317492601_n.jpg", alt: "Pitcher in a navy team uniform delivering a pitch", position: "50% 0%" },
     city: "Leesburg",
     proximity: "about 45 minutes south of our Ocala shop",
     blurb:

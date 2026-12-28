@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { AdminIcon } from "./admin-icons";
 import { usePathname } from "next/navigation";
 import type { Device, Call } from "@twilio/voice-sdk";
 
@@ -237,7 +238,7 @@ export function AdminDialer() {
   const fmtDur = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
 
   return (
-    <div className={`fixed bottom-4 right-4 z-50 ${!open ? (onCalls ? "hidden" : onConversations ? "hidden lg:block" : "") : ""}`}>
+    <div data-admin-dialer={open ? "open" : "closed"} className={`fixed bottom-4 right-4 z-50 ${!open ? (onCalls ? "hidden" : onConversations ? "hidden lg:block" : "") : ""}`}>
       {open ? (
         <div className="w-[min(20rem,calc(100vw-1.5rem))] border border-line bg-steel shadow-2xl rounded-xl overflow-hidden">
           <div className="flex items-center justify-between px-4 py-2.5 bg-background/60 border-b border-line">
@@ -375,10 +376,11 @@ export function AdminDialer() {
       ) : (
         <button
           type="button"
+          aria-label="Dialer"
           onClick={() => setOpen(true)}
           className="flex items-center gap-2 border border-brand/50 bg-steel text-brand display text-sm px-4 py-2.5 rounded-full shadow-xl hover:bg-brand/10"
         >
-          📞 Dialer
+          <span aria-hidden="true"><AdminIcon name="phone" className="size-4" /></span> <span>Dialer</span>
         </button>
       )}
     </div>

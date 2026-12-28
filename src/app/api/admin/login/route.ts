@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
 import { adminUsers } from "@/db/schema";
+import { disconnect as disconnectGmail } from "@/lib/gmail/session";
 import { adminEnabled, checkPassword, verifyPassword, makeSessionValue, ADMIN_COOKIE, type AdminRole } from "@/lib/admin-auth";
 
 export const runtime = "nodejs";
@@ -52,5 +53,6 @@ export async function POST(req: Request) {
 export async function DELETE() {
   const res = NextResponse.json({ ok: true });
   res.cookies.set(ADMIN_COOKIE, "", { httpOnly: true, path: "/", maxAge: 0 });
+  disconnectGmail(res);
   return res;
 }

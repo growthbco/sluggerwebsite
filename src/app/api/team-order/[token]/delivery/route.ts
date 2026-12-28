@@ -80,6 +80,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ token:
       const result = await sendTeamOrderInvoice({
         teamOrderId: order.id,
         stage,
+        changeDelivery: true,
         ...(stage === "balance" ? { ship: body.localPickup ? "pickup" as const : "auto" as const } : {}),
       });
       if (!result.ok) {

@@ -6,5 +6,5 @@ const page = SPORT_PAGES.find((p) => p.slug === "custom-cheer-uniforms")!;
 export const metadata = sportMetadata(page);
 
 export default function Page() {
-  return <SportPageTemplate page={page} photoOffset={0} />;
+  return <SportPageTemplate page={page} />;
 }

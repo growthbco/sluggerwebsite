@@ -105,6 +105,7 @@ function harness(design: Design, orders: Order[] = []) {
     "@/lib/design-revision-locks": locks,
     // Appearance-approval constants are unrelated to revision-lock paths.
     "@/lib/ai-concept-handoff": {},
+    "@/lib/branding-choice": {},
     "@/lib/approved-design-options": {},
     "@/lib/garment-price-guard": {},
     "@/lib/proof-follow-up-policy": { isUnresponsiveArchiveNote: (note: string) => note === "unresponsive" },

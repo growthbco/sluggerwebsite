@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { teams, orders } from "@/db/schema";
-import { APPAREL_SIZES, BASKETBALL_SIZES, SOCK_SIZES } from "@/lib/order-items";
+import { APPAREL_SIZES, BASKETBALL_SIZES, KNICKER_SIZES, LONG_PANTS_SIZES, SOCK_SIZES } from "@/lib/order-items";
 
 export type StoreItem = {
   key: string;
@@ -43,9 +43,9 @@ export const STORE_ITEM_PRESETS: StoreItem[] = [
   { key: "lightweight_hoodie", label: "Lightweight Hoodie", priceCents: 3500, sizes: APPAREL_SIZES, nameNumber: true, weightOz: 16 },
   { key: "pullover", label: "1/4-Zip Pullover", priceCents: 4000, sizes: APPAREL_SIZES, nameNumber: true, weightOz: 20 },
   { key: "jacket", label: "Custom Jacket", priceCents: 5000, sizes: APPAREL_SIZES, nameNumber: true, weightOz: 20 },
-  { key: "baseball_pants", label: "Baseball / Softball Pants", priceCents: 4000, sizes: APPAREL_SIZES, weightOz: 16 },
+  { key: "baseball_pants", label: "Baseball / Softball Pants", priceCents: 4000, sizes: LONG_PANTS_SIZES, weightOz: 16 },
   { key: "microfiber_pants", label: "Lightweight Microfiber Pants", priceCents: 4000, sizes: APPAREL_SIZES, weightOz: 12 },
-  { key: "knickers", label: "Knickers", priceCents: 4000, sizes: APPAREL_SIZES, weightOz: 14 },
+  { key: "knickers", label: "Knickers", priceCents: 4000, sizes: KNICKER_SIZES, weightOz: 14 },
   { key: "shorts", label: "Shorts", priceCents: 2500, sizes: APPAREL_SIZES, weightOz: 10 },
   { key: "socks", label: "Custom Socks", priceCents: 1500, sizes: SOCK_SIZES, weightOz: 3 },
   // Flexfit i8503 size range.
@@ -163,14 +163,22 @@ export async function getByStoreToken(tkn: string) {
   return row ?? null;
 }
 
+// Upgrade only the former stock pants scale on read. Stores can have their
+// own size lists, and their other saved terms and paid orders stay untouched.
+function currentPantsSizes(item: StoreItem): StoreItem {
+  const sizes = item.key === "knickers" ? KNICKER_SIZES
+    : item.key === "baseball_pants" || item.key === "long_pants" ? LONG_PANTS_SIZES : null;
+  if (!sizes || !Array.isArray(item.sizes) || item.sizes.length !== APPAREL_SIZES.length ||
+      !APPAREL_SIZES.every((size, index) => item.sizes[index] === size)) return item;
+  return { ...item, sizes: [...sizes] };
+}
+
 /** Resolve a store by its private token OR its friendly slug - custom URLs
  *  like /store/rookies share fine; storeActive still gates purchases. */
 export async function getStoreByHandle(handle: string) {
-  const byToken = await getByStoreToken(handle);
-  if (byToken) return byToken;
-  const db = getDb();
-  const [row] = await db.select().from(teams).where(eq(teams.slug, handle.toLowerCase())).limit(1);
-  return row ?? null;
+  const row = await getByStoreToken(handle) ??
+    (await getDb().select().from(teams).where(eq(teams.slug, handle.toLowerCase())).limit(1))[0];
+  return row?.storeItems ? { ...row, storeItems: row.storeItems.map(currentPantsSizes) } : row ?? null;
 }
 
 export function sanitizeSlug(raw: string): string {

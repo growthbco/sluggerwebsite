@@ -76,6 +76,7 @@ function harness(options: {
     "next/server": { NextResponse: { json: Response.json } },
     "drizzle-orm": { eq: (column: string, value: unknown) => ({ column, value }), and: (...all: Condition[]) => ({ all }), asc: (column: string) => column },
     "@/db": { dbEnabled: () => options.database !== false, getDb: () => { dbCalls++; return fakeDb; } },
+    "@/lib/designer-schedule-store": { getScheduleContext: async () => null },
     "@/db/schema": { teamOrders: orders, designRequests: designs, teamOrderRoster: roster },
     "@/db/discord-summary-schema": { discordProjectSummaries: summaries },
     "@/lib/admin-auth": { requireApiRole: async (role: string) => { authRoles.push(role); return options.denied ? { ok: false, status: options.denied } : { ok: true, role: "owner" }; } },

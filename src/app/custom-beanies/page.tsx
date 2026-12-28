@@ -1,3 +1,4 @@
+import { ShopIntro } from "@/components/shop-intro";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -123,9 +124,9 @@ export default function CustomBeaniesPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
 
       {/* Hero */}
-      <section className="mx-auto max-w-4xl px-4 sm:px-6 py-16 text-center">
-        <span className="display text-brand text-sm">Embroidered · Knit · Patch · Made to Order</span>
-        <h1 className="display text-4xl sm:text-6xl text-foreground mt-2">Custom Beanies</h1>
+      <ShopIntro>
+        <span className="shop-label">Embroidered · Knit · Patch · Made to Order</span>
+        <h1>Custom <em>Beanies</em></h1>
         <p className="mt-5 text-lg text-muted max-w-2xl mx-auto">
           Custom beanies with your logo - embroidered, patched, or fully knit-in with a pom. Built for
           teams, schools, businesses, and fans who want to stay warm and reppin&apos; their colors.
@@ -140,10 +141,10 @@ export default function CustomBeaniesPage() {
             Get a Quote
           </Link>
         </div>
-      </section>
+      </ShopIntro>
 
       {/* Styles + pricing */}
-      <section className="bg-steel border-y border-line">
+      <section className="shop-paper border-y border-line">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16">
           <h2 className="display text-3xl sm:text-4xl text-foreground">Beanie Styles & Pricing</h2>
           <p className="mt-3 text-muted max-w-2xl">

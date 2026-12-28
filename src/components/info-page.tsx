@@ -1,3 +1,4 @@
+import { ShopIntro, type TeamPhoto } from "@/components/shop-intro";
 import Link from "next/link";
 import Image from "next/image";
 import { byCategory, primaryImage, type Category } from "@/lib/catalog";
@@ -8,6 +9,8 @@ export type Faq = { q: string; a: string };
 
 export type InfoPageProps = {
   eyebrow: string;
+  afterHero?: React.ReactNode;
+  photo?: TeamPhoto;
   h1: string;
   intro: React.ReactNode;
   heroImages?: { src: string; alt: string; label: string }[];
@@ -71,29 +74,7 @@ export function InfoPage(props: InfoPageProps) {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(props.jsonLd) }} />
       {faqLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} />}
 
-      <section className={`mx-auto px-4 sm:px-6 py-14 sm:py-16 ${hasHeroImages ? "max-w-7xl grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr]" : "max-w-4xl text-center"}`}>
-        <div>
-          <span className="display text-brand text-sm">{props.eyebrow}</span>
-          <h1 className={`display text-4xl text-foreground mt-2 ${hasHeroImages ? "sm:text-5xl" : "sm:text-6xl"}`}>{props.h1}</h1>
-          <p className={`mt-5 text-lg text-muted ${hasHeroImages ? "max-w-2xl" : "max-w-2xl mx-auto"}`}>{props.intro}</p>
-          {props.heroHighlights && props.heroHighlights.length > 0 && (
-            <div className="mt-5 grid gap-2 text-sm text-foreground sm:grid-cols-2">
-              {props.heroHighlights.map((highlight) => (
-                <p key={highlight} className="border-l-2 border-brand pl-3">{highlight}</p>
-              ))}
-            </div>
-          )}
-          <div className={`mt-7 flex flex-wrap gap-3 ${hasHeroImages ? "justify-start" : "justify-center"}`}>
-            <Link href={primaryCta.href} className="clip-slant bg-brand text-on-brand display text-lg px-8 py-4 hover:bg-brand-dark transition-colors">
-              {primaryCta.label}
-            </Link>
-            <Link href={secondaryCta.href} className="clip-slant border border-line text-foreground display text-lg px-8 py-4 hover:bg-foreground/5 transition-colors">
-              {secondaryCta.label}
-            </Link>
-          </div>
-        </div>
-
-        {hasHeroImages && (
+      <ShopIntro photo={props.photo} art={hasHeroImages && (
           <div className="grid w-full max-w-[460px] grid-cols-2 gap-2 justify-self-center lg:justify-self-end">
             {props.heroImages!.map((image, index) => (
               <div key={image.src} className="group overflow-hidden border border-line bg-[#f4f1e9]">
@@ -111,10 +92,29 @@ export function InfoPage(props: InfoPageProps) {
               </div>
             ))}
           </div>
+        )}>
+        <span className="shop-label">{props.eyebrow}</span>
+        <h1>{props.h1}</h1>
+        <p className={`mt-5 text-lg text-muted ${hasHeroImages ? "max-w-2xl" : "max-w-2xl mx-auto"}`}>{props.intro}</p>
+        {props.heroHighlights && props.heroHighlights.length > 0 && (
+          <div className="mt-5 grid gap-2 text-sm text-foreground sm:grid-cols-2">
+            {props.heroHighlights.map((highlight) => (
+              <p key={highlight} className="border-l-2 border-brand pl-3">{highlight}</p>
+            ))}
+          </div>
         )}
-      </section>
+        <div className={`mt-7 flex flex-wrap gap-3 ${hasHeroImages ? "justify-start" : "justify-center"}`}>
+          <Link href={primaryCta.href} className="clip-slant bg-brand text-on-brand display text-lg px-8 py-4 hover:bg-brand-dark transition-colors">
+            {primaryCta.label}
+          </Link>
+          <Link href={secondaryCta.href} className="clip-slant border border-line text-foreground display text-lg px-8 py-4 hover:bg-foreground/5 transition-colors">
+            {secondaryCta.label}
+          </Link>
+        </div>
+      </ShopIntro>
 
-      <section className="bg-steel border-y border-line">
+      {props.afterHero}
+      <section className="shop-paper border-y border-line">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16">
           <h2 className="display text-3xl sm:text-4xl text-foreground">{props.offeringsTitle}</h2>
           {props.offeringsBlurb && <p className="mt-3 text-muted max-w-2xl">{props.offeringsBlurb}</p>}
@@ -153,13 +153,13 @@ export function InfoPage(props: InfoPageProps) {
         </section>
       )}
 
-      <section className="bg-steel border-y border-line">
+      <section className="shop-paper border-y border-line">
         <div className="mx-auto max-w-5xl px-4 sm:px-6 py-16">
           <h2 className="display text-3xl sm:text-4xl text-foreground text-center">How It Works</h2>
           <div className="mt-10 grid gap-6 md:grid-cols-3">
             {steps.map((s) => (
               <div key={s.n} className="text-center">
-                <div className="mx-auto h-12 w-12 grid place-items-center clip-slant bg-brand text-on-brand display text-xl">{s.n}</div>
+                <div className="mx-auto w-fit text-brand font-bold tracking-wide">{String(s.n).padStart(2, "0")}</div>
                 <h3 className="display text-lg text-foreground mt-4">{s.t}</h3>
                 <p className="mt-2 text-sm text-muted">{s.d}</p>
               </div>
@@ -181,10 +181,10 @@ export function InfoPage(props: InfoPageProps) {
             <h2 className="display text-3xl sm:text-4xl text-foreground text-center">Frequently Asked Questions</h2>
             <div className="mt-8 divide-y divide-line">
               {props.faq.map((f) => (
-                <div key={f.q} className="py-5">
-                  <h3 className="display text-lg text-foreground">{f.q}</h3>
-                  <p className="mt-2 text-muted">{f.a}</p>
-                </div>
+                <details key={f.q} className="shop-question">
+                  <summary>{f.q}</summary>
+                  <p>{f.a}</p>
+                </details>
               ))}
             </div>
           </div>

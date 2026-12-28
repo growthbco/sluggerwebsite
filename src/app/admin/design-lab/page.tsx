@@ -98,7 +98,7 @@ export default async function DesignLabLeadsPage() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="display text-xl text-foreground">AI usage</h2>
-            <p className="mt-1 text-xs text-muted">Provider/model audit for the last 7 days. Spend is an estimate from published OpenAI image-output prices; edit input can add a little more.</p>
+            <p className="mt-1 text-xs text-muted">Last 7 days. Sunburst estimates include input and output tokens. GPT Image 2 estimates cover output only. Calls without estimates are excluded from the total.</p>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
             <div className="border border-line px-3 py-2"><div className="text-xs text-muted">Today&apos;s lab cap</div><div className="display text-lg">{dailyCounter?.used ?? 0} / {DESIGN_LAB_DAILY_CAP}</div></div>

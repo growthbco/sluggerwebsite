@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
-import { teamOrders } from "@/db/schema";
+import { saveStaffBranding } from "@/lib/staff-branding";
+import { teamOrders, designRequests } from "@/db/schema";
 import { requireApiRole } from "@/lib/admin-auth";
 
 export const runtime = "nodejs";
@@ -23,10 +24,12 @@ export async function POST(req: Request) {
   const db = getDb();
   const [order] = await db.select().from(teamOrders).where(eq(teamOrders.id, body.teamOrderId)).limit(1);
   if (!order) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (order.invoiceUrl) {
-    return NextResponse.json({ error: "Invoice already sent - re-send it after changing the white-label upgrade." }, { status: 409 });
+  const [design] = order.designRequestId
+    ? await db.select().from(designRequests).where(eq(designRequests.id, order.designRequestId)).limit(1)
+    : [];
+  if (!await saveStaffBranding(design ?? null, order, body.whiteLabel)) {
+    return NextResponse.json({error:"Review the linked design. Its price is confirmed or the order has changed."}, {status:409});
   }
-  await db.update(teamOrders).set({ whiteLabel: body.whiteLabel, updatedAt: new Date() }).where(eq(teamOrders.id, body.teamOrderId));
   const { scheduleDiscordOrderSummaryRefresh } = await import("@/lib/discord-project-summary");
   scheduleDiscordOrderSummaryRefresh(body.teamOrderId);
   return NextResponse.json({ ok: true });

@@ -215,7 +215,7 @@ export function AdminCallsList({ calls, callers, coleUnavailable, pages, through
     groupedRows.set(key, rows);
   }
   return (
-    <div className="space-y-4">
+    <div className="crm-calls space-y-4">
       {(!callers || audioUnavailable || coleUnavailable) && <div role="alert" className="border border-amber-500 p-3 text-sm">
         {coleUnavailable && "Cole call details unavailable. Showing provider history. "}
         {!callers && "Contact and callback data unavailable. Contact actions disabled. "}
@@ -244,7 +244,7 @@ export function AdminCallsList({ calls, callers, coleUnavailable, pages, through
           <button className={action}>Load</button>
         </form>
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className="call-filters flex flex-wrap gap-2">
         {Object.entries(filters).map(([key, test]) => <button key={key} type="button" aria-pressed={filter === key}
           className={filter === key ? primary : action} onClick={() => setFilter(key)}>{key} · {base.filter(test).length}</button>)}
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={grouped} onChange={e => setGrouped(e.target.checked)} />Group by caller</label>
@@ -255,7 +255,7 @@ export function AdminCallsList({ calls, callers, coleUnavailable, pages, through
       {!visible.length && <p>{calls.length ? "Nothing matches this view." : "No calls in this period."}</p>}
       {[...groupedRows].map(([key, rows]) => {
         const open = expanded.includes(key);
-        return <section key={key} className="space-y-2">
+        return <section key={key} className="call-group space-y-2">
           {rows.length > 1 && <button className="text-sm text-brand underline" aria-expanded={open}
             onClick={() => setExpanded(open ? expanded.filter(k => k !== key) : [...expanded, key])}>
             {open ? "Collapse" : "Expand"} {rows.length} calls · {display(key)}
@@ -294,7 +294,7 @@ export function AdminCallsList({ calls, callers, coleUnavailable, pages, through
                 {caller.records[0] && <p className="mt-2 truncate text-sm">{caller.records[0].reference} · {caller.records[0].label}</p>}
                 {caller.updatedBy && <p className="mt-2 text-xs text-muted">Last follow-up by {caller.updatedBy} · {fmtTime(caller.updatedAt)} ET</p>}
                 {caller.notes[0] && <p className="mt-2 line-clamp-2 text-sm text-muted">{caller.notes[0].staff || "Staff"} · {caller.notes[0].body}</p>}
-                {!caller.blocked && <div className="mt-3 flex flex-wrap gap-2">
+                {!caller.blocked && <div className="call-actions mt-3 flex flex-wrap gap-2">
                   {!row.inbound && <button className={primary} onClick={() => window.dispatchEvent(new CustomEvent("slugger-dial", { detail: { phone } }))}>Call again</button>}
                   <Link prefetch={false} className={action} href={"/admin/texts?to=" + encodeURIComponent(phone)}>{caller.thread ? "Messages" : "New message"}</Link>
                 </div>}

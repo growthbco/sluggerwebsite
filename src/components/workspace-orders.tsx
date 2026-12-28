@@ -34,6 +34,11 @@ function OrderCard({order:o, detail=false}:{order:WorkspaceOrder; detail?:boolea
     <Link prefetch={false} href={`/admin/team-order/${o.id}`}>
       {showImage && <Image unoptimized width={290} height={190} src={url} alt="Approved artwork"
         referrerPolicy="no-referrer" onError={() => setFailed(url)}/>}
+      {!showImage && !detail && <div className="ws-no-art">
+        <svg viewBox="0 0 32 32" width="34" height="34" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 4a4 4 0 0 0 8 0l5 2 5 7-5 3-2-3v15H9V13l-2 3-5-3 5-7zM9 25h14"/>
+        </svg>{url ? "Preview unavailable" : "No artwork"}
+      </div>}
       <h3>{o.team}</h3>
       <p>{o.reference} · {stages[o.status]}</p>
       <p>{o.contact}</p>
@@ -74,10 +79,12 @@ export function PipelineBoard({orders}:{orders:WorkspaceOrder[]}) {
     ...lane,
     rows: matches.filter(order => lane.states.some(state => state === order.status)),
   })).filter(lane => lane.rows.length || (!filtered && lane.tone !== "gray"));
-  return <div className="ws-list-page">
+  const [compact,setCompact] = useState(false);
+  return <div className="ws-list-page" data-compact={compact}>
     <div className="ws-list-title">
       <h2>Order pipeline</h2>
       <input type="search" aria-label="Search orders" className="ws-search" placeholder="Search team, contact or order" value={query} onChange={e=>setQuery(e.target.value)}/>
+      <button className="ws-action" type="button" aria-pressed={compact} onClick={()=>setCompact(v=>!v)}>Compact</button>
       <Link className="ws-action" href="/admin/team-orders">List view</Link>
       <Link className="ws-action ws-add" href="/admin/team-order/new">+ New order</Link>
     </div>

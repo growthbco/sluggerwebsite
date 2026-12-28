@@ -1,3 +1,4 @@
+import { ShopIntro } from "@/components/shop-intro";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -19,9 +20,9 @@ const PERKS = [
 export default function TeamStoresPage() {
   return (
     <div>
-      <section className="mx-auto max-w-4xl px-4 sm:px-6 py-16 text-center">
-        <span className="display text-brand text-sm">For Teams, Leagues &amp; Schools</span>
-        <h1 className="display text-4xl sm:text-6xl text-foreground mt-2">Team Stores</h1>
+      <ShopIntro photo={{ src: "/media/SA-4485-1-scaled.jpg", alt: "Matching Florida Talons shirt and cap alongside a glove and softball", position: "50% 43%" }}>
+        <span className="shop-label">For Teams, Leagues &amp; Schools</span>
+        <h1>Team <em>Stores</em></h1>
         <p className="mt-5 text-lg text-muted max-w-2xl mx-auto">
           Give your players and fans one place to order custom gear. We set up a
           branded online store for your team so everyone orders directly, no bulk
@@ -30,9 +31,9 @@ export default function TeamStoresPage() {
         <Link href="/contact" className="inline-block mt-8 clip-slant bg-brand text-on-brand display text-lg px-8 py-4 hover:bg-brand-dark transition-colors">
           Request a Team Store
         </Link>
-      </section>
+      </ShopIntro>
 
-      <section className="bg-steel border-y border-line">
+      <section className="shop-paper border-y border-line">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16">
           <h2 className="display text-3xl sm:text-4xl text-foreground">Why a Team Store?</h2>
           <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -53,7 +54,12 @@ export default function TeamStoresPage() {
           <a href="mailto:apparel@sluggerathletics.com" className="text-brand hover:underline">apparel@sluggerathletics.com</a>{" "}
           or call <a href="tel:+13524147270" className="text-brand hover:underline">352-414-7270</a>.
         </p>
-        <Link href="/contact" className="inline-block mt-8 clip-slant bg-brand text-on-brand display text-lg px-8 py-4 hover:bg-brand-dark transition-colors">
+        <p className="mt-4">
+          <Link href="/squadlocker-alternative" className="inline-flex min-h-11 items-center text-brand underline underline-offset-4">
+            Compare Slugger and SquadLocker team stores
+          </Link>
+        </p>
+        <Link href="/contact" className="inline-block mt-5 clip-slant bg-brand text-on-brand display text-lg px-8 py-4 hover:bg-brand-dark transition-colors">
           Get Started
         </Link>
       </section>

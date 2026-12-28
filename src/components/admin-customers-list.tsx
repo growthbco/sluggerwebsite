@@ -112,6 +112,7 @@ export function AdminCustomersList({ rows }: { rows: CustomerRow[] }) {
       </div>
 
       <section aria-label="Customers" className="ws-directory">
+        <div className="ws-directory-head" aria-hidden="true"><span>Customer</span><span>Activity</span><span>Est. sales</span><span>Actions</span></div>
         {visible.length === 0 ? (
           <div className="px-5 py-12 text-center">
             <p className="text-sm text-foreground">No customers match those filters.</p>

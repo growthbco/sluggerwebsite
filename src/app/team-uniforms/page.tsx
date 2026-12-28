@@ -1,14 +1,24 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
+import css from "@/components/sport-catalog.module.css";
 import { InfoPage } from "@/components/info-page";
 import { SPORT_PAGES } from "@/lib/sport-pages";
+import { JACKETS_PAGE, HOODIES_PAGE } from "@/lib/outerwear-pages";
 import { SERVICE_AREAS } from "@/lib/service-areas";
+import { formatDollars } from "@/lib/pricing";
+import { jerseyPriceCents } from "@/lib/team-order-pricing";
+import { minPiecesForItems } from "@/lib/order-items";
+
+const title = "Custom Team Uniforms & Jerseys in Ocala, FL";
+const description = `Custom team jerseys from ${formatDollars(jerseyPriceCents("crew"))} with names, numbers and a free proof. Compare styles, plan your roster and order from Ocala, FL for nationwide delivery.`;
+const image = "/sports/generated/baseball-sa-catalog.png";
 
 export const metadata: Metadata = {
-  title: "Custom Team Uniforms & Jerseys in Ocala, FL",
-  description:
-    "Custom team uniforms and sublimated jerseys in Ocala, FL. Slugger Athletics designs and produces baseball, softball, basketball, soccer, and flag football uniforms with free design across Central Florida - travel ball teams welcome.",
+  title,
+  description,
+  openGraph: { type: "website", url: "/team-uniforms", title, description, siteName: "Slugger Athletics", images: [{ url: image, alt: "Custom baseball uniform and cap" }] },
+  twitter: { card: "summary_large_image", title, description, images: [image] },
   keywords: [
     "custom team uniforms Ocala",
     "custom jerseys Ocala FL",
@@ -39,32 +49,78 @@ const LOCAL_TEAMS = [
 ];
 
 const TEAM_SPORT_IMAGES: Record<string, string> = {
-  "custom-cheer-uniforms": "/sports/generated/cheer-sa-catalog.png",
-  "custom-baseball-uniforms": "/sports/generated/baseball-sa-catalog.png",
-  "custom-softball-uniforms": "/sports/generated/softball-sa-catalog.png",
-  "custom-basketball-uniforms": "/sports/generated/basketball-sa-catalog.png",
-  "custom-soccer-uniforms": "/sports/generated/soccer-sa-catalog.png",
-  "custom-flag-football-uniforms": "/sports/generated/flag-football-sa-catalog.png",
-  "custom-football-uniforms": "/sports/generated/football-sa-catalog.png",
-  "custom-pickleball-shirts": "/sports/generated/pickleball-sa-catalog.png",
-  "custom-volleyball-uniforms": "/sports/generated/volleyball-sa-catalog.png",
-  "custom-hockey-jerseys": "/sports/generated/hockey-sa-catalog.png",
-  "custom-bowling-shirts": "/sports/generated/bowling-sa-catalog.png",
+  Baseball: "/sports/teams/baseball-forge.webp",
+  Softball: "/sports/teams/softball-six-sigma.webp",
+  Basketball: "/sports/teams/basketball-wild-pack.webp",
+  Soccer: "/sports/teams/soccer-verde-cotalo.webp",
+  "Flag Football": "/styles/flag-football-1.jpg",
+  Football: "/sports/teams/football-palms.jpg",
+  Volleyball: "/home/alumni.webp",
+  Hockey: "/sports/teams/hockey-all-night-grooves.webp",
+  Bowling: "/sports/teams/bowling-misfits.webp",
+  Cheer: "/products/cheer/azalea-rhinestone-cheer.png",
 };
+
+function SportDirectory() {
+  const items = [...SPORT_PAGES, {
+    sport: "Kickball", slug: "custom-kickball-jerseys", h1: "Custom Kickball Jerseys",
+    mockup: "/sports/teams/crushers-medals.webp", pricing: [{ label: "Crew-neck jersey", cents: jerseyPriceCents("crew") }],
+  }].sort((a, b) => a.sport.localeCompare(b.sport));
+
+  return (
+    <section id="sports" aria-labelledby="all-team-sports" className={css.paper}>
+      <div className={css.inner}>
+        <h2 id="all-team-sports" className="display">Every Sport, One Shop</h2>
+        <p className="mt-3 max-w-2xl text-muted">One consistent ordering process, whether you need a single jersey style or a complete program across multiple teams.</p>
+        <div className={css.directory}>
+          {items.map(item => {
+            const example = item.pricing?.[0];
+            const src = TEAM_SPORT_IMAGES[item.sport] ?? item.mockup;
+            return (
+              <Link key={item.slug} href={`/${item.slug}`} prefetch={false}>
+                <div className={css.tile}>
+                  <Image src={src} alt={item.h1} fill sizes="(max-width:740px) 45vw, (max-width:900px) 30vw, (max-width:1450px) 22vw, 315px"
+                    style={{objectFit: src.endsWith("/crushers-medals.webp") ? "cover" : "contain"}} />
+                </div>
+                <strong>{item.sport}</strong>
+                {example && <small>{example.label.replace(" (shown)", "")} {formatDollars(example.cents)}</small>}
+              </Link>
+            );
+          })}
+        </div>
+        <div className={css.directoryPrompt}>
+          <strong>Don’t see your sport?</strong>
+          <p>Tell us what your team needs and we’ll build the uniform around it.</p>
+          <Link href="/design" className={css.secondary}>Start a free design</Link>
+        </div>
+        <h2 className="mt-12 display">Team Jackets &amp; Hoodies</h2>
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+          {[JACKETS_PAGE, HOODIES_PAGE].map((page) => (
+            <Link key={page.slug} href={`/${page.slug}`} className="flex items-center gap-4 rounded-md overflow-hidden bg-white hover:underline">
+              <Image src={page.hero.src} alt="" width={124} height={124} className="h-24 w-24 shrink-0 sm:h-32 sm:w-32" />
+              <span className="pr-4 display text-xl">{page.headline}</span>
+            </Link>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
 
 export default function TeamUniformsPage() {
   return (
     <>
       <InfoPage
+        afterHero={<SportDirectory />}
         eyebrow="Custom Team Uniforms · Ocala, FL"
         h1="Custom Team Uniforms in Ocala for Every Sport"
         intro={
           <>
             Fully custom uniforms and sublimated jerseys for baseball, softball, basketball,
             cheer, football, and more. Designed free in Ocala and shipped nationwide, with
-            jerseys starting at <strong className="text-foreground">$28</strong> and names,
-            numbers, and unlimited colors included -{" "}
-            <a href="/pricing" className="text-brand hover:underline">see the full price list</a>.
+            jerseys starting at <strong className="text-foreground">{formatDollars(jerseyPriceCents("crew"))}</strong> and names,
+            numbers, and unlimited colors included.{" "}
+            <a href="/pricing" className="text-brand hover:underline">See the full price list</a> or <a href="#sports" className="text-brand hover:underline">shop by sport</a>.
           </>
         }
         heroImages={[
@@ -74,7 +130,7 @@ export default function TeamUniformsPage() {
           { src: "/sports/generated/flag-football-sa-catalog.png", alt: "Custom black and gold flag football uniform", label: "Flag Football" },
         ]}
         heroHighlights={[
-          "Jerseys from $28",
+          `Jerseys from ${formatDollars(jerseyPriceCents("crew"))}`,
           "Free custom design before ordering",
           "Names and numbers included",
           "Three-week standard production",
@@ -85,9 +141,31 @@ export default function TeamUniformsPage() {
         offeringsBlurb="Outfit your whole roster - jerseys are our specialty, and we round out the kit."
         offerings={[
           { t: "Custom Jerseys", d: "Fully sublimated jerseys in any color, pattern, or theme - crew, two-button, full-button, and quarter-zip styles." },
-          { t: "Travel Ball Programs", d: "Home & away travel baseball and softball uniforms with bundles from $90 per player - plus free team stores for parent orders." },
+          { t: "Travel Ball Programs", d: "Baseball jerseys, pants and hats are priced separately. Send us your player count and home and away choices for a team quote." },
           { t: "Pants, Hats & Extras", d: "Matching pants, in-house embroidered hats, hoodies, and custom socks to complete the kit." },
-          { t: "Full Team Sets", d: "Home & away packages with names and numbers - one roster, one order, one look." },
+          { t: "Team Rosters", d: "Collect names, numbers and sizes for your team with one shared roster link." },
+        ]}
+        bodyTitle="From a Picture to a Team Order"
+        body={
+          <>
+            <p>
+              Already have a jersey picture from ChatGPT, a sketch or a previous season’s photo?{" "}
+              <Link href="/design" className="text-brand hover:underline">Upload it for a free design proof</Link>.
+              Include your sport, shirt style, colors, estimated quantity and the date you need the uniforms in hand.
+              Send original logos if you have them and tell us what to keep or change.
+            </p>
+            <p>
+              Compare the front, back and sleeves on the proof. Check sponsor placement, spelling and colors.
+              If you need a different look for a goalie, a coach or another division, list the quantities separately.
+              You can also <Link href="/jersey-samples" className="text-brand hover:underline">request a jersey sample</Link> to check the fabric and fit. We’ll confirm sample cost and availability first.
+            </p>
+          </>
+        }
+        faq={[
+          { q: "Can we order the same design in different team colors?", a: `Yes. Send a count for each version, including any separate coach shirts. We’ll confirm which pieces count toward each minimum. Custom jerseys start at ${minPiecesForItems(["jersey"])} pieces per design. Cheer uniforms require ${minPiecesForItems(["cheer_uniform"])} sets.` },
+          { q: "Will every jersey have the name and number in the mockup?", a: "The proof shows how names and numbers will look. The roster tells us what to print for each player. Enter each size, spelling and number, including instructions for blank backs and coaches, before you pay." },
+          { q: "Can I see a proof before paying the deposit?", a: "Yes. The design proof is free. Review it and confirm the shirt style, quantities and roster before paying. Standard team orders can start with a 50% deposit. Confirmed Rush orders require full payment." },
+          { q: "If the first game is in three weeks, will the uniforms arrive in time?", a: "Standard production takes about three weeks after final proof approval, roster submission and deposit. Shipping takes additional time. Send the in-hand date and destination before ordering so we can check Rush availability. Carrier delivery dates are estimates." },
         ]}
         exampleCategory="uniforms"
         exampleTitle="Recent Custom Uniforms"
@@ -113,60 +191,32 @@ export default function TeamUniformsPage() {
           "@context": "https://schema.org",
           "@type": "Service",
           serviceType: "Custom Team Uniforms & Jerseys",
-          provider: {
-            "@type": "LocalBusiness",
-            name: "Slugger Athletics",
-            email: "apparel@sluggerathletics.com",
-            telephone: "+1-352-414-7270",
-            address: { "@type": "PostalAddress", addressLocality: "Ocala", addressRegion: "FL", addressCountry: "US" },
-          },
+          url: "https://sluggerathletics.com/team-uniforms",
+          provider: { "@id": "https://sluggerathletics.com/#business" },
           areaServed: [
+            { "@type": "Country", name: "United States" },
             { "@type": "City", name: "Ocala, Florida" },
             ...SERVICE_AREAS.map((a) => ({ "@type": "City", name: `${a.city}, Florida` })),
           ],
-          description: "Custom sublimated team uniforms and jerseys for all sports in Ocala, FL and Central Florida.",
+          description,
         }}
       />
 
       {/* Local proof: real teams in real Slugger uniforms. */}
-      <section className="mx-auto max-w-6xl px-4 sm:px-6 pb-16">
+      <section className={css.inner}>
         <h2 className="display text-3xl sm:text-4xl text-foreground">Local Teams We Outfit</h2>
         <p className="mt-2 text-muted max-w-2xl">
           Real Central Florida teams in uniforms we designed and produced - travel ball to rec league.
         </p>
         <div className="mt-6 grid gap-4 sm:grid-cols-3">
           {LOCAL_TEAMS.map((t) => (
-            <figure key={t.name} className="bg-steel border border-line">
+            <figure key={t.name} className="overflow-hidden rounded-md">
               <div className="relative aspect-[4/3] bg-white">
                 <Image src={t.img} alt={`${t.name} custom uniforms by Slugger Athletics`} fill sizes="(max-width: 640px) 100vw, 33vw" className="object-contain" unoptimized />
               </div>
-              <figcaption className="px-4 py-2.5 display text-sm text-foreground">{t.name}</figcaption>
+              <figcaption className={css.teamName}>{t.name}</figcaption>
             </figure>
           ))}
-        </div>
-      </section>
-
-      {/* Multi-sport hub links */}
-      <section className="mx-auto max-w-6xl px-4 sm:px-6 pb-20">
-        <h2 className="display text-3xl sm:text-4xl text-foreground">Every Sport, One Shop</h2>
-        <p className="mt-2 max-w-2xl text-muted">One consistent ordering process, whether you need a single jersey style or a complete program across multiple teams.</p>
-        <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {SPORT_PAGES.map((p) => (
-            <Link key={p.slug} href={`/${p.slug}`} className="group overflow-hidden bg-steel border border-line hover:border-brand/60 transition-colors">
-              <div className="relative aspect-[4/3] bg-[#f4f1e9]">
-                <Image src={TEAM_SPORT_IMAGES[p.slug] ?? p.mockup} alt={p.h1} fill sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw" className="object-contain p-3 transition-transform duration-300 group-hover:scale-[1.03]" />
-              </div>
-              <p className="flex items-center justify-between px-3 py-2.5 display text-sm text-foreground group-hover:text-brand"><span>{p.sport}</span><span aria-hidden="true">→</span></p>
-            </Link>
-          ))}
-          <Link href="/design" className="group flex min-h-full flex-col justify-between border border-brand/50 bg-brand p-5 text-on-brand hover:bg-brand-dark transition-colors">
-            <span className="display text-[11px] tracking-wider opacity-75">DON&apos;T SEE YOUR SPORT?</span>
-            <div className="my-8">
-              <p className="display text-2xl leading-none">We&apos;ll Make It.</p>
-              <p className="mt-2 text-sm opacity-85">Tell us what your team needs and we&apos;ll build the uniform around it.</p>
-            </div>
-            <span className="display text-sm">Start a free design →</span>
-          </Link>
         </div>
       </section>
     </>

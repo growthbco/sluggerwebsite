@@ -27,7 +27,7 @@ export default function ChristmasJerseysPage() {
             <p className="mt-6 max-w-lg text-lg leading-relaxed text-muted">Custom Christmas jerseys for holiday tournaments, winter leagues, and teams with a festive side.</p>
             <p className="mt-3 max-w-lg text-muted">Ugly-sweater energy. Your team identity. Choose a starting point or bring us an original holiday idea.</p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link href={christmasDesignUrl("original")} className={button}>Start My Christmas Design →</Link>
+              <Link href={christmasDesignUrl("original")} className={button}>Start My Christmas Design</Link>
               <a href="#christmas-examples" className="inline-flex min-h-12 w-full items-center justify-center border border-brand/50 px-5 py-3 text-center display text-foreground hover:bg-brand/10 sm:w-auto">View Jersey Examples ↓</a>
             </div>
             <p className="mt-4 text-sm text-brand">Free design to start · No commitment</p>
@@ -59,7 +59,7 @@ export default function ChristmasJerseysPage() {
                   <p className="display text-xs tracking-widest text-brand">{concept === "christmas-crewneck" ? "SHORT-SLEEVE CREWNECK" : "LONG-SLEEVE OPTION · REQUEST A QUOTE"}</p>
                   <h3 className="display mt-2 text-3xl text-foreground">{design.title}</h3>
                   <p className="mt-3 flex-1 text-muted">{concept === "christmas-crewneck" ? "A festive red, green, and black look with sweater-inspired details. Make it your own with your team identity and player details." : "Bring the holiday look into a long-sleeve design. Tell us your quantity and preferred fit so we can confirm the price with your quote."}</p>
-                  <Link href={christmasDesignUrl(concept)} className={`${button} mt-5`}>Start With This Look →</Link>
+                  <Link href={christmasDesignUrl(concept)} className={`${button} mt-5`}>Start With This Look</Link>
                 </div>
               </article>
             );
@@ -67,7 +67,7 @@ export default function ChristmasJerseysPage() {
         </div>
         <article className="mt-6 grid items-center gap-6 border border-brand/30 bg-[linear-gradient(120deg,#213b2c,#211817)] p-6 sm:p-8 lg:grid-cols-[1fr_auto]">
           <div><p className="display text-sm tracking-widest text-brand">SOMETHING ORIGINAL</p><h3 className="display mt-3 text-3xl text-foreground">Your mascot. In holiday mode.</h3><p className="mt-3 max-w-2xl text-muted">Snowflakes, candy-cane stripes, festive team mascots, or your own ugly-sweater pattern. Bring us your idea and we&apos;ll create a look for your team.</p></div>
-          <Link href={christmasDesignUrl("original")} className={button}>Create Something Original →</Link>
+          <Link href={christmasDesignUrl("original")} className={button}>Create Something Original</Link>
         </article>
       </section>
 
@@ -94,8 +94,8 @@ export default function ChristmasJerseysPage() {
       <section className="border-t border-brand/30 bg-brand/10 px-4 py-14 text-center">
         <h2 className="display text-4xl text-foreground sm:text-5xl">Bring the holiday spirit. We&apos;ll bring the design.</h2>
         <p className="mt-4 text-muted">Your next team tradition starts with a free mockup.</p>
-        <Link href={christmasDesignUrl("original")} className={`${button} mt-7`}>Start My Christmas Design →</Link>
-        <p className="mt-5"><Link href="/halloween-jerseys" className="inline-flex min-h-11 items-center text-sm text-brand underline underline-offset-4">Planning a fall tournament? Explore Halloween jerseys →</Link></p>
+        <Link href={christmasDesignUrl("original")} className={`${button} mt-7`}>Start My Christmas Design</Link>
+        <p className="mt-5"><Link href="/halloween-jerseys" className="inline-flex min-h-11 items-center text-sm text-brand underline underline-offset-4">Planning a fall tournament? Explore Halloween jerseys</Link></p>
       </section>
     </div>
   );

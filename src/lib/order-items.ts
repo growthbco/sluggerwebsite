@@ -7,6 +7,14 @@ export const APPAREL_SIZES = [
   "2X-Large", "3X-Large", "4X-Large", "5X-Large",
 ];
 
+// Both cuts start at Youth XXS. Preserve existing extended long-pant options.
+export const KNICKER_SIZES = [
+  "Youth XXS", "Youth XS", "Youth Small", "Youth Medium", "Youth Large", "Youth X-Large",
+  "Small", "Medium", "Large", "X-Large", "2X-Large",
+];
+
+export const LONG_PANTS_SIZES = ["Youth XXS", "Youth XS", ...APPAREL_SIZES];
+
 // Girls' volleyball jerseys use the fitted volleyball block shown in the size
 // guide, not the relaxed all-sport jersey scale. Keep these values aligned with
 // VOLLEYBALL_GIRLS_* in size-charts.tsx so every chart size is selectable.
@@ -57,6 +65,7 @@ const DESIGN_PRODUCT_LABELS: Record<string, RegExp> = {
   jacket: /\b(jacket|warm[\s-]?up)\b/i,
   cheer_uniform: /\bcheer\b/i,
   cheer_uniform_rhinestone: /\b(cheer|rhinestone)\b/i,
+  belt: /\bbelts?\b/i,
   socks: /\bsocks?\b/i,
   fitted_hat: /\b(fitted hat|cap)\b/i,
   snapback_hat: /\b(snapback|hat|cap)\b/i,
@@ -107,7 +116,7 @@ function isBasketballSport(sport?: string | null): boolean {
 }
 
 export function sizeFieldsForItem(key: string, sport?: string | null): SizeField[] {
-  const item = ITEM_TYPES.find((t) => t.key === key);
+  const item = ITEM_TYPES.find((t) => t.key === (pantsCut(key) ?? key));
   const sizes = key === "jersey" && isVolleyballSport(sport)
     ? VOLLEYBALL_SIZES
     : isBasketballSport(sport) && (key === "jersey" || key === "shorts")
@@ -207,8 +216,8 @@ export const ITEM_TYPES: ItemType[] = [
   { key: "practice_jersey", label: "Practice Jersey", sizes: APPAREL_SIZES },
   { key: "polo", label: "Custom Polo - Dri-Fit", sizes: APPAREL_SIZES },
   { key: "polo_pin_dot", label: "Custom Polo - Pin-Dot", sizes: APPAREL_SIZES },
-  { key: "knickers", label: "Knickers", sizes: APPAREL_SIZES },
-  { key: "long_pants", label: "Long Pants", sizes: APPAREL_SIZES },
+  { key: "knickers", label: "Knickers", sizes: KNICKER_SIZES },
+  { key: "long_pants", label: "Long Pants", sizes: LONG_PANTS_SIZES },
   { key: "shorts", label: "Shorts", sizes: APPAREL_SIZES },
   { key: "hoodie", label: "Heavyweight Hoodie", sizes: APPAREL_SIZES },
   { key: "lightweight_hoodie", label: "Lightweight Hoodie", sizes: APPAREL_SIZES },
@@ -217,6 +226,7 @@ export const ITEM_TYPES: ItemType[] = [
   { key: "cheer_uniform", label: "Cheer Uniform (Set)", sizes: CHEER_SIZES, minPieces: 12, noNames: true },
   { key: "cheer_uniform_rhinestone", label: "Cheer Uniform (Rhinestone)", sizes: CHEER_SIZES, minPieces: 12, noNames: true },
   { key: "socks", label: "Socks", sizes: SOCK_SIZES },
+  { key: "belt", label: "Team belt", sizes: ["One Size"], noNames: true },
   { key: "fitted_hat", label: "Fitted Hat", sizes: FITTED_HAT_SIZES, inHouse: true },
   { key: "snapback_hat", label: "Snapback Hat", sizes: SNAPBACK_HAT_SIZES, inHouse: true },
   // Cap America i8540: water-resistant, moisture-wicking performance cap, OSFM.
@@ -296,6 +306,11 @@ export function notDesignerMade(key: string): boolean {
   return Boolean(t?.inHouse || t?.outsourced);
 }
 
+/** Manual orders collect these as totals, including factory-made accessories. */
+export function usesTeamTotals(key: string): boolean {
+  return key === "socks" || key === "belt" || notDesignerMade(key);
+}
+
 /** Map design-request product labels ("Hoodie", "Jersey / Shirt", free-typed
  *  "Other" text...) onto team-order item keys, so the order form pre-selects
  *  what was actually designed instead of defaulting to a jersey. Labels with
@@ -313,12 +328,14 @@ export function itemKeysFromDesignProducts(productTypes?: string[] | null): stri
     else if (/polo/.test(p)) push("polo");
     else if (DESIGN_PRODUCT_LABELS.practice_jersey.test(p)) push("practice_jersey");
     else if (/jersey|shirt/.test(p)) push("jersey");
+    else if (p === "quarter-zip pullover") push("pullover");
     else if (/jacket|warm[\s-]?up/.test(p)) push("jacket");
     else if (/hoodie|sweat/.test(p)) push("hoodie");
     else if (/knicker/.test(p)) push("knickers");
     else if (/pant/.test(p)) push("long_pants");
     else if (/short/.test(p)) push("shorts");
     else if (/sock/.test(p)) push("socks");
+    else if (/^team belts?$/.test(p)) push("belt");
     else if (/performance|water[\s-]?resistant|moisture[\s-]?wick/.test(p)) push("performance_hat");
     else if (/fitted/.test(p)) push("fitted_hat");
     else if (/snap|trucker|hat|cap/.test(p)) push("snapback_hat");
@@ -396,6 +413,9 @@ export function fixedJerseyMaterialFor(
   style?: string | null,
   ...sportHints: (string | null | undefined)[]
 ): string | undefined {
+  const cut = (style ?? "").trim().toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
+  if (["crew", "crew neck", "crewneck", "standard crew neck", "v neck", "vneck"].includes(cut)) return undefined;
+  if (/^(?:two button|2 button|quarter zip)(?: jersey)?$/.test(cut)) return SPEEDO_BASEBALL_MATERIAL_KEY;
   if (isBowling(style, ...sportHints)) return "microfiber";
   if (usesSpeedoBaseballMaterial(style, ...sportHints)) return SPEEDO_BASEBALL_MATERIAL_KEY;
   return (style ?? "").toLowerCase().includes("zip") ? SPEEDO_BASEBALL_MATERIAL_KEY : undefined;
@@ -423,8 +443,7 @@ export function resolveJerseyMaterial(
   return jerseyMaterialsFor(style, ...sportHints).some((option) => option.key === material) ? material ?? undefined : undefined;
 }
 
-/** Fabric for an order, aware that bowling shirts are microfiber regardless of
- *  style. Falls back to the style-based default for every other sport. */
+/** Use the fixed fabric when applicable, otherwise the cut's default. */
 export function fabricFor(style?: string | null, ...sportHints: (string | null | undefined)[]): string {
   return fixedJerseyMaterialFor(style, ...sportHints) ?? fabricForStyle(style);
 }
@@ -452,6 +471,23 @@ const ADULT_APPAREL_SIZES = new Set(["Small", "Medium", "Large", "X-Large", "2X-
 export function formatSize(size?: string | null): string {
   const s = (size ?? "").trim();
   return ADULT_APPAREL_SIZES.has(s) ? `Adult ${s}` : s;
+}
+
+// Only the label changes. Order, price and factory records keep their original size keys.
+export function pantsCut(key: string) {
+  return key === "knickers" ? "knickers"
+    : key === "long_pants" || key === "baseball_pants" ? "long_pants" : null;
+}
+
+const PANTS_YOUTH_FIT = new Map([
+  ["Youth XXS", "3T–4T"], ["Youth XS", "4–5"], ["Youth Small", "6–8"],
+  ["Youth Medium", "10–12"], ["Youth Large", "14–16"], ["Youth X-Large", "18–20"],
+]);
+
+export function formatOrderSize(key: string, size: string): string {
+  if (!pantsCut(key)) return formatSize(size);
+  const fit = PANTS_YOUTH_FIT.get(size);
+  return fit ? size + " (" + fit + ")" : formatSize(size);
 }
 
 export function sizeBreakdown(

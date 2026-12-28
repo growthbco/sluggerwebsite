@@ -1,3 +1,4 @@
+import { ShopIntro } from "@/components/shop-intro";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -82,9 +83,9 @@ export default function SquadLockerAlternativePage() {
     <div>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
 
-      <section className="mx-auto max-w-4xl px-4 sm:px-6 py-16 text-center">
-        <span className="display text-brand text-sm">The Custom Team Store Alternative</span>
-        <h1 className="display text-4xl sm:text-6xl text-foreground mt-2">A SquadLocker Alternative Built for Fully Custom Teams</h1>
+      <ShopIntro photo={{ src: "/media/455266330_495425179888463_205453640665906678_n.jpg", alt: "Youth baseball team lined up in matching dark jerseys and red socks", position: "50% 12%" }}>
+        <span className="shop-label">The Custom Team Store Alternative</span>
+        <h1>A SquadLocker Alternative Built for <em>Fully Custom Teams</em></h1>
         <p className="mt-5 text-lg text-muted max-w-2xl mx-auto">
           Comparing SquadLocker for your team store? Slugger Athletics gives you a branded online store your
           players order from directly - but with <strong className="text-foreground">fully custom, sublimated designs</strong>,
@@ -98,10 +99,10 @@ export default function SquadLockerAlternativePage() {
             How team stores work
           </Link>
         </div>
-      </section>
+      </ShopIntro>
 
       {/* Comparison */}
-      <section className="bg-steel border-y border-line">
+      <section className="shop-paper border-y border-line">
         <div className="mx-auto max-w-5xl px-4 sm:px-6 py-16">
           <h2 className="display text-3xl sm:text-4xl text-foreground text-center">Slugger vs. a catalog team store platform</h2>
           <p className="mt-3 text-muted text-center max-w-2xl mx-auto">

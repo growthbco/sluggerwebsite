@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import css from "./shopping.module.css";
 import { useCart } from "@/lib/cart";
 
 type Props = {
@@ -23,7 +25,7 @@ export function ProductPurchase({
   inStock,
   customFields = [],
 }: Props) {
-  const { add } = useCart();
+  const { add, count } = useCart();
   const [size, setSize] = useState<string>(sizes[0] ?? "");
   const [custom, setCustom] = useState<Record<string, string>>({});
   const [qty, setQty] = useState(1);
@@ -49,19 +51,24 @@ export function ProductPurchase({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {needsSize && (
-        <div>
-          <label className="display text-sm text-foreground">Size</label>
-          <div className="mt-2 flex flex-wrap gap-2">
+        <div role="group" aria-label="Size">
+          <div className="flex justify-between items-center text-sm font-semibold">
+            <span>Size</span>
+            <Link className={css.textLink} href="/size-guide">Size guide</Link>
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-2">
             {sizes.map((s) => (
               <button
+                type="button"
                 key={s}
+                aria-pressed={size === s}
                 onClick={() => setSize(s)}
-                className={`min-w-12 px-3 py-2 text-sm border transition-colors ${
+                className={`min-w-12 min-h-11 px-3 rounded text-sm font-semibold border transition-colors ${
                   size === s
                     ? "bg-brand text-on-brand border-brand"
-                    : "bg-steel border-line text-foreground/80 hover:border-brand/50"
+                    : "bg-steel border-line text-foreground hover:border-brand"
                 }`}
               >
                 {s}
@@ -71,38 +78,41 @@ export function ProductPurchase({
         </div>
       )}
 
-      {customFields.map((f) => (
-        <div key={f.label}>
-          <label className="display text-sm text-foreground">{f.label}</label>
-          <input
-            type="text"
-            maxLength={f.maxLength}
-            value={custom[f.label] ?? ""}
-            onChange={(e) => setCustom((c) => ({ ...c, [f.label]: e.target.value }))}
-            placeholder={`Enter ${f.label.toLowerCase()}`}
-            className="mt-2 w-full bg-steel border border-line px-3 py-2.5 text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none"
-          />
+      {customFields.length > 0 && (
+        <div className={customFields.length === 2 ? "grid gap-3 grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]" : "space-y-3"}>
+          {customFields.map((f) => (
+            <label key={f.label} className="block text-sm font-semibold min-w-0">
+              {f.label}
+              <input
+                type="text"
+                maxLength={f.maxLength}
+                value={custom[f.label] ?? ""}
+                onChange={(e) => setCustom((c) => ({ ...c, [f.label]: e.target.value }))}
+                placeholder={`Enter ${f.label.toLowerCase()}`}
+                className="mt-2 w-full rounded bg-steel border border-line px-3 py-2.5 text-base font-normal text-foreground placeholder:text-muted/75 focus:border-brand"
+              />
+            </label>
+          ))}
         </div>
-      ))}
-
-      <div className="flex items-center gap-4">
-        <div className="flex items-center border border-line">
-          <button onClick={() => setQty((q) => Math.max(1, q - 1))} className="px-3 py-2 text-foreground hover:bg-foreground/5">−</button>
-          <span className="w-10 text-center text-foreground">{qty}</span>
-          <button onClick={() => setQty((q) => q + 1)} className="px-3 py-2 text-foreground hover:bg-foreground/5">+</button>
+      )}
+      <div className="flex items-center gap-3">
+        <div className={css.stepper} role="group" aria-label="Quantity">
+          <button type="button" aria-label="Decrease quantity" onClick={() => setQty((q) => Math.max(1, q - 1))}>−</button>
+          <span aria-live="polite">{qty}</span>
+          <button type="button" aria-label="Increase quantity" onClick={() => setQty((q) => q + 1)}>+</button>
         </div>
         <button
+          type="button"
           onClick={handleAdd}
           disabled={!canAdd}
-          className="flex-1 clip-slant bg-brand hover:bg-brand-dark text-on-brand display text-lg px-8 py-3.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          className={`${css.gold} flex-1 disabled:opacity-50 disabled:cursor-not-allowed`}
+          aria-live="polite"
         >
-          {!inStock ? "Sold Out" : added ? "Added ✓" : "Add to Cart"}
+          {!inStock ? "Sold out" : added ? "Added ✓" : "Add to cart"}
         </button>
       </div>
-
-      {needsSize && !size && (
-        <p className="text-xs text-muted">Select a size to continue.</p>
-      )}
+      {count > 0 && <Link className={`${css.textLink} inline-block text-sm`} href="/cart">View cart ({count})</Link>}
+      {needsSize && !size && <p className="text-xs text-muted">Select a size to continue.</p>}
     </div>
   );
 }

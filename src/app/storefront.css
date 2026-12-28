@@ -1,0 +1,153 @@
+/* Public pages share the homepage's type, spacing and surfaces. Staff tools
+   have no storefront wrapper. Private pages keep their own site navigation. */
+.storefront {
+  --ink: #10110f;
+  --background: var(--ink);
+  --steel: #1b1c19;
+  --steel-2: #252623;
+  --foreground: #f8f7f2;
+  --muted: #c6c6be;
+  --brand-gold: #f2bc4d;
+  --brand-gold-dark: #ffce68;
+  --on-brand: #10110f;
+  --line: #ffffff25;
+  --shop-width: min(90.8%, 1320px);
+  --shop-space: clamp(32px, 4.4vw, 66px);
+  --shop-display: var(--home-display), Impact, sans-serif;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--foreground);
+  background: var(--ink);
+}
+
+.storefront > main { min-width: 0; }
+.storefront :where(button:not(:disabled), summary, select:not(:disabled)) { cursor: pointer }
+.storefront :where(button:disabled) {cursor: not-allowed}
+.storefront :where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 3px solid #368be9;
+  outline-offset: 3px;
+}
+.storefront :where(a[href^="mailto:"], a[href^="https://"]) {overflow-wrap: anywhere}
+.storefront :where(main [id]) {scroll-margin-top: 88px}
+.storefront :where(main [class~="border"]:not(table, tr, td, th, .rounded-full, [class*="rounded-"])) {
+  border-radius: 7px;
+}
+.storefront :where(input:not([type="radio"],[type="checkbox"],[type="range"],[type="color"],[type="file"]), textarea, select) {
+  border-radius: 5px;
+  accent-color: #f2bc4d;
+}
+.storefront :where(input,textarea,select).border-line {border-color: color-mix(in srgb,var(--foreground) 28%,transparent)}
+.storefront :where(input,select,textarea):focus {border-color: var(--brand-gold)}
+.storefront :where(input[type="radio"],input[type="checkbox"]) {accent-color: #f2bc4d}
+.storefront :where(.bg-ink,.bg-steel) option {color: var(--foreground);background:var(--ink)}
+.storefront :where(footer) {background:#10110f}
+.storefront :where(.clip-slant, .clip-slant-both) {border-radius:5px}
+
+/* Headings use Anton. Buttons, labels and small print stay readable in Geist. */
+.storefront .display {
+  font-family: var(--font-geist-sans), Arial, sans-serif;
+  font-weight: 650;
+  letter-spacing: -.012em;
+  text-transform: none;
+  line-height: 1.32;
+}
+.storefront :is(h1,h2,h3,h4).display {
+  font-family: var(--shop-display);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: -.012em;
+  line-height: 1.11;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.storefront :is(h1,h2,h3).display:not(.text-sm,.text-xs) {
+  transform: skewX(-5deg);
+  transform-origin: 0 100%;
+}
+.storefront[data-view="public"] h1.display:is(.text-4xl,.text-5xl) {
+  font-size:clamp(2.4rem,5.3vw,4.8rem);
+  line-height:1.06;
+}
+.storefront :is(h2,h3).display.text-3xl {font-size:clamp(1.8rem,3.2vw,2.95rem)}
+.storefront :is(h2,h3).display.text-lg {font-size:clamp(1.24rem,1.65vw,1.55rem)}
+.storefront :is(h2,h3).display.text-sm {
+  font: 700 .8rem/1.4 var(--font-geist-sans),Arial,sans-serif;
+  letter-spacing:.07em;
+}
+.storefront :where(a,button).display:is(.bg-brand,.clip-slant,.border) {
+  border-radius:5px;
+  letter-spacing:-.015em;
+  text-align:center;
+  font-weight:680;
+  text-transform:none;
+  white-space:normal;
+}
+.storefront :where(a,button).display.clip-slant {min-height:46px;align-content:center}
+.storefront :where(a,button).display.clip-slant.text-lg {font-size:1rem;padding:14px 22px}
+.storefront a.display.clip-slant.border {border-color:color-mix(in srgb,var(--foreground) 40%,transparent)}
+.storefront a.display.clip-slant.border:hover {border-color:currentColor}
+.storefront :is(span,p).display.text-brand:has(+ h1), .storefront .shop-label {
+  font: 700 clamp(.72rem,1vw,.91rem)/1.4 var(--font-geist-sans),Arial,sans-serif;
+  letter-spacing:.095em;
+  text-transform:uppercase;
+  display:flex;
+  gap:10px;
+  align-items:center;
+  margin-bottom:14px;
+  color:var(--brand-gold);
+}
+.storefront :is(span,p).display.text-brand:has(+ h1)::before, .storefront .shop-label::before {
+  content:"";width:19px;height:13px;flex:none;transform:skewX(-21deg);
+  background:repeating-linear-gradient(90deg,currentColor 0 4px,transparent 4px 7px);margin-left:2px;
+}
+.storefront .text-center > :where(.display.text-brand:has(+ h1),.shop-label) {justify-content:center}
+.storefront :where(.mx-auto.max-w-7xl.px-4) {width:var(--shop-width);max-width:none;padding-inline:0}
+.storefront .shop-width {width:var(--shop-width);margin-inline:auto}
+.storefront .shop-paper {
+  --background:#f8f7f2; --ink:#fff; --steel:#eeede6; --steel-2:#e5e3d8;
+  --foreground:#10110f; --muted:#52534c; --line:#d9d8cf;
+  --brand-gold:#805508; --brand-gold-dark:#a36a05;
+  color:var(--foreground);background:var(--background);color-scheme:light;
+}
+.storefront .shop-paper :is(a,button).bg-brand {background:#f2bc4d}
+.storefront .shop-paper :is(a,button).bg-brand:hover {background:#ffce68}
+.storefront .shop-paper a.text-brand {text-decoration:underline;text-underline-offset:4px;text-decoration-color:#b39250}
+.storefront .shop-paper .border.bg-ink {background:transparent;border:none;border-radius:0;border-top:2px solid #10110f;padding:18px 0 4px}
+.storefront .shop-paper .grid:has(> .border.bg-ink) {gap:clamp(18px,2.5vw,42px)}
+.storefront .shop-paper :where(.text-muted) {line-height:1.6}
+
+@media(max-width:650px) {
+  .storefront :where(input:not([type="checkbox"],[type="radio"]),textarea,select):not([type="file"]) {font-size:1rem}
+  .storefront :where(.grid > *) {min-width:0}
+  .storefront :where(a,button).display.clip-slant.text-lg {padding:13px 16px;font-size:.93rem}
+}
+@media print {
+  .storefront {display:block;background:white;color:black}
+  .storefront > footer, .storefront > button {display:none}
+}
+
+.storefront .shop-question {border-block-start:1px solid var(--line)}
+.storefront .shop-question:last-of-type {border-block-end:1px solid var(--line)}
+.storefront .shop-question summary {
+  display:flex;align-items:center;justify-content:space-between;list-style:none;
+  gap:18px;padding:17px 0;font-weight:650;line-height:1.45;font-size:clamp(1rem,1.4vw,1.17rem);
+}
+.shop-question summary::-webkit-details-marker {display:none}
+.shop-question summary::after {content:"+";color:var(--brand-gold);font-size:1.55rem;font-weight:400;line-height:1}
+.shop-question[open] summary::after {content:"−"}
+.shop-question[open] {padding-bottom:22px}
+.shop-question p {color:var(--muted);line-height:1.65;max-width:72ch}
+.shop-question a {display:inline-block;margin-top:12px;font-weight:620;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#b39250}
+.shop-policy {line-height:1.65;overflow-wrap:anywhere}
+.shop-policy :is(section,div):has(> h2) {border-top:1px solid var(--line);padding-top:24px}
+.shop-policy :is(section,div) > h2.display {font-size:clamp(1.37rem,2.45vw,2.1rem)}
+.shop-footer {padding-bottom:max(20px,env(safe-area-inset-bottom))}
+@media(max-width:639px){
+  .shop-footer > div > div:first-child {grid-template-columns:1fr 1fr}
+  .shop-footer > div > div:first-child > :first-child {grid-column:1/-1}
+  .shop-footer > div > div:first-child > :last-child {grid-column:1/-1}
+  .shop-footer > div > div:first-child > :last-child ul {display:grid;grid-template-columns:1fr 1fr;gap:6px 20px}
+  .shop-footer li a {min-height:38px;align-items:center}
+}

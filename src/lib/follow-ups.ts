@@ -3,6 +3,7 @@
 // proof), and we haven't exhausted the reminder cap.
 
 import { eq, ne, and, isNull, isNotNull, lt, gt, notInArray } from "drizzle-orm";
+import { teamInvoiceDestination } from "@/lib/team-invoice-destination";
 import { getDb } from "@/db";
 import { designRequests, teamOrders, designLabVisitors, smsMessages, orders } from "@/db/schema";
 import { toE164 } from "@/lib/sms";
@@ -172,7 +173,7 @@ export async function findInvoiceReminderCandidates(now = new Date()): Promise<I
   for (const o of rows) {
     if (o.archivedAt || o.invoicePaidAt || o.status==="cancelled" || o.status==="shipped") continue;
     const sent = o.invoiceRemindersSent ?? 0;
-    if (sent >= MAX_INVOICE_REMINDERS) continue;
+    if (sent < 0 || sent >= MAX_INVOICE_REMINDERS) continue;
 
     // Which invoice is outstanding?
     let stage: "deposit" | "full" | "balance" | null = null;
@@ -190,7 +191,7 @@ export async function findInvoiceReminderCandidates(now = new Date()): Promise<I
     const deposit = o.depositCents ?? Math.round(total / 2);
     const dueGoods = stage === "full" ? total : stage === "deposit" ? deposit : total - deposit;
     if (dueGoods <= 0) continue;
-    const dueCents = dueGoods + (o.taxExempt ? 0 : Math.round(dueGoods * 0.07)) + (stage==="balance" ? o.shippingChargedCents ?? 0 : 0);
+    const dueCents = dueGoods + (o.taxExempt || teamInvoiceDestination(o).location === "outside" ? 0 : Math.round(dueGoods * 0.07)) + (stage==="balance" ? o.shippingChargedCents ?? 0 : 0);
 
     const since = o.lastInvoiceReminderAt ?? o.updatedAt;
     const waitDays = sent === 0 ? INVOICE_FIRST_AFTER_DAYS : INVOICE_NEXT_AFTER_DAYS;

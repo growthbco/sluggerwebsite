@@ -1,21 +1,22 @@
 import { NextResponse } from "next/server";
+import { POST as createRequest } from "@/app/api/design-request/create/route";
 import { put } from "@vercel/blob";
 import { isAdmin } from "@/lib/admin-auth";
 import { waitUntil } from "@vercel/functions";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
+import { watermarkImage } from "@/lib/jersey-image";
+import { proofNumber, validProofColors } from "@/lib/slugger-proof";
 import { getDb, dbEnabled } from "@/db";
 import { designRequests } from "@/db/schema";
 import { decryptCleanUrl } from "@/lib/design-lab";
 import { extractAsset, SHEET_LABELS, SHEET_PROMPTS } from "@/lib/design-lab-assets";
 import { PRODUCTS, type ProductType } from "@/lib/product-mockups";
-import { conceptDecision, AI_CONCEPT_PREP } from "@/lib/ai-concept-handoff";
+import { conceptDecision, AI_CONCEPT_PREP, AI_UNBRANDED_PREP, type ConceptApproval } from "@/lib/ai-concept-handoff";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
 const TEST_KEY = process.env.DESIGN_LAB_KEY || "slugger26";
-
-const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://sluggerathletics.com";
 
 function designProductLabel(product: ProductType, style?: string): string {
   const s = (style ?? "").toLowerCase();
@@ -37,7 +38,7 @@ function designProductLabel(product: ProductType, style?: string): string {
 // real assets into a normal design request, so the designer gets everything
 // through the existing pipeline (Discord thread, emails, fee logic).
 export async function POST(req: Request) {
-  let body: {
+  let body: ConceptApproval & {
     key?: string;
     contactName?: string;
     contactEmail?: string;
@@ -48,6 +49,9 @@ export async function POST(req: Request) {
     sport?: string;
     style?: string;
     colorHexes?: string[];
+    option?: number;
+    revision?: number;
+    proofSport?: string;
     backNumber?: string;
     idea?: string;
     estimatedPieces?: string;
@@ -56,9 +60,6 @@ export async function POST(req: Request) {
     cleanToken?: string; // encrypted URL of the clean master saved at generation time
     logo?: string;
     reference?: string;
-    decision?: string;
-    consentVersion?: string;
-    changeNotes?: string;
   } = {};
   try { body = await req.json(); } catch {}
 
@@ -70,7 +71,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Name, email, and team name are required." }, { status: 400 });
   }
   let choice: ReturnType<typeof conceptDecision>;
-  try { choice = conceptDecision(body); } catch (error) {
+  try { choice = conceptDecision(body, body.product === "jersey"); } catch (error) {
     return NextResponse.json({ error: (error as Error).message }, { status: 400 });
   }
   const product: ProductType = PRODUCTS.some((p) => p.id === body.product)
@@ -116,6 +117,7 @@ export async function POST(req: Request) {
   if (!conceptUrl) return NextResponse.json({ error: "Could not save the concept image." }, { status: 500 });
   const hasRealLogo = Boolean(logoUrl);
 
+  const colorHexes = validProofColors(body.colorHexes);
   const specLine = [
     `TEAM: ${body.teamName.trim()}`,
     body.sport?.trim() ? `SPORT: ${body.sport.trim()}` : "",
@@ -125,7 +127,7 @@ export async function POST(req: Request) {
   const vision = [
     specLine,
     "AI DESIGN LAB CONCEPT - the customer designed this in our AI lab and wants THIS design produced.",
-    choice.approved ? AI_CONCEPT_PREP : "NOT APPROVED — prepare a proof for customer review before proceeding.",
+    choice.approved ? (choice.whiteLabel ? AI_UNBRANDED_PREP : AI_CONCEPT_PREP) : "NOT APPROVED — prepare a proof for customer review before proceeding.",
     "The FIRST inspiration image is the chosen appearance reference (front and back views). Preserve it faithfully.",
     choice.changes ? `CUSTOMER REQUESTED CHANGES: ${choice.changes}` : "",
     logoUrl ? "Their actual team logo file is attached as a separate image - use the real file, not the AI's rendering of it." : "",
@@ -135,7 +137,10 @@ export async function POST(req: Request) {
     body.idea?.trim() ? `Customer's own description: ${body.idea.trim().slice(0, 600)}` : "",
   ].filter(Boolean).join("\n");
 
-  const res = await fetch(`${SITE}/api/design-request/create`, {
+  // Keep the user's request context (including first-touch cookies) and run
+  // intake on this same deployment. No cross-deployment POST can lose an
+  // accepted fee or write a preview submission to the production site.
+  const res = await createRequest(new Request(new URL("/api/design-request/create", req.url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -150,19 +155,52 @@ export async function POST(req: Request) {
       smsConsent: body.smsConsent === true || Boolean((body.contactPhone ?? "").trim()),
       vision,
       notes: (body.notes ?? "").trim().slice(0, 500) || undefined,
-      colorHexes: (body.colorHexes ?? []).slice(0, 6),
+      colorHexes,
       productTypes: [designProductLabel(product, body.style)],
       jerseyStyle: (body.style ?? "").trim().slice(0, 30) || undefined,
       inspirationImages: [conceptUrl, logoUrl, referenceUrl].filter(Boolean),
-      aiConcept: { cleanToken: body.cleanToken, decision: body.decision, consentVersion: body.consentVersion, changeNotes: body.changeNotes },
+      aiConcept: {
+        cleanToken: body.cleanToken, decision: body.decision, consentVersion: body.consentVersion,
+        changeNotes: body.changeNotes, whiteLabel: choice.whiteLabel, brandingConsentVersion: body.brandingConsentVersion,
+      },
       estimatedPieces: (body.estimatedPieces ?? "").trim().slice(0, 20) || undefined,
     }),
-  });
+  }));
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.ok) {
-    return NextResponse.json({ error: data?.error ?? "Could not create the design request." }, { status: 502 });
+    return NextResponse.json({ error: data?.error ?? "Could not create the design request." }, { status: res.status === 400 ? 400 : 502 });
   }
   const reference: string = data.reference;
+  // A submitted concept should open directly in Studio, even before staff
+  // generate anything. Do not feed the sheet or its lettering into AI edits,
+  // print extraction or the customer's verified appearance approval.
+  if (dbEnabled() && reference) {
+    try {
+      let preview = uploadedConceptUrl;
+      if (cleanConcept) {
+        const stamped = await watermarkImage(cleanConcept.data);
+        if (stamped !== cleanConcept.data) preview = await upload("preview.png", "data:image/png;base64," + stamped);
+      }
+      if (!preview) throw new Error("Watermarked preview unavailable");
+      const teamName = body.teamName.trim().slice(0, 80);
+      const sport = body.sport?.trim().slice(0, 40);
+      const style = body.style?.trim().slice(0, 60);
+      const proofSport = typeof body.proofSport === "string" ? body.proofSport.trim().slice(0, 60) : sport;
+      await getDb().update(designRequests).set({
+        aiDesignState: {
+          teamName, sport, style, primaryColor: colorHexes[0], secondaryColor: colorHexes[1],
+          versions: [{
+            fromMaker: true, url: preview, cleanUrl: cleanUrl ?? undefined, product, sport, proofSport, style, colorHexes,
+            option: proofNumber(body.option), revision: proofNumber(body.revision),
+            note: "Customer concept", at: new Date().toISOString(),
+          }],
+        },
+      }).where(and(eq(designRequests.reference, reference), isNull(designRequests.aiDesignState)));
+    } catch (e) {
+      // Intake already succeeded. Never prompt a customer to submit twice.
+      console.error("Could not seed the submitted concept in Studio", reference, e);
+    }
+  }
   waitUntil((async () => {
     try {
       const jobs: [keyof typeof SHEET_PROMPTS, string][] = [
@@ -173,7 +211,9 @@ export async function POST(req: Request) {
         jobs.push(["emblem.png", SHEET_PROMPTS["emblem.png"]]);
       }
       const results = await Promise.all(jobs.map(async ([name, prompt]) => {
-        const b64 = await extractAsset(conceptB64, prompt);
+        const b64 = await extractAsset(conceptB64, choice.whiteLabel
+          ? prompt + " Exclude all Slugger Athletics marks, including the SA logo, neck label and size tag. Preserve the team artwork."
+          : prompt);
         return b64 ? await upload(name, `data:image/png;base64,${b64}`) : null;
       }));
       const found = results.map((url, i) => ({ url, label: SHEET_LABELS[jobs[i][0]] })).filter((r): r is { url: string; label: string } => Boolean(r.url));
@@ -193,7 +233,11 @@ export async function POST(req: Request) {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 username: "Slugger AI Design Lab",
-                content: `📦 **Production asset sheets - ${body.teamName?.trim()}${body.sport ? ` (${body.sport}${body.style ? `, ${body.style}` : ""})` : ""} - ${reference}**\n` + (choice.approved ? "Appearance approved — apply official SA logo/jock tags and prepare print files. These extracted assets still need QA; this is NOT print authorization.\n" : "Not approved — customer proof review is still required.\n") + found.map((f) => `${f.label}: ${f.url}`).join("\n"),
+                content: `📦 **Production asset sheets - ${body.teamName?.trim()}${body.sport ? ` (${body.sport}${body.style ? `, ${body.style}` : ""})` : ""} - ${reference}**\n`
+                  + (choice.approved
+                    ? (choice.whiteLabel ? AI_UNBRANDED_PREP : AI_CONCEPT_PREP) + "\n"
+                    : "Not approved — customer proof review is still required.\n")
+                  + found.map((f) => `${f.label}: ${f.url}`).join("\n"),
                 embeds: found.slice(0, 4).map((f) => ({ image: { url: f.url } })),
               }),
             }).catch((e) => console.error("asset thread post failed:", e));

@@ -44,7 +44,7 @@ export function TeamStoreTeaser({
             href={`/design/manage/${manageToken}/store`}
             className="text-xs display text-brand border border-brand/40 px-3 py-2 hover:bg-brand/10"
           >
-            Store settings →
+            Store settings
           </Link>
         </div>
       </section>
@@ -63,7 +63,7 @@ export function TeamStoreTeaser({
         href={`/design/manage/${manageToken}/store`}
         className="mt-3 inline-block clip-slant bg-brand text-on-brand display text-sm px-5 py-2.5 hover:bg-brand-dark"
       >
-        Yes, set one up →
+        Yes, set one up
       </Link>
     </section>
   );

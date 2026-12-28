@@ -1,0 +1,77 @@
+.today-page {max-width:1480px;margin:auto;padding:28px clamp(18px,2.6vw,44px);display:grid;gap:22px;grid-template-columns:minmax(0,1fr)}
+.today-page :is(button,summary) {cursor:pointer}
+.today-heading,.today-panel>header,.today-actions,.today-page>footer {display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.today-heading p,.today-page>footer {color:var(--muted);font-size:13px;margin-top:3px}
+.today-actions a,.today-task form button {padding:10px 15px;border-radius:8px;border:1px solid var(--line);font-weight:600;font-size:13px;background:var(--steel)}
+.today-actions a:last-child {background:var(--brand-gold);color:var(--on-brand);border-color:transparent}
+.today-actions a:hover,.today-task form button:hover {border-color:var(--accent)}
+.today-metrics,.today-panel {background:var(--steel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--panel-shadow);min-width:0}
+.today-metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:hidden}
+.today-metrics a {display:grid;gap:5px;padding:19px clamp(14px,1.7vw,28px);min-width:0}
+.today-metrics a+a {border-left:1px solid var(--line)}
+.today-metrics a:hover,.today-stage:hover,.today-task a:hover,.today-shortcuts a:hover {background:var(--ink)}
+.today-metrics span,.today-task a>span:last-child,.today-panel>header a,.today-shortcuts a {display:flex;align-items:center;gap:7px}
+.today-metrics span {font-size:13px;color:var(--muted);font-weight:520}
+.today-metrics strong {font-size:clamp(22px,2.2vw,33px);letter-spacing:-.045em;font-weight:620;line-height:1.3;overflow-wrap:anywhere}
+.today-page small {color:var(--muted);display:block;font-size:12px;line-height:1.5}
+.today-columns {display:grid;grid-template-columns:minmax(0,1.9fr) minmax(300px,1fr);align-items:start;gap:20px}
+.today-columns aside {display:grid;gap:18px;min-width:0}
+.today-panel>header {padding:18px 21px 14px}
+.today-panel h2 {font-size:17px;font-weight:630;letter-spacing:-.035em}
+.today-panel h2 span {font-size:14px;font-weight:500;color:var(--muted);margin-left:5px}
+.today-panel>header a,.today-task a>span:last-child {color:var(--accent);font-size:12px;font-weight:600;white-space:nowrap}
+.today-panel>header a:hover,.today-page>footer a:hover {text-decoration:underline}
+.today-tasks {container:tasks / inline-size;overflow:hidden}
+.today-tasks label {display:flex;align-items:center;gap:6px;color:var(--muted);padding:7px 10px;border:1px solid var(--line);border-radius:8px}
+.today-tasks label input {width:145px;min-width:0;font-size:13px;color:var(--foreground);outline-offset:2px}
+.today-tabs {display:flex;gap:20px;overflow:auto;padding:0 21px;color:var(--muted);border-bottom:1px solid var(--line)}
+.today-tabs button {flex:none;min-height:44px;border-bottom:2px solid transparent;font-size:13px;font-weight:530}
+.today-tabs button[aria-pressed=true] {color:var(--foreground);border-color:var(--brand-gold)}
+.today-tabs span {font-size:12px;color:var(--muted);margin-left:3px}
+.today-task {display:flex;align-items:center}
+.today-task+.today-task {border-top:1px solid var(--line)}
+.today-task a {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:14px;flex:1;min-width:0;padding:18px 21px;overflow-wrap:anywhere}
+.today-task b {font-weight:600;letter-spacing:-.012em}
+.today-task small {margin-top:4px}
+.today-symbol {display:grid;place-items:center;background:var(--steel-2);color:var(--muted);width:36px;height:36px;border-radius:50%}
+.today-task[data-kind=failure] .today-symbol {color:var(--negative);background:color-mix(in srgb,var(--negative) 10%,transparent)}
+.today-task[data-kind=deadline] .today-symbol {color:var(--warn);background:var(--crm-cream)}
+.today-task form {margin-right:12px}
+.today-task form button {padding:8px 10px;min-height:44px}
+.today-stage {padding:10px 21px;display:grid;grid-template-columns:minmax(130px,1.5fr) minmax(40px,1fr) auto;gap:14px;align-items:center;font-size:13px}
+.today-stage b {font-weight:600;min-width:20px;text-align:right}
+.today-stage:last-child {margin-bottom:10px}
+.today-track,.today-track i {display:block;border-radius:4px;background:var(--steel-2);height:6px}
+.today-track i {background:var(--brand-gold-dark)}
+.today-chart {display:flex;gap:6%;padding:10px 22px 18px}
+.today-chart>div {flex:1;min-width:0;position:relative;text-align:center;font-size:12px;color:var(--muted)}
+.today-chart span {display:flex;align-items:end;height:95px;margin-bottom:8px}
+.today-chart i {width:100%;background:color-mix(in srgb,var(--foreground) 19%,var(--steel));border-radius:5px 5px 0 0}
+.today-chart [data-current=true] i,.today-chart div:is(:hover,:focus) i {background:var(--brand-gold)}
+.today-chart small {position:absolute;bottom:100%;left:50%;transform:translateX(-50%);opacity:0;pointer-events:none;border-radius:6px;padding:4px 8px;color:var(--steel);background:var(--foreground)}
+.today-chart div:is(:hover,:focus) small {opacity:1}
+.today-chart div:first-child small {left:0;transform:none}
+.today-chart div:last-child small {left:auto;right:0;transform:none}
+.today-shortcuts summary {padding:15px 21px;font-weight:600}
+.today-shortcuts>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr))}
+.today-shortcuts a {padding:12px 21px;gap:14px}
+@container tasks (max-width:540px) {
+  .today-task a {grid-template-columns:auto minmax(0,1fr);gap:5px 11px;padding:14px}
+  .today-task a>span:last-child {grid-column:2}
+  .today-symbol {align-self:start;width:30px;height:30px}
+  .today-tasks label {width:100%}
+  .today-tasks label input {flex:1;font-size:16px}
+}
+@media(max-width:880px) {
+  .today-columns {grid-template-columns:minmax(0,1fr)}
+  .today-columns aside {grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr))}
+}
+@media(max-width:740px) {
+  .today-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .today-metrics a:nth-child(odd) {border-left:0}
+  .today-metrics a:nth-child(n+3) {border-top:1px solid var(--line)}
+  .today-metrics a {padding:14px 12px}
+  .today-metrics svg {display:none}
+  .today-page {padding:18px 12px;gap:14px}
+  .today-actions a {padding:11px 13px}
+}

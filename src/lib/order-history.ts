@@ -20,13 +20,14 @@ type Stage = "deposit" | "balance" | "full";
 export async function recordInvoiceEmail(
   order: Pick<Order, "id" | "reference" | "contactEmail">, stage: Stage, emailed: boolean,
   db?: Pick<Db, "insert">,
+  amounts?: { tax: number; credit: number; fullTax: number; fullCredit: number },
 ) {
   try {
     await (db ?? getDb()).insert(crmActivity).values({
       email: order.contactEmail.trim().toLowerCase(),
       actor: "Invoicing",
       action: emailed ? "Invoice email accepted" : "Invoice email unconfirmed",
-      detail: { teamOrderId: order.id, order: order.reference, stage, note: stage },
+      detail: { teamOrderId: order.id, order: order.reference, stage, note: stage, amounts },
     });
   } catch {
     console.error("Could not save invoice email outcome", order.reference);
@@ -189,7 +190,9 @@ export async function loadOrderHistory(db: Pick<Db, "select">, input: HistoryInp
     }
   }
   if (!hasInvoiceEmail && (order.invoiceUrl || order.fullInvoiceUrl || order.balanceInvoiceUrl)) {
-    notes.push(`${stageNames[latestStage]} invoice link saved. Email send unconfirmed.`);
+    notes.push(order.balanceInvoiceUrl && order.invoiceRemindersSent < 0
+      ? "Balance link ready in the portal. No invoice email requested."
+      : `${stageNames[latestStage]} invoice link saved. Email send unconfirmed.`);
   }
   if (!rows.some(r => r.action === "Reminder sent" && (r.detail as { order?: string } | null)?.order === order.reference)) {
     add(order.lastInvoiceReminderAt, "Email", "Invoice reminder recorded");

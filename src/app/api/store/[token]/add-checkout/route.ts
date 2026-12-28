@@ -50,10 +50,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   let fundraiseTotal = 0;
   const lineItems: { quantity: number; price_data: { currency: string; unit_amount: number; product_data: { name: string } } }[] = [];
   for (const item of items) {
-    const def = catalog.get(item.key);
-    if (!def) continue;
+    const def = catalog.get(item?.key);
+    if (!def) {
+      return NextResponse.json({ error: "An item is no longer available. Refresh the store and review your order." }, { status: 400 });
+    }
+    const size = item.size;
+    if (typeof size !== "string" || !size.trim() || !Array.isArray(def.sizes) || !def.sizes.includes(size)) {
+      return NextResponse.json({ error: `Refresh the store and select an available size for ${def.label}.` }, { status: 400 });
+    }
     const qty = Math.max(1, Math.min(99, Number(item.quantity) || 1));
-    const size = def.sizes.includes(item.size ?? "") ? item.size : def.sizes[0];
     const details = [size];
     const chosenDesign = def.designs?.find((dz) => dz.label === item.design)?.label ?? def.designs?.[0]?.label;
     if (chosenDesign) details.unshift(chosenDesign);

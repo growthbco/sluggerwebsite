@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -6,14 +7,15 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 function compile(file, mocks) {
   const code = ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const module = { exports: {} };
-  vm.runInNewContext(code, { module, exports: module.exports, require: (name) => {
+  const mod = { exports: {} };
+  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: (name) => {
     if (name in mocks) return mocks[name];
     throw Error('Unexpected dependency: ' + name);
   }, process: { env: {} }, console, Date, URL, Response, Request });
-  return module.exports;
+  return mod.exports;
 }
-const policy = compile('src/lib/ai-concept-handoff.ts', {});
+const branding = compile('src/lib/branding-choice.ts', { './team-order-pricing': { WHITE_LABEL_MIN_CENTS: 5000, WHITE_LABEL_PER_PIECE_CENTS: 250 } });
+const policy = compile('src/lib/ai-concept-handoff.ts', { '@/lib/branding-choice': branding });
 const garmentGuard = compile('src/lib/garment-price-guard.ts', {});
 assert.throws(() => policy.conceptDecision({ decision: 'approve', consentVersion: 'old' }), /confirm approval/);
 assert.throws(() => policy.conceptDecision({ decision: 'approve', consentVersion: policy.AI_CONCEPT_CONSENT_VERSION, changeNotes: 'Change colors' }), /instead of approving/);
@@ -21,7 +23,10 @@ assert.match(policy.AI_CONCEPT_PREP, /NOT authorization to print/);
 const events = [];
 const route = compile('src/app/api/design-request/create/route.ts', {
   'next/server': { NextResponse: { json: (body, opts) => Response.json(body, opts) } },
-  '@/db': { dbEnabled: () => true },
+  '@/db': { dbEnabled: () => true, getDb: () => ({ update: () => ({ set: () => ({ where: async () => {} }) }) }) },
+  '@/db/schema': { designRequests: { id: 'id' } },
+  'drizzle-orm': { eq: (...args) => args },
+  '@/lib/branding-choice': branding,
   '@/lib/design-requests': {
     findReturningCustomerRef: async () => null,
     formatProducts: () => 'Jersey',
@@ -45,6 +50,22 @@ async function submit(aiConcept, image = 'https://assets.example/concept.png', j
   assert.equal((await r.json()).appearanceApproved, true);
   assert.equal(events.find(([kind]) => kind === 'create')[1].approvedConceptUrl, 'https://assets.example/concept.png');
   for (const kind of ['discord', 'designer', 'customer']) assert.equal(events.find(([k]) => k === kind)[1].appearanceApproved, true);
+  const approved = { decision: 'approve', consentVersion: policy.AI_CONCEPT_CONSENT_VERSION, cleanToken: 'verified-token' };
+  for (const whiteLabel of [true, false]) {
+    const paid = await submit({ ...approved, whiteLabel, brandingConsentVersion: branding.BRANDING_CONSENT_VERSION });
+    assert.equal(paid.status, 200);
+    assert.equal((await paid.json()).whiteLabel, whiteLabel);
+    for (const kind of ['create', 'discord', 'designer', 'customer']) assert.equal(events.find(([k]) => k === kind)[1].whiteLabel, whiteLabel);
+  }
+  for (const invalid of [
+    { ...approved, whiteLabel: true }, { ...approved, brandingConsentVersion: branding.BRANDING_CONSENT_VERSION },
+    { ...approved, whiteLabel: true, brandingConsentVersion: 'old' },
+    { ...approved, whiteLabel: 'yes', brandingConsentVersion: branding.BRANDING_CONSENT_VERSION },
+    { ...approved, whiteLabel: true, brandingConsentVersion: branding.BRANDING_CONSENT_VERSION, cleanToken: 'stale' },
+  ]) {
+    assert.equal((await submit(invalid)).status, 400);
+    assert.equal(events.length, 0);
+  }
   for (const ai of [{ decision: 'approve' }, { decision: 'approve', consentVersion: policy.AI_CONCEPT_CONSENT_VERSION, cleanToken: 'forged' }, { decision: 'changes', changeNotes: '' }]) {
     r = await submit(ai); assert.equal(r.status, 400); assert.equal(events.length, 0);
   }
@@ -70,6 +91,8 @@ async function submit(aiConcept, image = 'https://assets.example/concept.png', j
     '@/lib/design-revision-limits': {},
     '@/lib/design-revision-locks': {},
     '@/lib/ai-concept-handoff': policy,
+    '@/lib/branding-choice': branding,
+    '@/lib/approved-design-options': {},
     '@/lib/garment-price-guard': garmentGuard,
     '@/lib/team-orders': { provisionTeamOrderForApprovedDesign: async (v) => { writes.push(['order', v]); return { id: 'order-id' }; } },
   });
@@ -82,9 +105,20 @@ async function submit(aiConcept, image = 'https://assets.example/concept.png', j
   assert.equal(saved.approvedDesignUrl, 'https://assets.example/concept.png');
   assert.ok(saved.approvedAt);
   assert.match(saved.messages[0].text, /ai-look-v1/);
+  assert.equal(saved.whiteLabel, false);
+  assert.ok(!saved.messages[0].text.includes(branding.BRANDING_CONSENT_VERSION));
   assert.equal(writes.find(([k]) => k === 'order')[1].rush, false);
   assert.equal(writes.find(([k]) => k === 'update')[1].approvedDesignUrl, saved.approvedDesignUrl);
   for (const forbidden of ['submittedAt', 'specConfirmedAt', 'invoicePaidAt', 'depositPaidAt', 'printFileVerifiedAt']) assert.equal(saved[forbidden], undefined);
+  for (const whiteLabel of [true, false]) {
+    writes.length = 0;
+    await lib.createDesignRequest({ ...base, whiteLabel, approvedConceptUrl: 'https://assets.example/concept.png' });
+    const row = writes.find(([k]) => k === 'insert')[1];
+    assert.equal(row.whiteLabel, whiteLabel);
+    assert.equal(writes.find(([k]) => k === 'order')[1].whiteLabel, whiteLabel);
+    assert.ok(row.messages[0].text.includes(branding.BRANDING_CONSENT_VERSION));
+    assert.ok(row.messages[0].text.includes(policy.conceptConsent(whiteLabel)));
+  }
   writes.length = 0;
   await lib.createDesignRequest({ ...base, conceptChanges: 'Change the collar' });
   assert.equal(writes[0][1].status, 'changes_requested');

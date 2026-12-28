@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { upload } from "@vercel/blob/client";
 
@@ -83,6 +84,7 @@ export function DesignManagePanel({
   restricted = false,
   view,
 }: Props) {
+  const router = useRouter();
   const showOverview = view !== "proofs";
   const showProofs = view !== "overview";
   const [activeProofs, setActiveProofs] = useState(reviewUrls);
@@ -120,6 +122,7 @@ export function DesignManagePanel({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not approve");
       setRushOk({ by: data.rushApprovedBy });
+      router.refresh();
     } catch (e) {
       setRushError((e as Error).message);
     } finally {
@@ -285,13 +288,13 @@ export function DesignManagePanel({
   }
 
   const neededStr = neededBy
-    ? new Date(neededBy).toLocaleDateString("en-US", { timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric" })
+    ? new Date(neededBy).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" })
     : null;
   return (
     <div className="space-y-8">
       {showOverview && rush && (
         <div className="border-2 border-red-500 bg-red-500/10 p-5">
-          <p className="display text-2xl sm:text-3xl text-red-400">{priorityReview ? "PRIORITY REVIEW" : "2-WEEK RUSH"}{neededStr ? ` - NEEDED BY ${neededStr.toUpperCase()}` : ""}</p>
+          <p className="display text-2xl sm:text-3xl text-red-400">{priorityReview ? "PRIORITY REVIEW" : rushOk ? "RUSH CONFIRMED" : "RUSH REQUEST"}{neededStr ? ` - NEEDED BY ${neededStr.toUpperCase()}` : ""}</p>
           <p className="mt-2 text-sm text-foreground">
             {priorityReview
               ? "This deadline is inside the two-week rush window. Quote the internal one-week priority upgrade manually and get approval before promising any date."
@@ -335,12 +338,12 @@ export function DesignManagePanel({
         <div className="mt-3 flex flex-wrap gap-2 text-xs">
           {rush && (
             <span className="inline-block clip-slant bg-brand text-on-brand display px-3 py-1">
-              RUSH {neededBy ? `· needed by ${new Date(neededBy).toLocaleDateString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric" })}` : ""}
+              {priorityReview ? "PRIORITY REVIEW" : rushOk ? "RUSH CONFIRMED" : "RUSH REQUEST"} {neededBy ? `· needed by ${new Date(neededBy).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })}` : ""}
             </span>
           )}
           {!rush && neededBy && (
             <span className="inline-block border border-line text-muted display px-3 py-1">
-              Needed by {new Date(neededBy).toLocaleDateString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric" })}
+              Needed by {new Date(neededBy).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })}
             </span>
           )}
           <span className="inline-block border border-line text-muted display px-3 py-1">

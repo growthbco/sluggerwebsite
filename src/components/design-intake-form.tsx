@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { layerNames, pieceRange, type LayerKey } from "@/lib/team-estimate";
+import { trackLead } from "@/lib/marketing-analytics";
 import { DropZone } from "@/components/drop-zone";
 import { SmsConsentNote } from "@/components/sms-consent";
 import { loadRememberedContact, saveRememberedContact } from "@/lib/remembered-contact";
@@ -14,15 +16,49 @@ import { HALLOWEEN_DESIGNS, withHalloweenContext, type HalloweenConcept } from "
 import { CHRISTMAS_DESIGNS, withChristmasContext, type ChristmasConcept } from "@/lib/christmas-designs";
 import { KICKBALL_BRIEF, withKickballContext } from "@/lib/lead-inquiries";
 
-export function DesignIntakeForm({ initialSport = "", halloweenConcept, christmasConcept, kickball = false }: { initialSport?: string; halloweenConcept?: HalloweenConcept; christmasConcept?: ChristmasConcept; kickball?: boolean }) {
+function jerseyStylesFor(sport: string) {
+  if (/\bflag[ _-]*football\b/i.test(sport)) return ["Flag Football Jersey"];
+  if (/\bhockey\b/i.test(sport)) return ["Hockey Jersey"];
+  if (/\bfootball\b/i.test(sport)) return ["Football (Regular Fit)", "Football (Over Pads)"];
+  if (/\bbowling\b/i.test(sport)) return ["Crew neck", "Bowling Shirt (Camp Collar)", "V-neck", "Two-button", "Quarter-zip"];
+  return ["Full-button", "Two-button", "Quarter-zip", "Crew neck", "V-neck", "Bowling Shirt (Camp Collar)", "Sleeveless / Tank"];
+}
+
+export function DesignIntakeForm({ initialSport = "", initialStyle = "", initialPieces, initialPlayers, initialExtras = [], initialLayer, halloweenConcept, christmasConcept, kickball = false }: {
+  initialSport?: string;
+  initialStyle?: string;
+  initialPieces?: number;
+  initialPlayers?: number;
+  initialExtras?: string[];
+  initialLayer?: LayerKey;
+  halloweenConcept?: HalloweenConcept;
+  christmasConcept?: ChristmasConcept;
+  kickball?: boolean;
+}) {
   const [teamName, setTeamName] = useState("");
   const [sport, setSport] = useState(initialSport);
   const [contactName, setContactName] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [contactPhone, setContactPhone] = useState("");
-  const [productTypes, setProductTypes] = useState<string[]>(halloweenConcept || christmasConcept || kickball ? ["Jersey / Shirt"] : []);
-  const [estimatedPieces, setEstimatedPieces] = useState("");
-  const [jerseyStyle, setJerseyStyle] = useState("");
+  const [productTypes, setProductTypes] = useState<string[]>(initialLayer ? ["Jacket"] :
+    initialStyle || halloweenConcept || christmasConcept || kickball ? ["Jersey / Shirt", ...initialExtras] : []);
+  const [layer, setLayer] = useState(initialLayer);
+  const [players, setPlayers] = useState(initialPlayers);
+  const [manualRange, setManualRange] = useState(initialPlayers ? "" : pieceRange(initialPieces ?? 0));
+  const total = players ? players * productTypes.length : 0;
+  const estimatedPieces = players ? pieceRange(total) : manualRange;
+  function setEstimatedPieces(range: string) {
+    // Manual estimates take precedence over the calculator, even within the same range.
+    setPlayers(undefined);
+    setManualRange(range);
+  }
+  const styleOptions = jerseyStylesFor(sport);
+  const [jerseyStyle, setJerseyStyle] = useState(initialStyle || (styleOptions.length === 1 ? styleOptions[0] : ""));
+  function updateSport(value: string) {
+    setSport(value);
+    const options = jerseyStylesFor(value);
+    setJerseyStyle((previous) => options.length === 1 ? options[0] : options.includes(previous) ? previous : "");
+  }
   const [otherProduct, setOtherProduct] = useState("");
   const [vision, setVision] = useState(halloweenConcept ? HALLOWEEN_DESIGNS[halloweenConcept].brief : christmasConcept ? CHRISTMAS_DESIGNS[christmasConcept].brief : kickball ? KICKBALL_BRIEF : "");
   const [colors, setColors] = useState("");
@@ -31,6 +67,7 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
   const [neededBy, setNeededBy] = useState("");
   const [images, setImages] = useState<Uploaded[]>([]);
   const [uploading, setUploading] = useState(false);
+  const sending = useRef(false);
   const [status, setStatus] = useState<"idle" | "sending" | "done" | "error">("idle");
   const [message, setMessage] = useState("");
   const [statusUrl, setStatusUrl] = useState<string | null>(null);
@@ -43,12 +80,15 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
   // retype it. Saved (locally only) after each successful submit.
   useEffect(() => {
     const saved = loadRememberedContact();
-    if (saved) {
+    if (!saved) return;
+    // Restore browser-only fields after hydration without replacing anything already typed.
+    const frame = requestAnimationFrame(() => {
       setContactName((v) => v || saved.name);
       setContactEmail((v) => v || saved.email);
       setContactPhone((v) => v || saved.phone);
       setWelcomeBack(true);
-    }
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const inputCls =
@@ -56,9 +96,9 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
 
   // What the customer wants us to mock up. "Jersey" reveals a cut dropdown;
   // "Other" reveals a free-text box.
-  const PRODUCT_OPTIONS = ["Jersey / Shirt", "Polo - Dri-Fit", "Polo - Pin-Dot", "Shorts", "Pants", "Hoodie", "Jacket", "Hat", "Socks", "Bag", "Other"];
+  const PRODUCT_OPTIONS = ["Jersey / Shirt", "Polo - Dri-Fit", "Polo - Pin-Dot", "Shorts", "Pants", "Hoodie", "Jacket", "Hat", "Socks",
+    ...(/^baseball$/i.test(sport.trim()) || productTypes.includes("Team belt") ? ["Team belt"] : []), "Bag", "Other"];
   const PIECE_RANGES = ["1-5", "6-9", "10-14", "15-24", "25+"];
-  const JERSEY_STYLES = ["Full-button", "Two-button", "Quarter-zip", "Crew neck", "V-neck", "Bowling Shirt (Camp Collar)", "Sleeveless / Tank"];
   const wantsJersey = productTypes.includes("Jersey / Shirt");
   const wantsOther = productTypes.includes("Other");
 
@@ -103,13 +143,18 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
   }
 
   async function submit() {
+    if (sending.current) return;
+    sending.current = true;
     setStatus("sending");
     setMessage("");
     try {
       // Send "Other" as the typed text (falls back to the literal "Other").
       const sendProducts = productTypes.map((p) =>
-        p === "Other" ? (otherProduct.trim() || "Other") : p,
+        p === "Jacket" && layer ? layerNames[layer] : p === "Other" ? (otherProduct.trim() || "Other") : p,
       );
+      const brief = players && total
+        ? [vision.trim(), `Estimated order of ${players} per selected item (${total} pieces total).`].filter(Boolean).join("\n\n")
+        : vision;
       const res = await fetch("/api/design-request/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -121,7 +166,7 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
           contactPhone,
           productTypes: sendProducts,
           jerseyStyle: wantsJersey && jerseyStyle ? jerseyStyle : undefined,
-          vision: withKickballContext(kickball, withChristmasContext(christmasConcept, withHalloweenContext(halloweenConcept, vision))),
+          vision: withKickballContext(kickball, withChristmasContext(christmasConcept, withHalloweenContext(halloweenConcept, brief))),
           colors,
           colorHexes,
           inspirationImages: images.map((i) => i.url),
@@ -132,13 +177,19 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not submit your design request.");
+      if (!res.ok || data?.ok === false || (!data?.reference && !data?.statusUrl)) {
+        throw new Error(data?.error || "Could not submit your design request.");
+      }
+      if (data.ok === true && typeof data.reference === "string" && data.reference.trim()) {
+        trackLead("design_request", data.reference, sport);
+      }
       // Design is free: always land on the success screen with the status URL.
       setStatus("done");
       setStatusUrl(data.statusUrl);
       saveRememberedContact({ name: contactName, email: contactEmail, phone: contactPhone });
       if (data.waived) setMessage(data.waivedReason || "waived");
     } catch (e) {
+      sending.current = false;
       setStatus("error");
       setMessage((e as Error).message);
     }
@@ -185,9 +236,20 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
       className="space-y-8"
       onSubmit={(event) => { event.preventDefault(); void submit(); }}
     >
+      {initialStyle && <p className="border-l-2 border-brand pl-4 text-sm text-muted">
+        We’ve filled in your {initialSport.toLowerCase()} shirt style{initialPieces ? " and team size range" : ""}. You can change any selection below.
+      </p>}
       {halloweenConcept && <aside className="border border-brand/50 bg-brand/10 p-5"><p className="display text-xl text-brand">Halloween design · {HALLOWEEN_DESIGNS[halloweenConcept].title}</p><p className="mt-2 text-sm text-muted">Your selected starting point is attached to your design brief. Choose your sport and jersey style below, and edit the description to make it yours.</p></aside>}
       {christmasConcept && <aside className="border border-brand/50 bg-brand/10 p-5"><p className="display text-xl text-brand">Christmas design · {CHRISTMAS_DESIGNS[christmasConcept].title}</p><p className="mt-2 text-sm text-muted">Your selected starting point is attached to your design brief. Choose your sport and jersey style below, and edit the description to make it yours. Long sleeves are quoted separately.</p></aside>}
       {kickball && <aside className="border border-brand/50 bg-brand/10 p-5"><p className="display text-xl text-brand">Your kickball team design</p><p className="mt-2 text-sm text-muted">Kickball and jerseys are selected to get you started. Add your team details below; you can still change the sport, products, and style.</p></aside>}
+      {total > 0 && (
+        <aside className="rounded-md border border-line bg-steel p-4" aria-label="Team estimate">
+          <p className="font-semibold">Your team estimate · {players} per item · {total} pieces</p>
+          <p className="mt-1 text-sm">{productTypes.map(p => p === "Jacket" && layer ? layerNames[layer] :
+            p === "Jersey / Shirt" && jerseyStyle ? (jerseyStyle.endsWith("Jersey") ? jerseyStyle : jerseyStyle + " jersey") : p).join(" · ")}</p>
+          <a className="inline-block pt-2 text-sm font-semibold underline underline-offset-4" href="#estimate-quantity">Change quantities</a>
+        </aside>
+      )}
       {/* Team + contact */}
       <fieldset className="grid gap-4 border-0 p-0 sm:grid-cols-2">
         <legend className="display mb-1 text-xl text-foreground">1. Team and contact</legend>
@@ -197,7 +259,7 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
         </div>
         <div>
           <label htmlFor="design-sport" className="display text-sm text-foreground">Sport / Use</label>
-          <input id="design-sport" name="sport" className={`mt-2 ${inputCls}`} value={sport} onChange={(e) => setSport(e.target.value)} placeholder="Softball, baseball, business..." />
+          <input id="design-sport" name="sport" className={`mt-2 ${inputCls}`} value={sport} onChange={(e) => updateSport(e.target.value)} placeholder="Softball, baseball, business..." />
         </div>
         <div>
           <label htmlFor="design-contact-name" className="display text-sm text-foreground">Your Name *</label>
@@ -263,16 +325,29 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
               value={jerseyStyle}
               onChange={(e) => setJerseyStyle(e.target.value)}
             >
-              <option value="">Not sure yet - recommend one</option>
-              {JERSEY_STYLES.map((s) => (
+              {styleOptions.length > 1 && <option value="">Not sure yet - recommend one</option>}
+              {styleOptions.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
               ))}
             </select>
+            {styleOptions.includes("Football (Over Pads)") && <p className="mt-2 text-sm text-muted">Choose regular fit ($35) for play without shoulder pads or over pads ($45) for extra room.</p>}
+            {jerseyStyle === "Flag Football Jersey" && <p className="mt-2 text-sm text-muted">Sleeveless spandex top ($28). Select Shorts above for matching shorts ($28 more).</p>}
+            {jerseyStyle === "Hockey Jersey" && <p className="mt-2 text-sm text-muted">Standard or lace-up collar ($55). Include your preference in the design notes.</p>}
           </div>
         )}
 
+        {layer && productTypes.includes("Jacket") && (
+          <div className="mt-4">
+            <label htmlFor="design-jacket-cut" className="display text-sm text-foreground">Jacket style</label>
+            <select className={`mt-2 ${inputCls}`} id="design-jacket-cut" value={layer}
+              onChange={e => setLayer(e.target.value === "pullover" ? "pullover" : "jacket")}>
+              <option value="jacket">{layerNames.jacket}</option>
+              <option value="pullover">{layerNames.pullover}</option>
+            </select>
+          </div>
+        )}
         {wantsOther && (
           <div className="mt-4">
             <label htmlFor="design-other-product" className="display text-sm text-foreground">Tell us what else</label>
@@ -293,6 +368,21 @@ export function DesignIntakeForm({ initialSport = "", halloweenConcept, christma
       <fieldset className="border-0 p-0">
         <legend className="display text-sm text-foreground">About how many pieces total? *</legend>
         <p className="text-sm text-muted mt-1">A rough count is fine - players plus coaches, all items combined.</p>
+        {players !== undefined && (
+          <div id="estimate-quantity" className="mt-3 scroll-mt-32">
+            <label className="text-sm font-semibold" htmlFor="estimate-players">Quantity of each item</label>
+            <div className="mt-1 flex flex-wrap items-center gap-3">
+              <input id="estimate-players" className="w-28 rounded-md border border-line bg-steel px-3 py-2 text-base text-foreground"
+                type="number" step="1" min="1" inputMode="numeric" defaultValue={initialPlayers}
+                onChange={e => {
+                  const n = e.target.valueAsNumber;
+                  setPlayers(n > 0 && Number.isSafeInteger(n * 12) ? n : 0);
+                }} />
+              <span className="text-sm" aria-live="polite">{total} pieces combined</span>
+            </div>
+            <p className="mt-1 text-sm text-muted">Different quantities per item? Choose a range below and include the breakdown in your notes.</p>
+          </div>
+        )}
         <div className="mt-3 flex flex-wrap gap-2">
           {PIECE_RANGES.map((r) => {
             const on = estimatedPieces === r;

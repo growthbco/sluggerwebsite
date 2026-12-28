@@ -115,7 +115,7 @@ export async function POST(req: Request) {
       // Shipping charged -> collect the delivery address on the pay page.
       ...(shippingCents > 0 ? { shipping_address_collection: { allowed_countries: ["US" as const] } } : {}),
       metadata: { kind: "custom_invoice", customInvoiceId: row.id, reference, customerName },
-      after_completion: { type: "redirect", redirect: { url: `${SITE}/checkout/success` } },
+      after_completion: { type: "redirect", redirect: { url: `${SITE}/checkout/success?session_id={CHECKOUT_SESSION_ID}` } },
     });
     await db.update(customInvoices).set({ payUrl: link.url }).where(eqId(row.id));
 

@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   const gate = await requireApiRole("money");
   if (!gate.ok) return NextResponse.json({ error: gate.status === 403 ? "Forbidden" : "Unauthorized" }, { status: gate.status });
 
-  let body: { preview?: boolean; revision?: string; reason?: string; teamOrderId?: string; stage?: string; ship?: "auto" | "pickup"; shipWeightOz?: number } = {};
+  let body: { prepareOnly?: boolean; preview?: boolean; revision?: string; reason?: string; teamOrderId?: string; stage?: string; ship?: "auto" | "pickup"; shipWeightOz?: number } = {};
   try {
     body = await req.json();
   } catch {}
@@ -26,6 +26,7 @@ export async function POST(req: Request) {
     stage: body.stage === "balance" ? "balance" as const : "deposit" as const,
     ship: body.ship,
     shipWeightOz: body.shipWeightOz,
+    prepareOnly: body.prepareOnly === true,
   };
   if (body.preview === true) {
     const preview = await previewTeamOrderInvoice(options);

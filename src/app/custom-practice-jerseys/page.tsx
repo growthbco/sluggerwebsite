@@ -12,6 +12,7 @@ export const metadata: Metadata = {
 export default function PracticeJerseysPage() {
   return (
     <InfoPage
+      photo={{ src: "/media/455039573_425253750102742_5144486473029402943_n.jpg", alt: "Youth ballplayer in a white team jersey and red socks making a throw", position: "50% 0%" }}
       eyebrow="Practice Gear · Ocala, FL"
       h1={`Custom Practice Jerseys - ${PRACTICE_JERSEY_PRICE}`}
       intro={
@@ -35,7 +36,7 @@ export default function PracticeJerseysPage() {
       localTitle="Practice Jerseys for Central Florida Teams"
       localBody={
         <>
-          Made for Ocala and Central Florida teams with free design and local pickup - and shipped
+          Made for Ocala and Central Florida teams with <a href="/design" className="text-brand hover:underline">free design</a> and local pickup - and shipped
           nationwide. Pair them with{" "}
           <a href="/custom-hats" className="text-brand hover:underline">in-house embroidered hats</a>{" "}
           or add them to any <a href="/team-order" className="text-brand hover:underline">team order</a>.

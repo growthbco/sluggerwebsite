@@ -1,0 +1,16 @@
+.panel { display:block; min-width:0; width:100%; margin:18px 0 12px; font-size:14px; line-height:1.45; color:var(--foreground); text-align:left; }
+.panel legend {font-size:14px;font-weight:650}
+.panel .option {display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--line);border-radius:8px;margin-top:8px;cursor:pointer}
+.panel .option:has(:checked) {border-color:var(--brand-gold);background:#e4bc660a}
+.panel .option input {flex:none;appearance:auto;accent-color:var(--brand-gold);width:17px;height:17px;margin:2px 0 0;padding:0}
+.panel input:focus-visible {outline:2px solid var(--brand-gold);outline-offset:3px}
+.option strong {font-weight:620}
+.option em {color:var(--brand-gold);font-style:normal;font-size:12px;padding-left:5px}
+.option small,.info {font-size:13px;color:var(--muted);display:block;margin-top:4px}
+.estimate {display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;font-size:13px}
+.estimate label,.estimate div {display:grid;gap:4px}
+.estimate label input {color:var(--foreground);border:1px solid var(--line);background:var(--ink);border-radius:6px;padding:6px 10px;font-size:16px;width:96px}
+.estimate div {text-align:right}
+.estimate strong {font-size:21px;letter-spacing:-.03em;color:var(--brand-gold);font-variant-numeric:tabular-nums}
+.info {margin-top:9px}
+.panel:has([aria-invalid=true]) .info {color:#ffaf8f}

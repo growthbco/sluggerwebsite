@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
 import { teamOrders, orders } from "@/db/schema";
 import { getLabelRates, buyLabel, shippoEnabled, labelReady } from "@/lib/shippo";
+import { isBoxDimensions } from "@/lib/order-shipping-parcel";
 import { markShipped, saveLabelPurchase } from "@/lib/fulfillment";
 import { requireApiRole } from "@/lib/admin-auth";
 
@@ -66,7 +67,7 @@ export async function POST(req: Request) {
   if (!dbEnabled()) return NextResponse.json({ error: "Database not configured" }, { status: 503 });
   if (!shippoEnabled()) return NextResponse.json({ error: "Shippo isn't configured (SHIPPO_API_KEY)." }, { status: 503 });
 
-  let body: { action?: string; kind?: string; id?: string; weightOz?: number; rateId?: string; additional?: boolean; note?: string; insuredValueCents?: number } = {};
+  let body: { action?: string; kind?: string; id?: string; weightOz?: number; dimensions?: unknown; rateId?: string; additional?: boolean; note?: string; insuredValueCents?: number } = {};
   try {
     body = await req.json();
   } catch {}
@@ -74,9 +75,9 @@ export async function POST(req: Request) {
   if (!kind || !body.id) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
 
   if (body.action === "details") {
-    const protection = await protectionFor(kind, body.id);
+    const [protection, to] = await Promise.all([protectionFor(kind, body.id), addressFor(kind, body.id)]);
     if (!protection) return NextResponse.json({ error: "Order not found" }, { status: 404 });
-    return NextResponse.json({ ok: true, protection });
+    return NextResponse.json({ ok: true, protection, to });
   }
 
   if (body.action === "quote") {
@@ -85,6 +86,10 @@ export async function POST(req: Request) {
         { error: "Add your ship-from street address first (SHIP_FROM_STREET env var) so labels print correctly." },
         { status: 409 },
       );
+    }
+    const dimensions = body.dimensions;
+    if (dimensions !== undefined && !isBoxDimensions(dimensions)) {
+      return NextResponse.json({ error: "Enter all three box dimensions in inches (0.1 to 96)." }, { status: 400 });
     }
     const weightOz = Math.max(1, Math.min(1120, Number(body.weightOz) || 16));
     const to = await addressFor(kind, body.id);
@@ -99,7 +104,7 @@ export async function POST(req: Request) {
       if (!protection) return NextResponse.json({ error: "Order not found" }, { status: 404 });
       const requestedValue = body.insuredValueCents == null ? protection.remainingCents : Math.max(0, Math.round(Number(body.insuredValueCents) || 0));
       const insuredValueCents = protection.selected ? Math.min(protection.remainingCents, requestedValue) : 0;
-      const rates = await getLabelRates(to, weightOz, insuredValueCents);
+      const rates = await getLabelRates(to, weightOz, insuredValueCents, dimensions);
       if (rates.length === 0) return NextResponse.json({ error: "No USPS/UPS rates returned." }, { status: 502 });
       // rates come sorted cheapest-first. Guarantee a useful spread:
       //   - the cheapest option from EACH carrier (so USPS ground always shows

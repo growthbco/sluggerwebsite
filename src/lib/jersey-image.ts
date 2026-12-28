@@ -3,7 +3,7 @@ import { estimateOpenAiImageCostMicros, recordAiUsage } from "@/lib/ai-usage";
 // Customer-facing image generation is intentionally OpenAI-only. Keeping a
 // Google image fallback here made short OpenAI failures silently trigger the
 // expensive Gemini Pro charges the owner was seeing.
-const OPENAI_MODEL = process.env.OPENAI_IMAGE_MODEL || "gpt-image-2-2026-04-21";
+const DEFAULT_IMAGE_MODEL = "gpt-image-2-2026-04-21";
 const OPENAI_QUALITY = process.env.OPENAI_IMAGE_QUALITY || "high";
 // gpt-image-2 at high quality routinely takes 60-150s. The old 75s cap made
 // every call abort and silently fall back to Gemini - the "why does the app
@@ -27,12 +27,13 @@ function openaiSize(aspectRatio: string): string {
   return "1024x1024";
 }
 
-/** Generate/edit on OpenAI GPT Image 2. Uses the
+/** Generate/edit on OpenAI GPT Image. Uses the
  *  edits endpoint when seed/reference images are present (logo, base mockup),
  *  otherwise plain generation. Returns base64 PNG or null (never throws). */
 async function openaiImage(
   parts: ImagePart[],
   aspectRatio: string,
+  model: string,
   quality: string,
   operation: string,
 ): Promise<{ data: string; mime: string } | null> {
@@ -50,7 +51,7 @@ async function openaiImage(
     let res: Response;
     if (images.length) {
       const form = new FormData();
-      form.append("model", OPENAI_MODEL);
+      form.append("model", model);
       form.append("prompt", prompt);
       form.append("size", size);
       form.append("quality", quality);
@@ -68,7 +69,7 @@ async function openaiImage(
       res = await fetch("https://api.openai.com/v1/images/generations", {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: OPENAI_MODEL, prompt, size, quality, n: 1 }),
+        body: JSON.stringify({ model, prompt, size, quality, n: 1 }),
         signal: AbortSignal.timeout(OPENAI_TIMEOUT_MS),
       });
     }
@@ -76,7 +77,7 @@ async function openaiImage(
       const detail = (await res.text()).slice(0, 300);
       console.error("OpenAI image request failed:", res.status, detail);
       await recordAiUsage({
-        provider: "openai", model: OPENAI_MODEL, operation, quality, status: "error",
+        provider: "openai", model, operation, quality, status: "error",
         metadata: { size, edit: images.length > 0, httpStatus: res.status },
       });
       return null;
@@ -86,21 +87,25 @@ async function openaiImage(
     const usage = j?.usage;
     await recordAiUsage({
       provider: "openai",
-      model: OPENAI_MODEL,
+      model,
       operation,
       quality,
       status: b64 ? "success" : "error",
-      estimatedCostMicros: b64 ? estimateOpenAiImageCostMicros(size, quality) : null,
+      estimatedCostMicros: b64 ? estimateOpenAiImageCostMicros(model, size, quality, usage) : null,
       inputTokens: typeof usage?.input_tokens === "number" ? usage.input_tokens : null,
       outputTokens: typeof usage?.output_tokens === "number" ? usage.output_tokens : null,
       totalTokens: typeof usage?.total_tokens === "number" ? usage.total_tokens : null,
-      metadata: { size, edit: images.length > 0, referenceImages: images.length },
+      metadata: {
+        size, edit: images.length > 0, referenceImages: Math.min(images.length, 4),
+        textInputTokens: usage?.input_tokens_details?.text_tokens ?? null,
+        imageInputTokens: usage?.input_tokens_details?.image_tokens ?? null,
+      },
     });
     return b64 ? { data: b64, mime: "image/png" } : null;
   } catch (e) {
     console.error("OpenAI image request error:", e);
     await recordAiUsage({
-      provider: "openai", model: OPENAI_MODEL, operation, quality, status: "error",
+      provider: "openai", model, operation, quality, status: "error",
       metadata: { size, edit: images.length > 0, error: e instanceof Error ? e.name : "unknown" },
     });
     return null;
@@ -112,12 +117,13 @@ async function openaiImage(
 export async function generateJerseyImage(
   parts: ImagePart[],
   aspectRatio = "4:3",
-  opts: { forceOpenai?: boolean; quality?: string; operation?: string } = {},
+  opts: { forceOpenai?: boolean; model?: string; quality?: string; operation?: string } = {},
 ): Promise<GenResult> {
+  const model = process.env.OPENAI_IMAGE_MODEL || opts.model || DEFAULT_IMAGE_MODEL;
   const quality = opts.quality || OPENAI_QUALITY;
-  const result = await openaiImage(parts, aspectRatio, quality, opts.operation ?? "customer_image");
+  const result = await openaiImage(parts, aspectRatio, model, quality, opts.operation ?? "customer_image");
   if (result) {
-    console.log(`image: OpenAI ${OPENAI_MODEL} (${quality})`);
+    console.log(`image: OpenAI ${model} (${quality})`);
     return { data: result.data, mime: result.mime, usedFallback: false };
   }
   if (!process.env.OPENAI_API_KEY) return { error: "Image AI not configured", status: 503 };
@@ -237,15 +243,17 @@ export async function watermarkImage(b64: string): Promise<string> {
     // same module.
     const sharp = (await import("sharp")).default;
     const srcBuf = Buffer.from(b64, "base64");
-    const { width = 1200, height = 900 } = await sharp(srcBuf).metadata();
     const sheet = await getWatermarkSheet();
     if (!sheet) return b64; // no watermark asset -> leave unstamped rather than blank
+    // Sunburst can return transparent black pixels. Detect and stamp on the
+    // same white backdrop for the preview only. Leave the master untouched.
+    const { data: srcRaw, info: { width, height } } = await sharp(srcBuf)
+      .flatten({ background: "#fff" }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     // Resize the sheet to cover the render (keeps the SA marks undistorted),
     // as plain RGB - it becomes a multiply overlay.
     const overlayRaw = Buffer.from(
       await sharp(Buffer.from(sheet, "base64")).resize(width, height, { fit: "cover" }).removeAlpha().raw().toBuffer(),
     );
-    const srcRaw = await sharp(srcBuf).ensureAlpha().raw().toBuffer();
     // backgroundMask seals the garment edge, so the watermark fills the real
     // backdrop (including right beside the product) but never the fabric.
     const mask = backgroundMask(srcRaw, width, height);
@@ -253,7 +261,8 @@ export async function watermarkImage(b64: string): Promise<string> {
       if (!mask[i]) { overlayRaw[i * 3] = 255; overlayRaw[i * 3 + 1] = 255; overlayRaw[i * 3 + 2] = 255; } // product -> white = multiply no-op
     }
     const overlay = await sharp(overlayRaw, { raw: { width, height, channels: 3 } }).png().toBuffer();
-    const stamped = await sharp(srcBuf).composite([{ input: overlay, blend: "multiply" }]).png().toBuffer();
+    const stamped = await sharp(srcRaw, { raw: { width, height, channels: 4 } })
+      .composite([{ input: overlay, blend: "multiply" }]).png().toBuffer();
     return stamped.toString("base64");
   } catch (e) {
     console.error("watermarkImage failed (returning unstamped):", e);

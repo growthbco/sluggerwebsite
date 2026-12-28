@@ -1,3 +1,4 @@
+import { ShopIntro } from "@/components/shop-intro";
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
@@ -32,7 +33,7 @@ const PROCESS = [
 ];
 
 const EMBROIDERY_FAQS = [
-  { q: "How much does custom embroidery cost in Ocala?", a: "Embroidered hats run about $25-30 each; polos, jackets, and bags are quoted by the item. There's a one-time digitizing fee to convert your logo into a stitch file (waived if you bring your own embroidery file), and no per-color charges." },
+  { q: "How much does custom embroidery cost in Ocala?", a: "Custom embroidered hats start at $30 each. We quote polos, jackets and bags individually. There's a one-time digitizing fee to convert your logo into a stitch file (waived if you bring your own embroidery file), and no per-color charges." },
   { q: "Is there a minimum for embroidered items?", a: "We ask for a 6-piece minimum per design on hats and apparel so the one-time setup is worth it. Smaller runs are sometimes possible - just ask." },
   { q: "How long does custom embroidery take?", a: "Because we stitch in-house in Ocala, small orders are often ready in a few days and larger runs in a week or two after you approve the proof." },
   { q: "Do you offer 3D puff embroidery?", a: "Yes - flat or raised 3D puff embroidery on caps, your choice. We'll show you both on the proof if you're not sure." },
@@ -69,11 +70,9 @@ export default function EmbroideryPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
 
       {/* Hero */}
-      <section className="mx-auto max-w-4xl px-4 sm:px-6 py-16 text-center">
-        <span className="display text-brand text-sm">Custom Embroidery · Ocala, FL</span>
-        <h1 className="display text-4xl sm:text-6xl text-foreground mt-2">
-          Custom Embroidery in Ocala
-        </h1>
+      <ShopIntro photo={{ src: "/products/hats/pine-ridge-flexfit.jpg", alt: "Pine Ridge embroidered cap", position: "center" }}>
+        <span className="shop-label">Custom Embroidery · Ocala, FL</span>
+        <h1>Custom Embroidery <em>in Ocala</em></h1>
         <p className="mt-5 text-lg text-muted max-w-2xl mx-auto">
           Slugger Athletics is your local source for{" "}
           <Link href="/custom-hats" className="text-foreground font-semibold underline underline-offset-4 decoration-brand hover:text-brand transition-colors">
@@ -91,10 +90,10 @@ export default function EmbroideryPage() {
             Get a Quote
           </Link>
         </div>
-      </section>
+      </ShopIntro>
 
       {/* What we embroider */}
-      <section className="bg-steel border-y border-line">
+      <section className="shop-paper border-y border-line">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16">
           <h2 className="display text-3xl sm:text-4xl text-foreground">What We Embroider</h2>
           <p className="mt-3 text-muted max-w-2xl">

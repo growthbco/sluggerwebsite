@@ -31,13 +31,30 @@ export const HOODIES = [
   ["S", "23", "29"], ["M", "24.5", "30"], ["L", "26", "32"], ["XL", "27.5", "33"],
   ["2XL", "29", "35"], ["3XL", "31.5", "36"], ["4XL", "33", "37"], ["5XL", "34", "38"],
 ];
-export const PANTS_ADULT = [
-  ["XS", "26-28", "29"], ["S", "29-31", "30"], ["M", "32-34", "31"],
-  ["L", "35-37", "32"], ["XL", "38-40", "33"], ["XXL", "41-43", "33"],
+// Slugger's published adult Zip-Up & Rain Jackets chart (November 2026).
+// The factory confirmed HOODIES for hoodies only. Do not present it as confirmed quarter-zip sizing.
+const FULL_ZIP_JACKETS = [
+  ["AS", "23", "29.5"], ["AM", "24", "30.5"], ["AL", "25", "31.5"], ["AXL", "26", "32.5"],
+  ["A2XL", "27", "33.5"], ["A3XL", "28", "34.5"], ["A4XL", "29", "35.5"], ["A5XL", "30", "36.5"],
 ];
-export const PANTS_YOUTH = [
-  ["S", "23-25", "26"], ["M", "25-27", "26.5"], ["L", "27-29", "27"], ["XL", "29-31", "27.5"],
+// Size, relaxed waist, hip, knicker inseam, proposed open-bottom inseam (inches).
+// The number in parentheses is a youth clothing size, not an age.
+const PANTS_YOUTH = [
+  ["XXS (3T–4T)", "19.5", "25", "11.75", "20"],
+  ["XS (4–5)", "21.5", "27.5", "15", "22.5"],
+  ["S (6–8)", "23.5", "29.5", "17", "24"],
+  ["M (10–12)", "26.5", "32", "19", "25.5"],
+  ["L (14–16)", "29.5", "36", "21", "27"],
+  ["XL (18–20)", "32", "38", "23", "28"],
 ];
+const PANTS_ADULT = [
+  ["S", "29.5", "34.75", "23", "31"],
+  ["M", "33.5", "39", "23.5", "32"],
+  ["L", "37.5", "43", "24", "33"],
+  ["XL", "41.5", "46.5", "24.75", "34"],
+  ["2XL", "45.5", "50", "25.5", "35"],
+];
+
 // Fitted hats: hat-size ranges for the two cap brands we use. We match the
 // brand to the team's design, so both are listed.
 export const FITTED_HATS = [
@@ -184,6 +201,47 @@ function HoodieSection() {
     </section>
   );
 }
+function JacketFitNotes() {
+  return (
+    <p className="mt-2 max-w-2xl text-sm text-muted">
+      Use these adult garment measurements as a guide. Zip up a jacket that fits over your uniform and lay it flat.
+      Measure in inches across the chest and from shoulder to hem.{" "}
+      <a href="/contact" className="text-brand underline underline-offset-2">Ask us to confirm your cut and youth sizes</a>{" "}
+      before finalizing your roster.
+    </p>
+  );
+}
+
+export function JacketCharts() {
+  return (
+    <>
+      <JacketFitNotes />
+      <div className="mt-4 grid gap-6 md:grid-cols-2">
+        <div className="min-w-0">
+          <h3 className="display text-sm text-brand mb-2">Full-zip warm-up jacket · Adult</h3>
+          <ChartTable headers={["Size", "Width", "Length"]} rows={FULL_ZIP_JACKETS} />
+        </div>
+        <div className="min-w-0">
+          <h3 className="display text-sm text-brand mb-2">Quarter-zip fit reference · Adult</h3>
+          <ChartTable headers={["Size", "Width", "Length"]} rows={HOODIES} />
+          <p className="mt-2 text-sm text-muted">These measurements are for our hoodies. Please <a className="underline underline-offset-2" href="/contact">confirm quarter-zip sizing with us</a> before choosing sizes.</p>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function JacketSection() {
+  return (
+    <section>
+      <h3 className="display text-lg text-foreground">Full-zip warm-up jacket · Adult</h3>
+      <JacketFitNotes />
+      <div className="mt-3 max-w-md">
+        <ChartTable headers={["Size", "Width", "Length"]} rows={FULL_ZIP_JACKETS} />
+      </div>
+    </section>
+  );
+}
 function HatSection() {
   return (
     <section>
@@ -211,20 +269,58 @@ function CheerSection() {
     </section>
   );
 }
-function PantsSection() {
+type PantsCut = "knickers" | "long_pants";
+
+export function PantsCharts({ cut, heading: Heading = "h3" }: { cut: PantsCut; heading?: "h3" | "h4" }) {
+  const headers = ["Size", "Relaxed waist", "Hip", "Inseam"];
+  const long = cut === "long_pants";
+  const forCut = ([size, waist, hip, knickerInseam, longInseam]: string[]) =>
+    [size, waist, hip, long ? longInseam : knickerInseam];
+  const adults = PANTS_ADULT.map(forCut);
+  // Only the inseam is available for adult 3XL. Never infer the waist or hip.
+  if (long) adults.push(["3XL", "—", "—", "36"]);
+
   return (
-    <section>
-      <h3 className="display text-lg text-foreground">Pants (Knickers & Long Pants)</h3>
-      <div className="mt-3 grid md:grid-cols-2 gap-6">
-        <div>
-          <h4 className="display text-sm text-brand mb-2">Adult</h4>
-          <ChartTable headers={["Size", "Waist", "Inseam"]} rows={PANTS_ADULT} />
+    <>
+      <p className="mt-2 text-sm text-muted">
+        {long ? "Proposed garment measurements in inches, pending supplier confirmation." : "Finished garment measurements in inches."}{" "}
+        Youth clothing sizes are shown in parentheses.
+      </p>
+      <div className="mt-4 grid gap-6 md:grid-cols-2">
+        <div className="min-w-0">
+          <Heading className="display text-sm text-brand mb-2">Youth</Heading>
+          <ChartTable headers={headers} rows={PANTS_YOUTH.map(forCut)} />
         </div>
-        <div>
-          <h4 className="display text-sm text-brand mb-2">Youth</h4>
-          <ChartTable headers={["Size", "Waist", "Inseam"]} rows={PANTS_YOUTH} />
+        <div className="min-w-0">
+          <Heading className="display text-sm text-brand mb-2">Adult</Heading>
+          <ChartTable headers={headers} rows={adults} />
+          {long && (
+            <p className="mt-2 text-sm text-muted">
+              <a className="text-brand underline" href="mailto:apparel@sluggerathletics.com">Contact Slugger Athletics</a> for 3XL waist and hip measurements or larger sizes.
+            </p>
+          )}
         </div>
       </div>
+    </>
+  );
+}
+
+function PantsSection({ cut }: { cut: PantsCut }) {
+  return (
+    <section>
+      <h3 className="display text-lg text-foreground">{cut === "knickers" ? "Knickers" : "Long pants (open bottom)"}</h3>
+      <PantsCharts cut={cut} heading="h4" />
+    </section>
+  );
+}
+
+function BottomsHelp({ style }: { style: string }) {
+  return (
+    <section>
+      <h3 className="display text-lg text-foreground">{style}</h3>
+      <p className="mt-2 text-sm text-muted">
+        <a className="text-brand underline" href="mailto:apparel@sluggerathletics.com">Ask us to confirm your team’s measurements</a>.
+      </p>
     </section>
   );
 }
@@ -243,15 +339,18 @@ function FlagFootballSection() {
 
 // Map an order-item key to the chart section it needs. Socks (self-explanatory
 // S/M, L/XL) have no chart. Keep in sync with ITEM_TYPES in order-items.ts.
-type ChartGroup = "jersey" | "basketball" | "volleyball" | "flag_football" | "hoodie" | "hats" | "cheer" | "pants";
+type ChartGroup = "jersey" | "basketball" | "volleyball" | "flag_football" | "hoodie" | "jacket" | "hats" | "cheer" | "knickers" | "long_pants" | "other_bottoms";
 function chartGroup(itemKey: string, sport?: string | null): ChartGroup | null {
   const k = itemKey.toLowerCase();
   if (/cheer/.test(k)) return "cheer";
   if (/flag[_\s-]?football/.test(k)) return "flag_football"; // before /jersey/
   if (/basketball/.test(k) || (/basketball/i.test(sport ?? "") && /jersey|shirt|short/.test(k))) return "basketball";
+  if (k === "jacket" && !/bowling|billiard|pool/i.test(sport ?? "")) return "jacket";
   if (/hoodie|pullover|jacket/.test(k)) return "hoodie";
   if (/hat|beanie|cap/.test(k)) return "hats";
-  if (/knicker|pant|short/.test(k)) return "pants";
+  if (/knicker/.test(k)) return "knickers";
+  if (k === "baseball_pants" || /long[_ -]?pant/.test(k)) return "long_pants";
+  if (/pant|short/.test(k)) return "other_bottoms";
   if (/jersey|shirt/.test(k) && /volleyball/i.test(sport ?? "")) return "volleyball";
   if (/jersey|shirt|polo/.test(k)) return "jersey";
   return null; // socks, unknown
@@ -263,12 +362,15 @@ const GROUP_SECTION: Record<ChartGroup, () => React.ReactElement> = {
   volleyball: VolleyballSection,
   flag_football: FlagFootballSection,
   hoodie: HoodieSection,
+  jacket: JacketSection,
   hats: HatSection,
   cheer: CheerSection,
-  pants: PantsSection,
+  knickers: () => <PantsSection cut="knickers" />,
+  long_pants: () => <PantsSection cut="long_pants" />,
+  other_bottoms: () => <BottomsHelp style="Other pants &amp; shorts" />,
 };
 // Show groups in a stable, sensible order regardless of item order.
-const GROUP_ORDER: ChartGroup[] = ["jersey", "basketball", "volleyball", "flag_football", "cheer", "hoodie", "hats", "pants"];
+const GROUP_ORDER: ChartGroup[] = ["jersey", "basketball", "volleyball", "flag_football", "cheer", "hoodie", "jacket", "hats", "knickers", "long_pants", "other_bottoms"];
 
 /** Only the charts an order actually needs, based on its item keys. Falls back
  *  to the jersey chart if nothing maps (e.g. a socks-only or unknown order). */
@@ -298,9 +400,11 @@ export function AllSizeCharts() {
       <BasketballSection />
       <FlagFootballSection />
       <HoodieSection />
+      <JacketSection />
       <HatSection />
       <CheerSection />
-      <PantsSection />
+      <PantsSection cut="knickers" />
+      <PantsSection cut="long_pants" />
     </div>
   );
 }

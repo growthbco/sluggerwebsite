@@ -67,11 +67,13 @@ export function AdminShipButton({
       </button>
 
       {open && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" onClick={() => !busy && reset()}>
-          <div className="w-full max-w-md bg-ink border border-line" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-4 py-3 border-b border-line">
+        <div className="fixed inset-0 z-[110] grid h-dvh grid-cols-1 grid-rows-1 place-items-center bg-black/60 p-2 sm:p-4" onClick={() => !busy && reset()}>
+          <div role="dialog" aria-modal="true" aria-label={`Mark shipped for ${who}`}
+            className="max-h-full min-w-0 w-full max-w-md overflow-y-auto overscroll-contain rounded-xl bg-ink border border-line text-left whitespace-normal [overflow-wrap:anywhere]"
+            onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-2 pl-4 pr-1 py-1 border-b border-line">
               <p className="display text-foreground">Mark shipped - {who}</p>
-              <button type="button" onClick={reset} disabled={busy} className="text-muted hover:text-foreground text-xl leading-none">✕</button>
+              <button type="button" aria-label="Close tracking" onClick={reset} disabled={busy} className="size-11 shrink-0 text-muted hover:text-foreground text-xl leading-none">✕</button>
             </div>
             <div className="p-4 space-y-4">
               <label className="block">
@@ -79,7 +81,10 @@ export function AdminShipButton({
                 <input
                   value={tracking}
                   onChange={(e) => setTracking(e.target.value)}
-                  autoFocus
+                  autoFocus={window.matchMedia("(pointer: fine)").matches}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   className="mt-1 w-full bg-steel border border-line px-3 py-3 text-lg text-foreground focus:border-brand focus:outline-none"
                   placeholder="e.g. 9400 1000 0000 0000 0000 00"
                 />

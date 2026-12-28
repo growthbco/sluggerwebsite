@@ -10,6 +10,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { boolean, integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import ts from "typescript";
 import { discordProjectSummaries as summaries } from "../src/db/discord-summary-schema";
+import * as designerSchedule from "../src/lib/designer-schedule";
 import * as formatter from "../src/lib/discord-project-summary-format";
 import type * as sync from "../src/lib/discord-project-summary";
 import type { DiscordSummaryResult, upsertDiscordCurrentSummary } from "../src/lib/discord-bot";
@@ -94,6 +95,9 @@ async function main() {
     });
     const evaluated = { exports: {} };
     const dependencies: Record<string, unknown> = {
+      "@/lib/designer-schedule": designerSchedule,
+      "@/lib/designer-schedule-store": { loadScheduleContexts: async () => new Map() },
+      "@/lib/discord-designer-notices": { syncDesignerNotices: async () => true },
       "node:crypto": { randomUUID }, "@vercel/functions": { waitUntil(promise: Promise<unknown>) { background.push(promise); } },
       "drizzle-orm": orm, "@/db": { dbEnabled: () => options.configured !== false, getDb: () => dbProxy },
       "@/db/schema": { designRequests, teamOrders, teamOrderRoster }, "@/db/discord-summary-schema": { discordProjectSummaries: summaries },
@@ -142,7 +146,7 @@ async function main() {
     assert.deepEqual(Array.from(first.summaries, (row) => row.projectKey).sort(), ["design:d1", "order:o1", "order:o2", "order:o4"]);
     assert.equal(initial.inputs.find((input) => input.order?.reference === "TO-FOUR")?.design?.reference, "DR-TWO");
     for (const ref of ["TO-ONE", "TO-TWO", "TO-FOUR"]) assert.equal(initial.inputs.find((input) => input.order?.reference === ref)?.roster?.length, 1);
-    assert.deepEqual(initial.tags, [{ stage: "🛠️ Needs Changes", serviceLevel: "priority" }]);
+    assert.deepEqual(initial.tags, [{ stage: "🛠️ Needs Changes", serviceLevel: "pending" }], "Unconfirmed tiers stay pending");
     assert.equal(initial.creates, 4);
     assert.equal((await initial.api.refreshDiscordThreadSummaries(THREAD)).ok, true);
     assert.equal(initial.creates, 4, "Repeated refreshes reuse every saved message ID");
@@ -269,7 +273,7 @@ async function main() {
     await db.update(teamOrders).set({ turnaroundTier: null, rushShipping: false, specSnapshot: { serviceLevel: "Priority" } });
     const snapshots = harness();
     assert.equal((await snapshots.api.refreshDiscordOrderSummary("o2"))?.ok, true, "Order wrapper resolves inherited design thread");
-    assert.equal(snapshots.tags[0].serviceLevel, "priority", "Saved service fallback matches the formatter");
+    assert.equal(snapshots.tags[0].serviceLevel, "pending", "Snapshot without a manually approved premium is pending");
     const failureTag = harness({ tag: () => false });
     assert.equal((await failureTag.api.refreshDiscordThreadSummaries(THREAD)).reason, "tag_update_failed");
 

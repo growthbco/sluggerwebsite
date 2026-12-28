@@ -1,3 +1,4 @@
+import { artworkForExtraction } from "@/lib/slugger-proof";
 import { NextResponse } from "next/server";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { waitUntil } from "@vercel/functions";
@@ -29,7 +30,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   const url = body.url ?? "";
   const approved = body.approved !== false;
-  const garmentIssue = garmentPriceIssue({ items: request.productTypes, jerseyStyle: request.jerseyStyle }, false);
+  const garmentIssue = garmentPriceIssue({ items: request.productTypes, jerseyStyle: request.jerseyStyle, sport: request.sport }, false);
   if (approved && garmentIssue) return NextResponse.json({ error: garmentIssue, code: "GARMENT_REVIEW_REQUIRED" }, { status: 409 });
   const knownProofs = new Set([
     ...(request.proofImages ?? []),
@@ -94,7 +95,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
           style: request.jerseyStyle,
           threadId: request.discordThreadId,
           currentImages: request.inspirationImages ?? [],
-          sourceImageUrl: url,
+          sourceImageUrl: artworkForExtraction(request.aiDesignState, url),
         }).catch((e) => console.error("generateAssetSheets (set-approved) failed:", e)),
       );
     }

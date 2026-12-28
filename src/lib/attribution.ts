@@ -41,7 +41,7 @@ export async function attributionFromCookie(): Promise<string | null> {
     // or team-order manage link, a store, checkout) are never a real source and
     // must never surface their token. Drop the landing for those, even if an
     // older cookie captured one before we stopped recording them.
-    const isPrivate = d.l ? /^\/(portal|design|team-order|store|admin|checkout|r)\//.test(d.l) : false;
+    const isPrivate = d.l ? /^\/(portal|design|team-order|store|admin|designer|invoice|checkout|r)\//.test(d.l) : false;
     const landing = d.l && !isPrivate ? ` → ${d.l === "/" ? "homepage" : d.l}` : "";
     return `${src}${extras ? ` (${extras})` : ""}${landing}`.slice(0, 200);
   } catch {

@@ -83,12 +83,6 @@ export function SiteChat() {
     setTurns(next);
     setDraft("");
     setBusy(true);
-    // Hold the reply behind a human-like pause (30-60s) so it reads like a
-    // real person typing, not an instant bot. The "typing…" indicator shows
-    // the whole time; we run the request during the wait so the answer is
-    // ready the moment the pause ends.
-    const started = Date.now();
-    const humanDelay = 30000 + Math.floor(Math.random() * 30000);
     let reply = "Text us at (352) 414-7270 and we'll help right away.";
     try {
       const res = await fetch("/api/chat", {
@@ -101,8 +95,6 @@ export function SiteChat() {
     } catch {
       reply = "I'm having trouble connecting - text us at (352) 414-7270 and we'll help right away.";
     }
-    const remaining = humanDelay - (Date.now() - started);
-    if (remaining > 0) await new Promise((r) => setTimeout(r, remaining));
     setTurns((t) => [...t, { role: "bot", text: reply }]);
     setBusy(false);
   }

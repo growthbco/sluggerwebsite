@@ -41,10 +41,27 @@ export async function recordAiUsage(input: AiUsageInput): Promise<void> {
   }
 }
 
-/** GPT Image 2 output-image estimates from OpenAI's published per-image table.
- * Image-edit input tokens may add a small amount, so the admin UI labels these
- * figures as estimates. */
-export function estimateOpenAiImageCostMicros(size: string, quality: string): number | null {
+type ImageUsage = {
+  input_tokens_details?: { text_tokens?: number; image_tokens?: number };
+  output_tokens?: number;
+  output_tokens_details?: { image_tokens?: number };
+};
+
+export function estimateOpenAiImageCostMicros(
+  model: string, size: string, quality: string, usage?: ImageUsage,
+): number | null {
+  if (model === "gpt-image-2.6-sunburst") {
+    // Slugger comparison rates in microdollars per token. Never substitute
+    // the legacy per-image estimate if a usage report is incomplete.
+    const text = usage?.input_tokens_details?.text_tokens;
+    const image = usage?.input_tokens_details?.image_tokens;
+    const output = usage?.output_tokens_details?.image_tokens ?? usage?.output_tokens;
+    if (text == null || image == null || output == null) return null;
+    if (![text, image, output].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
+    return 5 * text + 8 * image + 30 * output;
+  }
+  if (model !== "gpt-image-2" && model !== "gpt-image-2-2026-04-21") return null;
+  // GPT Image 2 estimates cover the output image only.
   const square = size === "1024x1024";
   const table = square
     ? { low: 6_000, medium: 53_000, high: 211_000 }

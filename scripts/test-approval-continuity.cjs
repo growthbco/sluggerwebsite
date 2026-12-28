@@ -26,7 +26,10 @@ async function run(pg) {
   mock("../src/lib/admin-auth", { requireApiRole: async () => staffLoggedIn ? { ok: true } : { ok: false, status: 401 } });
   const announcements = [];
   mock("../src/db", { dbEnabled: () => true, getDb: () => db });
-  mock("../src/lib/discord", { postDesignThreadUpdate: async data => announcements.push(data) });
+  mock("../src/lib/discord", {
+    postDesignThreadUpdate: async data => announcements.push(data),
+    postDesignRequestToDiscord: async () => ({}),
+  });
   mock("../src/lib/discord-project-summary", { scheduleDiscordThreadSummaryRefresh: () => {} });
   mock("../src/lib/design-lab-assets", { hasAssetSheets: () => true });
 
@@ -114,6 +117,70 @@ async function run(pg) {
   assert.equal((await readDesign()).designSkus[url], "NEW");
   assert.equal((await db.select().from(o)).length, 1);
   console.log("PASS approval order, optional proof retirement, retained roster, submitted/quoted staff reconciliation, missing paid final and SKU updates");
+
+  // Compare intake and both approval paths to the customer design link.
+  mock("../src/lib/email", { emailDesignRequestToDesigner: async () => {}, emailDesignRequestConfirmation: async () => {} });
+  mock("../src/lib/attribution", { attributionFromCookie: async () => null });
+  mock("../src/lib/referral-cookie", { refCodeFromCookie: async () => null });
+  mock("../src/lib/design-lab", {});
+  mock("../src/lib/team-order-invoicing", { autoInvoiceOnSubmit: async () => {} });
+  mock("../src/components/team-order-form", { TeamOrderForm: () => null });
+  const intake = require("../src/app/api/design-request/create/route").POST;
+  const selfEntry = require("../src/app/api/team-order/create/route").POST;
+  const manual = require("../src/app/api/team-order/route").POST;
+  const page = require("../src/app/team-order/page").default;
+  const { computeTeamOrderQuote } = require("../src/lib/team-order-pricing");
+  const { garmentPriceIssue } = require("../src/lib/garment-price-guard");
+  const contact = { teamName: "Offline", contactName: "Coach", contactEmail: "coach@example.invalid" };
+  for (const [sport, jerseyStyle, items, totalCents, route] of [
+    ["Football", "Football (Regular Fit)", ["jersey"], 3500, approve],
+    ["Football", "Football (Over Pads)", ["jersey"], 4500, staff],
+    ["Hockey", "Hockey Jersey", ["hockey_jersey"], 5500, approve],
+    ["Flag Football", "Flag Football Jersey", ["flag_football_jersey", "shorts"], 5600, staff],
+    ["Bowling", "Crew neck", ["jersey"], 2800, approve],
+    ["Bowling", "Bowling Shirt (Camp Collar)", ["jersey"], 4200, staff],
+  ]) {
+    await db.delete(o);
+    await db.delete(d);
+    const productTypes = items.length === 2 ? ["Jersey / Shirt", "Shorts"] : ["Jersey / Shirt"];
+    const brief = { ...contact, productTypes, jerseyStyle, sport, vision: "Use the colors of our hockey and bowling logos." };
+    if (sport !== "Bowling") {
+      const mismatch = await post(intake, { ...brief, sport: "Bowling" }, 400);
+      assert.equal(mismatch.code, "GARMENT_REVIEW_REQUIRED");
+    }
+    await post(intake, brief);
+    await db.update(d).set({ status: "proof_sent", statusToken: "client", manageToken: "staff", proofImages: ["a"], proofReviewUrls: ["a"] });
+    await post(route, route === approve ? { approvedUrl: "a" } : { url: "a", approved: true, label: "Home" });
+    const current = await readOrder();
+    assert.deepEqual(current.items, items);
+    assert.equal(current.jerseyStyle, jerseyStyle);
+    assert.equal(garmentPriceIssue(current), null);
+    const sizes = Object.fromEntries(items.map(item => [item, "Large"]));
+    assert.equal(computeTeamOrderQuote(current, [{ sizes }]).totalCents, totalCents);
+    const view = await page({ searchParams: Promise.resolve({ design: "client" }) });
+    const prefill = view.props.children.at(-1).props.children.props.prefill;
+    assert.deepEqual(prefill.items, items);
+    assert.equal(prefill.designJerseyStyle, jerseyStyle);
+    if (sport === "Bowling") continue;
+    const stale = { designToken: "client", items: ["jersey"], jerseyStyle: "Crew neck", jerseyMaterial: "mesh",
+      roster: [{ name: "Player", sizes: { jersey: "Large" } }], deliveryTermsAccepted: true, specConfirmed: true };
+    for (const submit of [manual, selfEntry]) {
+      const err = await post(submit, stale, 409);
+      assert.equal(err.code, "GARMENT_REVIEW_REQUIRED");
+      assert.deepEqual(await readOrder(), current);
+    }
+    // Model the collecting default explicitly in the disposable test schema.
+    await db.update(o).set({ status: "collecting" });
+    const link = await post(selfEntry, { designToken: "client", items,
+      ...(items.includes("jersey") ? { jerseyStyle, jerseyMaterial: "dry-fit" } : {}) });
+    assert.equal(link.reference, current.reference);
+    assert.equal((await db.select().from(o)).length, 1);
+    const reused = await readOrder();
+    assert.deepEqual(reused.items, items);
+    assert.equal(reused.jerseyStyle, jerseyStyle);
+    assert.equal(garmentPriceIssue(reused), null);
+  }
+  console.log("PASS football, flag kits, hockey and bowling intake, proof approvals, roster links, specialty cut protection and quotes");
 }
 
 const pg = new PGlite();

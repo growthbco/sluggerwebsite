@@ -55,7 +55,7 @@ const SECTIONS = [
 
 export default function ShippingPage() {
   return (
-    <div className="mx-auto max-w-3xl px-4 sm:px-6 py-14">
+    <div className="shop-policy mx-auto max-w-3xl px-4 sm:px-6 py-14">
       <header className="max-w-2xl">
         <span className="display text-brand text-sm">Shipping</span>
         <h1 className="display text-4xl sm:text-5xl text-foreground mt-1">Shipping &amp; Delivery</h1>

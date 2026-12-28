@@ -6,6 +6,7 @@
 // Each is a one-time Stripe Payment Link (checkout sessions expire in 24h;
 // payment links don't).
 
+import { teamInvoiceDestination } from "@/lib/team-invoice-destination";
 import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { recordInvoiceEmail } from "@/lib/order-history";
@@ -47,6 +48,8 @@ async function deactivateSupersededPaymentLinks(
       const sessions = await stripe.checkout.sessions.list({ payment_link: paymentLink.id, status: "open", limit: 100 });
       await Promise.allSettled(sessions.data.map((session) => stripe.checkout.sessions.expire(session.id)));
       await stripe.paymentLinks.update(paymentLink.id, { active: false });
+      wanted.delete(paymentLink.url);
+      if (!wanted.size) break;
     } catch (error) {
       console.error("Could not deactivate superseded team-order payment link:", paymentLink.id, error);
     }
@@ -58,14 +61,21 @@ type InvoiceOptions = {
   stage: "deposit" | "balance";
   ship?: "auto" | "pickup";
   shipWeightOz?: number;
+  // Only a customer changing delivery may replace an existing invoice.
+  changeDelivery?: boolean;
+  prepareOnly?: boolean;
 };
 
 export type InvoiceReview = {
+  existingBalance?: boolean;
   revision: string;
   profit: ProfitReview;
   recipient: string;
+  destination: ReturnType<typeof teamInvoiceDestination>;
   stage: "deposit" | "full" | "balance";
   dueCents: number;
+  /** Full-order charge already included in the quoted subtotal. */
+  brandingFeeCents?: number;
   creditCents: number;
   taxCents: number;
   taxExempt: boolean;
@@ -87,6 +97,14 @@ export function sendTeamOrderInvoice(opts: InvoiceOptions, decision?: ReviewDeci
   return processInvoice(opts, "send", decision);
 }
 
+// Prepare the portal link without notifying the customer or starting reminders.
+export async function prepareDepositBalance(teamOrderId: string) {
+  try {
+    const result = await sendTeamOrderInvoice({ teamOrderId, stage: "balance", prepareOnly: true });
+    if (!result.ok && result.error !== "Balance already prepared.") console.warn("Balance preparation needs review", teamOrderId, result.status);
+  } catch { console.error("Balance preparation failed", teamOrderId); }
+}
+
 function processInvoice(opts: InvoiceOptions, mode: "preview"): Promise<PreviewResult>;
 function processInvoice(opts: InvoiceOptions, mode: "send", decision?: ReviewDecision): Promise<InvoiceResult>;
 async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", decision?: ReviewDecision): Promise<PreviewResult | InvoiceResult> {
@@ -94,6 +112,11 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
   const db = getDb();
   const [order] = await db.select().from(teamOrders).where(eq(teamOrders.id, opts.teamOrderId)).limit(1);
   if (!order) return { ok: false as const, error: "Team order not found", status: 404 };
+  const existing = stage === "balance" && !opts.changeDelivery ? order.balanceInvoiceUrl : null;
+  if (existing && opts.prepareOnly && !decision) return {ok:false,status:409,error:"Balance already prepared."};
+  if (opts.prepareOnly && (stage !== "balance" || order.archivedAt || order.status === "cancelled" || order.shippedAt)) {
+    return { ok: false, status: 409, error: "Refresh the order before preparing a balance." };
+  }
   const garmentIssue = garmentPriceIssue(order);
   if (garmentIssue) return { ok: false as const, error: garmentIssue, status: 409 };
   const supersededUrls = stage === "deposit"
@@ -108,13 +131,26 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
   }
   // Keep checkout wording, address collection, saved order, and the eventual
   // paid Discord notification aligned with the staff's final delivery choice.
+  if (existing && (opts.shipWeightOz || (opts.ship && (opts.ship === "pickup") !== !!order.localPickup))) {
+    return { ok: false, status: 409, error: "The existing invoice has different delivery terms. Review delivery before resending." };
+  }
   order.localPickup = resolveTeamOrderInvoicePickup({ stage, localPickup: order.localPickup, ship: opts.ship });
 
   // Price from the roster; the balance stage reuses the locked-in quote so a
   // late roster edit can't silently change what was already deposited against.
   // Roster recap goes on every invoice so the coach can reference exactly
   // what they're paying for.
-  const roster = await getRoster(order.id);
+  const destination = teamInvoiceDestination(order);
+  if (stage === "balance" && !order.localPickup && !destination.complete) {
+    return { ok: false, status: 409, error: "Check the shipping street, city, state and ZIP before sending. Saved address: " + destination.address };
+  }
+  // A shipped balance uses its destination. Keep existing deposit behavior
+  // when checkout has not collected an address yet.
+  const skipTax = order.taxExempt || destination.location === "outside";
+  const [roster, customer, production, request] = await Promise.all([
+    getRoster(order.id), getCustomer(order.contactEmail),
+    getRecordedProduction(order.id), getRequestedProducts(order.designRequestId),
+  ]);
 
   // One-time embroidery fee: if a SIBLING order of the same design already
   // paid an invoice that included hats, the digitizing was already covered -
@@ -157,6 +193,9 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
     }
   }
   if (totalCents <= 0) return { ok: false as const, error: "No quoted total on file.", status: 400 };
+  // Only describe a fee when we know the breakdown matches the billed total.
+  // In particular, a balance uses the accepted price even after a roster edit.
+  const brandingFeeCents = totalCents === pricing.quote.totalCents ? pricing.brandingLine?.totalCents : undefined;
 
   // Rush moves too quickly to safely collect a second payment after production.
   // Existing Rush orders that already paid a deposit still use the balance
@@ -165,6 +204,7 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
   const depositCents = stage === "deposit" ? Math.round(totalCents / 2) : order.depositCents ?? Math.round(totalCents / 2);
   const dueCents = rushRequiresFullPayment ? totalCents : stage === "deposit" ? depositCents : totalCents - depositCents;
 
+  if (dueCents <= 0) return { ok: false, status: 409, error: "No unpaid amount remains." };
   // Shipping charged to the customer (final invoice only). The package weight
   // is computed automatically from the roster (we know every item's weight),
   // so shipping is deterministic - no manual entry. "pickup" = $0. A manual
@@ -199,9 +239,8 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
           return { ok: false as const, error: "No shipping address on file - collect one or use local pickup.", status: 409 };
         }
         const { quoteShippingCents } = await import("@/lib/ship-quote");
-        for (const w of parcels) {
-          shipCents += (await quoteShippingCents(zip, w)).chargedCents;
-        }
+        const quotes = await Promise.all(parcels.map(w => quoteShippingCents(zip, w)));
+        shipCents = quotes.reduce((sum, q) => sum + q.chargedCents, 0);
       }
     }
   }
@@ -216,26 +255,26 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
     // on file yet - same per-parcel math either way.
     const zip = order.shippingAddress?.postalCode ?? "";
     const { quoteShippingCents } = await import("@/lib/ship-quote");
-    for (const w of parcelsFor()) {
-      fullShipCents += (await quoteShippingCents(zip, w)).chargedCents;
-    }
+    const quotes = await Promise.all(parcelsFor().map(w => quoteShippingCents(zip, w)));
+    fullShipCents = quotes.reduce((sum, q) => sum + q.chargedCents, 0);
   }
 
   // Referral store credit the coach has banked. Applied to the pay-in-full and
   // final-balance links (never the partial 50% deposit), reducing the goods and
   // the tax on them. Capped so at least $1 is still charged, and decremented
   // from the balance in the webhook when the link is actually paid.
-  const bankedCredit = (await getCustomer(order.contactEmail))?.referralCreditCents ?? 0;
+  const bankedCredit = customer?.referralCreditCents ?? 0;
   const creditForFull = stage === "deposit" ? teamInvoiceCredit(bankedCredit, totalCents) : 0;
   const creditForBalance = stage === "balance" ? teamInvoiceCredit(bankedCredit, dueCents) : 0;
   const creditAppliedNow = rushRequiresFullPayment ? creditForFull : creditForBalance;
 
-  const [production, request] = await Promise.all([
-    getRecordedProduction(order.id), getRequestedProducts(order.designRequestId),
-  ]);
+
   const profit = reviewTeamPricing(order, pricing, {
     production, request, bankedCredit, locked: stage === "balance",
   });
+  if (opts.prepareOnly && !decision && (profit.holds.length || (wantShip && !shipCents && order.shippingChargedCents == null))) {
+    return { ok: false, status: 409, error: "Review pricing and shipping before preparing the balance." };
+  }
   // Keep an exception scoped to the reviewed product mix and rates. Delivery
   // changes alone may reissue a link, but new pieces need a fresh decision.
   const pricingKey = createHash("sha256").update(JSON.stringify([
@@ -263,11 +302,12 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
   }
   if (mode === "preview" || decision) {
     const preview: Omit<InvoiceReview, "revision"> = {
-      recipient: order.contactEmail, profit, stage: rushRequiresFullPayment ? "full" : stage,
-      dueCents, creditCents: creditAppliedNow, taxCents: order.taxExempt ? 0 : taxCents(dueCents - creditAppliedNow),
+      brandingFeeCents,
+      existingBalance: !!existing, recipient: order.contactEmail, destination, profit, stage: rushRequiresFullPayment ? "full" : stage,
+      dueCents, creditCents: creditAppliedNow, taxCents: skipTax ? 0 : taxCents(dueCents - creditAppliedNow),
       taxExempt: order.taxExempt, shippingCents: shipCents, localPickup: !!order.localPickup, rush: order.rushShipping,
       fullPaymentCents: stage === "deposit" && !rushRequiresFullPayment
-        ? totalCents - creditForFull + (order.taxExempt ? 0 : taxCents(totalCents - creditForFull)) + fullShipCents : null,
+        ? totalCents - creditForFull + (skipTax ? 0 : taxCents(totalCents - creditForFull)) + fullShipCents : null,
     };
     const revision = createHash("sha256").update(JSON.stringify([
       order.id, order.teamName, order.reference, order.shippingAddress, order.contactPhone, supersededUrls,
@@ -298,11 +338,15 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
   // stage); the balance link just needs the closing terms.
   const money = (c: number) => `$${(c / 100).toFixed(2)}`;
   const goodsSummary = quoteLines
-    .filter((l) => !/rush order fee|embroider|digitiz/i.test(l.label))
+    .filter((l) => l !== pricing.brandingLine && !/rush order fee|embroider|digitiz/i.test(l.label))
     .map((l) => `${l.quantity}x ${l.label}`)
     .join(", ");
   const balanceRemaining = totalCents - depositCents;
-  const withSummary = (terms: string) => (goodsSummary ? `${goodsSummary}. ${terms}` : terms);
+  const withSummary = (terms: string) => [
+    goodsSummary && goodsSummary + ".",
+    brandingFeeCents && `The order subtotal includes ${money(brandingFeeCents)} for Slugger branding removal.`,
+    terms,
+  ].filter(Boolean).join(" ");
   const depositDesc = withSummary(
     order.localPickup
       ? `This is your 50% production deposit. The remaining ${money(balanceRemaining)} is billed once your order is ready for pickup. No shipping charge will be added. Production starts as soon as this deposit is paid.`
@@ -331,8 +375,7 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
     // An address-only legacy row may be billing data and lacks a confirmed
     // recipient. Collect both at Checkout unless shipping was already explicit.
     const needsAddress = !order.localPickup && !isTeamOrderDiscordShippingConfirmed(order);
-    const exempt = order.taxExempt;
-    // Each link charges the goods + 7% FL sales tax (skipped when tax-exempt).
+    // Use the same destination rule for Stripe, preview and email.
     // creditCents is subtracted from the goods (and the tax base) before the
     // Stripe prices are built, so the customer pays the discounted amount.
     const makeLink = async (name: string, goodsCents: number, linkStage: string, extraMeta: Record<string, string> = {}, shippingCents = 0, creditCents = 0, description?: string) => {
@@ -341,43 +384,24 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
       // Stripe's inline `product_data` on a price does NOT accept a description.
       // To show the order-summary line on checkout we create a real Product with
       // the description, then price it; otherwise a name-only inline product.
-      const goodsPrice = description
-        ? await stripe.prices.create({
-            currency: "usd",
-            unit_amount: netGoods,
-            product: (await stripe.products.create({ name: goodsName, description })).id,
-          })
-        : await stripe.prices.create({
-            currency: "usd",
-            unit_amount: netGoods,
-            product_data: { name: goodsName },
-          });
-      const items = [{ price: goodsPrice.id, quantity: 1 }];
-      if (!exempt && taxCents(netGoods) > 0) {
-        const taxPrice = await stripe.prices.create({
-          currency: "usd",
-          unit_amount: taxCents(netGoods),
-          product_data: { name: SALES_TAX_LABEL },
-        });
-        items.push({ price: taxPrice.id, quantity: 1 });
-      }
-      if (shippingCents > 0) {
-        const shipPrice = await stripe.prices.create({
-          currency: "usd",
-          unit_amount: shippingCents,
-          product_data: { name: "Shipping" },
-        });
-        items.push({ price: shipPrice.id, quantity: 1 });
-      }
-      // Protection is offered only on a payment that includes shipping (pay in
-      // full or final balance). It covers the full merchandise value even when
-      // this link collects only the remaining half of the order.
       const protectionChargeCents = shippingCents > 0
         ? shippingProtectionCents(totalCents, estimatedPostageFromChargedShipping(shippingCents))
         : 0;
-      const protectionPrice = protectionChargeCents > 0
-        ? await createShippingProtectionPrice(stripe, protectionChargeCents, totalCents)
-        : null;
+      const tax = skipTax ? 0 : taxCents(netGoods);
+      const price = (name: string, amount: number) => stripe.prices.create({
+        currency: "usd", unit_amount: amount, product_data: { name },
+      });
+      // Only the goods price depends on the product description.
+      const goods = async () => description
+        ? stripe.prices.create({ currency: "usd", unit_amount: netGoods,
+            product: (await stripe.products.create({ name: goodsName, description })).id })
+        : price(goodsName, netGoods);
+      const [goodsPrice, taxPrice, shipPrice, protectionPrice] = await Promise.all([
+        goods(), tax > 0 ? price(SALES_TAX_LABEL, tax) : null,
+        shippingCents > 0 ? price("Shipping", shippingCents) : null,
+        protectionChargeCents > 0 ? createShippingProtectionPrice(stripe, protectionChargeCents, totalCents) : null,
+      ]);
+      const items = [goodsPrice, taxPrice, shipPrice].flatMap(p => p ? [{ price: p.id, quantity: 1 }] : []);
       return stripe.paymentLinks.create({
         line_items: items,
         ...(protectionPrice ? { optional_items: [{ price: protectionPrice, quantity: 1 }] } : {}),
@@ -389,6 +413,7 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
           teamOrderId: order.id,
           teamName: order.teamName,
           deliveryMethod: order.localPickup ? "pickup" : "direct",
+          ...(brandingFeeCents ? { orderBrandingFeeCents: String(brandingFeeCents) } : {}),
           ...(protectionPrice ? {
             shippingProtectionValueCents: String(totalCents),
             shippingProtectionQuotedCents: String(protectionChargeCents),
@@ -396,11 +421,32 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
           ...(creditCents > 0 ? { creditAppliedCents: String(creditCents) } : {}),
           ...extraMeta,
         },
-        after_completion: { type: "redirect", redirect: { url: `${SITE}/checkout/success` } },
+        after_completion: { type: "redirect", redirect: { url: `${SITE}/checkout/success?session_id={CHECKOUT_SESSION_ID}` } },
       });
     };
 
-    let link;
+    let link: { url: string; id: string; metadata: Record<string,string> };
+    let reusable: typeof link | undefined;
+    if (existing) {
+      // A stored URL alone is insufficient. Never send a paid, retired or
+      // stale checkout, even when an old order has matching merchandise.
+      for await (const candidate of stripe.paymentLinks.list({active: true, limit: 100})) {
+        if (candidate.url !== existing) continue;
+        const {data, has_more} = await stripe.paymentLinks.listLineItems(candidate.id, {limit: 100});
+        const tax = skipTax ? 0 : taxCents(dueCents - creditForBalance);
+        const amount = (label: string) => data.filter(i => i.description === label).reduce((n,i)=>n+i.amount_total,0);
+        if (candidate.active && candidate.metadata.teamOrderId === order.id && candidate.metadata.stage === "balance" &&
+            (!candidate.metadata.deliveryMethod || candidate.metadata.deliveryMethod === (order.localPickup ? "pickup" : "direct")) &&
+            Number(candidate.metadata.creditAppliedCents || 0) === creditForBalance &&
+            !has_more && data.every(i=>i.currency === "usd") && amount("Shipping") === shipCents &&
+            amount(SALES_TAX_LABEL) === tax && data.reduce((n,i)=>n+i.amount_total,0) === dueCents - creditForBalance + tax + shipCents &&
+            !(await stripe.checkout.sessions.list({payment_link:candidate.id,status:"complete",limit:1})).data.length) {
+          reusable = candidate;
+        }
+        break;
+      }
+      if (!reusable) return { ok:false, status:409, error:"The saved Stripe link is closed or its charges differ. Check the existing payment before resending. No replacement was created." };
+    }
     let fullLink = null;
     if (stage === "deposit") {
       if (rushRequiresFullPayment) {
@@ -414,31 +460,52 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
         fullLink = await makeLink(`Pay in Full - ${order.teamName} (${order.reference})`, totalCents, "full", { siblingLinkId: link.id, shipCents: String(fullShipCents) }, fullShipCents, creditForFull, fullDesc);
         await stripe.paymentLinks.update(link.id, { metadata: { ...link.metadata, siblingLinkId: fullLink.id } });
       }
+    } else if (reusable) {
+      link = reusable;
     } else {
       link = await makeLink(`Final Balance - ${order.teamName} (${order.reference})`, dueCents, "balance", {}, shipCents, creditForBalance, balanceDesc);
     }
 
-    await db
+    const prepared = {ok:true as const,stage,totalCents,dueCents,shipCents,creditAppliedCents:creditAppliedNow,
+      taxDueCents:skipTax ? 0 : taxCents(dueCents-creditAppliedNow),invoiceUrl:link.url,emailed:false,teamName:order.teamName,reference:order.reference};
+    if (opts.prepareOnly && reusable) return prepared;
+    const [saved] = await db
       .update(teamOrders)
       .set({
         ...(stage === "deposit"
           ? { status: "quoted", quotedTotalCents: totalCents, depositCents, invoiceUrl: link.url, fullInvoiceUrl: rushRequiresFullPayment ? link.url : fullLink?.url ?? null }
           : { balanceInvoiceUrl: link.url, shippingChargedCents: shipCents, localPickup: order.localPickup }),
         ...(order.embroideryFeeWaived ? { embroideryFeeWaived: true } : {}),
-        invoiceRemindersSent: 0,
+        // -1 means available in the portal, with no reminder campaign.
+        invoiceRemindersSent: opts.prepareOnly ? -1 : 0,
         lastInvoiceReminderAt: null,
         updatedAt: new Date(),
       })
-      .where(eq(teamOrders.id, order.id));
+      .where(and(eq(teamOrders.id, order.id), sql`${teamOrders.invoicePaidAt} is null`,
+        // If approval or another worker won while Stripe prepared the links,
+        // retire only our new links. Never email last-minute stale prices.
+        eq(teamOrders.whiteLabel, order.whiteLabel),
+        stage === "deposit" ? and(
+          order.invoiceUrl ? eq(teamOrders.invoiceUrl, order.invoiceUrl) : sql`${teamOrders.invoiceUrl} is null`,
+          order.fullInvoiceUrl ? eq(teamOrders.fullInvoiceUrl, order.fullInvoiceUrl) : sql`${teamOrders.fullInvoiceUrl} is null`,
+        ) : undefined,
+        stage === "balance" ? and(sql`${teamOrders.depositPaidAt} is not null`,
+          order.balanceInvoiceUrl ? eq(teamOrders.balanceInvoiceUrl, order.balanceInvoiceUrl) : sql`${teamOrders.balanceInvoiceUrl} is null`) : sql`${teamOrders.depositPaidAt} is null`))
+      .returning({id: teamOrders.id});
+    if (!saved) {
+      if (!reusable) await deactivateSupersededPaymentLinks(stripe, [link.url, fullLink?.url]);
+      return { ok:false, status:409, error:"Payment or invoice changed. Refresh the order." };
+    }
+    if (opts.prepareOnly) return prepared;
 
     const { scheduleDiscordOrderSummaryRefresh } = await import("@/lib/discord-project-summary");
     scheduleDiscordOrderSummaryRefresh(order.id);
-    await deactivateSupersededPaymentLinks(stripe, supersededUrls);
+    if (!reusable) await deactivateSupersededPaymentLinks(stripe, supersededUrls);
 
     // Defense in depth: never let a team name inject URLs or newlines into the
     // outbound SMS body (the name is customer-supplied on public forms).
     const safeTeam = order.teamName.replace(/https?:\/\/\S+/gi, "").replace(/\s+/g, " ").trim().slice(0, 40) || "your team";
-    await smsIfConsented({
+    const sms = stage === "balance" && decision ? Promise.resolve(false) : Promise.resolve(smsIfConsented({
       phone: order.contactPhone,
       optInAt: order.smsOptInAt,
       body:
@@ -447,8 +514,8 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
           : stage === "deposit"
           ? `Slugger Athletics: your ${safeTeam} invoice is ready. Pay the 50% deposit to start production: ${link.url}`
           : `Slugger Athletics: final balance for ${safeTeam} (${order.reference}) is ready. Pay here: ${link.url}`,
-    });
-    const emailed = await emailTeamOrderInvoice({
+    })).catch(() => false);
+    const [emailed] = await Promise.all([emailTeamOrderInvoice({
       to: order.contactEmail,
       teamName: order.teamName,
       reference: order.reference,
@@ -456,7 +523,7 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
       lines: quoteLines,
       totalCents,
       dueCents,
-      taxDueCents: order.taxExempt ? 0 : taxCents(dueCents - creditAppliedNow),
+      taxDueCents: skipTax ? 0 : taxCents(dueCents - creditAppliedNow),
       taxExempt: order.taxExempt,
       shipCents,
       shipBoxes: parcelsFor().length,
@@ -467,14 +534,17 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
       roster: invoiceRosterEntries(roster),
       payUrl: link.url,
       payFullUrl: fullLink?.url ?? undefined,
-      payFullCents: fullLink ? (totalCents - creditForFull) + (order.taxExempt ? 0 : taxCents(totalCents - creditForFull)) + fullShipCents : undefined,
-    });
+      payFullCents: fullLink ? (totalCents - creditForFull) + (skipTax ? 0 : taxCents(totalCents - creditForFull)) + fullShipCents : undefined,
+    }), sms]);
 
-    await recordInvoiceEmail(order, rushRequiresFullPayment ? "full" : stage, emailed);
-    return { ok: true as const, stage: rushRequiresFullPayment ? "full" : stage, totalCents, dueCents, shipCents, creditAppliedCents: creditAppliedNow || creditForFull, taxDueCents: order.taxExempt ? 0 : taxCents(dueCents - creditAppliedNow), invoiceUrl: link.url, fullInvoiceUrl: rushRequiresFullPayment ? link.url : fullLink?.url ?? undefined, emailed, teamName: order.teamName, reference: order.reference };
+    await recordInvoiceEmail(order, rushRequiresFullPayment ? "full" : stage, emailed, db, {
+      tax: skipTax ? 0 : taxCents(dueCents - creditAppliedNow), credit: creditAppliedNow,
+      fullTax: skipTax ? 0 : taxCents(totalCents - creditForFull), fullCredit: creditForFull,
+    });
+    return { ok: true as const, stage: rushRequiresFullPayment ? "full" : stage, totalCents, dueCents, shipCents, creditAppliedCents: creditAppliedNow || creditForFull, taxDueCents: skipTax ? 0 : taxCents(dueCents - creditAppliedNow), invoiceUrl: link.url, fullInvoiceUrl: rushRequiresFullPayment ? link.url : fullLink?.url ?? undefined, emailed, teamName: order.teamName, reference: order.reference };
   } catch (e) {
     console.error("send invoice failed:", e);
-    return { ok: false as const, error: "Could not create the invoice", status: 500 };
+    return { ok: false as const, error: existing ? "Could not confirm the existing Stripe link. No replacement was created." : "Could not create the invoice", status: 500 };
   }
 }
 

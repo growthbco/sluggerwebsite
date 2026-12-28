@@ -89,6 +89,15 @@ export function reviewTeamPricing(order: Order, pricing: Pricing, context: Conte
   if (unmatched.length) flagIssue("Check roster sizes that do not match a priced product (" + unmatched.join(", ") + ").", true);
   const saved = order.specSnapshot;
   if (saved) {
+    // A changed branding selection can leave the garment prices identical.
+    // Pause unattended sends (even with a negotiated rate) if the fee changed
+    // since confirmation. A paid deposit always retains its locked total.
+    if (!context.locked && Array.isArray(saved.priceLines)) {
+      const accepted = saved.priceLines.find(line => /^White-label\b/i.test(line.label))?.totalCents ?? 0;
+      const current = pricing.brandingLine?.totalCents ?? 0;
+      if (accepted !== current) flagIssue("Slugger branding removal changed from " +
+        money(accepted) + " to " + money(current) + ". Confirm this with the customer before sending.", true);
+    }
     if (saved.pieceCount > quote.pieces)
       flagIssue("The customer confirmed " + saved.pieceCount + " pieces. Only " + quote.pieces + " are priced.", true);
     if (normalized(saved.jerseyStyle) !== normalized(order.jerseyStyle) ||

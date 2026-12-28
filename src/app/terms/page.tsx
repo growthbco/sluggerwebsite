@@ -15,7 +15,8 @@ export const metadata: Metadata = {
 
 export default function TermsPage() {
   return (
-    <div className="mx-auto max-w-3xl px-4 sm:px-6 py-14">
+    <div className="shop-policy mx-auto max-w-3xl px-4 sm:px-6 py-14">
+      <p className="shop-label">Slugger Athletics</p>
       <h1 className="display text-4xl sm:text-5xl text-foreground">Terms &amp; Conditions</h1>
       <p className="mt-3 text-sm text-muted">Last updated August 30, 2026</p>
 
@@ -76,11 +77,12 @@ export default function TermsPage() {
         <div>
           <h2 className="display text-xl text-foreground">Standard Slugger Athletics Branding</h2>
           <p className="mt-2">
-            Every final production jersey includes standard Slugger Athletics branding: a
-            size barcode tag on the lower-right front, our SA logo at the top of the back,
-            and a woven neck label that reads &quot;Slugger Athletics.&quot; These elements
-            may not appear on every mockup or proof, but they are included on the finished
-            product.
+            Standard jerseys include our SA logo on the upper back, a Slugger Athletics
+            neck label and a size tag with a barcode on the lower right front. These
+            marks may be absent from the proof. If you choose to remove Slugger branding,
+            we omit all three marks on the finished gear, even when the proof shows them.
+            The fee is $2.50 per piece with a $50 minimum for the entire order across all
+            designs. Your invoice uses the final roster quantity.
           </p>
         </div>
         <div>

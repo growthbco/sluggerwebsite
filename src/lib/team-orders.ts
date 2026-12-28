@@ -1,4 +1,6 @@
-import { approvedDesignOptions } from "@/lib/approved-design-options";
+import { approvedDesignColors, approvedDesignOptions } from "@/lib/approved-design-options";
+import { pantsRosterIssue } from "@/lib/roster-validation";
+import { approvedJerseyKey } from "@/lib/design-jersey";
 import { approvedMockupImages } from "@/lib/design-requests";
 import { randomUUID } from "node:crypto";
 import { eq, and, ne, asc, isNull, inArray, sql } from "drizzle-orm";
@@ -104,7 +106,7 @@ type ApprovedDesignOrderInput = {
 
 /** Map a design brief to the exact billable order items. Shared by customer
  * and staff approval so both paths provision the same kind of order. */
-export function itemsForDesignRequest(request: Pick<ApprovedDesignOrderInput, "productTypes" | "vision" | "sport" | "aiDesignState">): string[] {
+export function itemsForDesignRequest(request: Pick<ApprovedDesignOrderInput, "productTypes" | "vision" | "sport" | "jerseyStyle" | "aiDesignState">): string[] {
   let items = itemKeysFromDesignProducts(request.productTypes);
   if (!items.length) items = ["jersey"];
   const state = request.aiDesignState as { style?: string; sport?: string } | null;
@@ -112,9 +114,13 @@ export function itemsForDesignRequest(request: Pick<ApprovedDesignOrderInput, "p
   if (items.includes("cheer_uniform") && /rhinestone|bling|crystal/.test(hint)) {
     items = items.map((key) => (key === "cheer_uniform" ? "cheer_uniform_rhinestone" : key));
   }
-  if (/hockey/.test(hint)) items = items.map((key) => (key === "jersey" ? "hockey_jersey" : key));
-  if (/flag football|flag-football/.test(hint)) items = items.map((key) => (key === "jersey" ? "flag_football_jersey" : key));
-  return items;
+  // A reference to another sport in the artwork brief must not reprice the
+  // selected jersey. Fall back to free text only for older, unspecified briefs.
+  const sport = request.sport?.trim().toLowerCase();
+  const jerseyHint = sport && sport !== "other" ? sport : hint;
+  const jerseyKey = approvedJerseyKey(request.jerseyStyle) ??
+    (/hockey/.test(jerseyHint) ? "hockey_jersey" : /flag[ _-]*football/.test(jerseyHint) ? "flag_football_jersey" : "jersey");
+  return items.map(key => key === "jersey" ? jerseyKey : key);
 }
 
 /** Idempotently create the roster/order that belongs to an approved design. */
@@ -129,7 +135,7 @@ export async function provisionTeamOrderForApprovedDesign(request: ApprovedDesig
     contactPhone: request.contactPhone ?? undefined,
     sport: request.sport ?? undefined,
     jerseyStyle: request.jerseyStyle ?? undefined,
-    jerseyMaterial: fabricFor(
+    jerseyMaterial: approvedJerseyKey(request.jerseyStyle) ? undefined : fabricFor(
       request.jerseyStyle,
       request.sport,
       state?.sport,
@@ -225,7 +231,9 @@ export async function createTeamOrder(input: NewTeamOrder, draft?: ManualDraft) 
       jerseyStyle: input.jerseyStyle,
       // Never blanket-default to Mesh: derive the actual production fabric
       // from the style and sport when the customer has not chosen one.
-      jerseyMaterial:
+      // Hockey sweaters and stretch flag tops are dedicated items, not a
+      // standard mesh shirt. They do not have a separate fabric selection.
+      jerseyMaterial: approvedJerseyKey(input.jerseyStyle) && !input.items?.includes("jersey") ? null :
         resolveJerseyMaterial(input.jerseyMaterial, input.jerseyStyle, input.sport) ??
         fabricFor(input.jerseyStyle, input.sport),
       items: input.items?.length ? input.items : ["jersey"],
@@ -410,13 +418,33 @@ export async function getById(id: string) {
   return row ?? null;
 }
 
+async function readDesignerSchedule(teamOrderId: string) {
+  if (!process.env.DISCORD_DESIGN_REQUESTS_WEBHOOK_URL) return null;
+  try {
+    const { getDesignerSchedule } = await import("@/lib/designer-schedule-store");
+    return await getDesignerSchedule({ teamOrderId });
+  } catch {
+    // A schedule lookup must never prevent a payment or roster notification.
+    console.error("Discord designer schedule unavailable at handoff");
+    return null;
+  }
+}
+
+/** Read the schedule alongside the thread lookup and reuse it if this is
+ * the first post. Add-on payment and designer messages share this snapshot. */
+export async function teamOrderDiscordHandoff(orderId: string) {
+  const schedule = readDesignerSchedule(orderId);
+  const discordThreadId = await ensureTeamOrderDiscordThread(orderId, schedule);
+  return { discordThreadId, designerSchedule: await schedule };
+}
+
 /** Resolve the single Discord home for a custom order.
  *
  * Linked orders reuse their design request's thread. Standalone/manual orders
  * get their own thread in the Design Requests forum. The result is persisted
  * on team_orders so payments, add-ons, QA, notes, and shipping never have to
  * guess a destination or create duplicate posts. */
-export async function ensureTeamOrderDiscordThread(orderId: string): Promise<string | null> {
+export async function ensureTeamOrderDiscordThread(orderId: string, schedule?: ReturnType<typeof readDesignerSchedule>): Promise<string | null> {
   const db = getDb();
   const [order] = await db
     .select({
@@ -446,6 +474,7 @@ export async function ensureTeamOrderDiscordThread(orderId: string): Promise<str
     const { createDesignThread } = await import("@/lib/discord");
     threadId = await createDesignThread({
       title: `${order.teamName} (${order.reference})`,
+      designerSchedule: await (schedule ?? readDesignerSchedule(orderId)),
       description: order.designRequestId
         ? "Custom order linked to this design request."
         : "Custom order entered without a prior website design request.",
@@ -463,6 +492,7 @@ export async function ensureTeamOrderDiscordThread(orderId: string): Promise<str
       .update(teamOrders)
       .set({ discordThreadId: threadId, updatedAt: new Date() })
       .where(eq(teamOrders.id, order.id));
+    await scheduleCurrentSummary(order.id);
   }
   return threadId;
 }
@@ -724,7 +754,12 @@ export async function updateRosterRowsBulkAndNotify(
   const uniqueIds = new Set(updates.map((update) => update.rowId));
   if (uniqueIds.size !== updates.length) throw new Error("A roster row was included more than once.");
   for (const update of updates) {
-    if (!byId.has(update.rowId)) throw new Error("A requested roster row does not belong to this order.");
+    const original = byId.get(update.rowId);
+    if (!original) throw new Error("A requested roster row does not belong to this order.");
+    const changes = Object.fromEntries(Object.entries(update.patch.sizes ?? {})
+      .filter(([key, size]) => size !== original.sizes?.[key]));
+    const issue = pantsRosterIssue({ sizes: changes }, order.items ?? ["jersey"]);
+    if (issue) throw new Error((original.playerName || "Roster row") + " — " + issue);
   }
 
   const { buildRosterChangeReport, rosterReportPreview } = await import("@/lib/roster-change-report");
@@ -797,12 +832,14 @@ export async function addRosterRow(teamOrderId: string, input: RosterInput, fill
 
 /** Add a reviewed batch in one statement. Re-check payment and submission
  * while locking the order so a stale tab cannot add any rows after payment. */
-export async function importCoachRoster(id: string, rows: RosterInput[], source: "coach" | "self" = "coach") {
+export async function importCoachRoster(id: string, rows: RosterInput[], source: "coach" | "self" = "coach", expectedWhiteLabel?: boolean) {
   const result = await getDb().execute(sql`
     with target as (
       select id from team_orders where id = ${id} and status in ('draft', 'collecting')
         and deposit_paid_at is null and invoice_paid_at is null and archived_at is null
         and (${source} = 'coach' or self_entry_open)
+        ${expectedWhiteLabel === undefined ? sql`` : sql`and white_label = ${expectedWhiteLabel}
+          and invoice_url is null and full_invoice_url is null and balance_invoice_url is null`}
       for update
     )
     insert into team_order_roster
@@ -825,7 +862,7 @@ export type LinkedDesignPreview = {
   imageUrl: string | null;
   /** True when the design hasn't been approved yet (we're showing latest proof). */
   pending: boolean;
-  /** Design colors (free-text + hex list), for the order-details summary. */
+  /** Approved swatches, or original brief colors for legacy proofs. */
   colors: string | null;
   /** All approved designs/colorways players can pick from (label + image + SKU). */
   designs: { label: string; image: string; sku: string | null }[];
@@ -842,7 +879,6 @@ export async function getLinkedDesignPreview(designRequestId: string | null | un
   const approved = d.approvedDesignUrl ?? null;
   const currentProofs = d.proofReviewUrls?.length ? d.proofReviewUrls : d.proofImages ?? [];
   const latestProof = currentProofs.length ? currentProofs[currentProofs.length - 1] : null;
-  const colors = [d.colors?.trim(), (d.colorHexes ?? []).join(", ")].filter(Boolean).join(" · ") || null;
   // All approved colorways players can pick from - labeled from proofLabels
   // when set, otherwise "Design 1/2/…".
   const designs = approvedDesignOptions(approvedMockupImages(d), d.proofLabels, d.designSkus);
@@ -854,7 +890,7 @@ export async function getLinkedDesignPreview(designRequestId: string | null | un
     imageUrl: approved ?? latestProof,
     // "ordered" comes AFTER approval - it's still an approved design.
     pending: d.status !== "approved" && d.status !== "ordered",
-    colors,
+    colors: approvedDesignColors(d, designs),
     designs,
   };
 }
@@ -910,6 +946,7 @@ export async function submitTeamOrder(
   specSnapshot: CustomerOrderSpec,
   expectedRush?: boolean,
   expectedNamePlacement?: NamePlacementExpectation,
+  expectedWhiteLabel?: boolean,
 ) {
   const db = getDb();
   const [submitted] = await db
@@ -928,6 +965,8 @@ export async function submitTeamOrder(
       inArray(teamOrders.status, ["draft", "collecting"]),
       isNull(teamOrders.depositPaidAt), isNull(teamOrders.invoicePaidAt),
       isNull(teamOrders.invoiceUrl), isNull(teamOrders.fullInvoiceUrl),
+      isNull(teamOrders.balanceInvoiceUrl),
+      expectedWhiteLabel === undefined ? undefined : eq(teamOrders.whiteLabel, expectedWhiteLabel),
       expectedRush === undefined ? undefined : eq(teamOrders.rushShipping, expectedRush),
       unchangedNamePlacement(expectedNamePlacement),
     )).returning({ id: teamOrders.id });

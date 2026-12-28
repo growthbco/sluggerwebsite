@@ -6,7 +6,7 @@ import { eq, and, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { teamOrderAddons, teamOrders } from "@/db/schema";
 import { addRosterRow, NamePlacementChangeError, type NamePlacementExpectation } from "@/lib/team-orders";
-import { itemPriceCents } from "@/lib/team-order-pricing";
+import { itemPriceCents, ITEM_WEIGHT_OZ as ORDER_WEIGHT_OZ } from "@/lib/team-order-pricing";
 import { itemLabel, sizesFor, notDesignerMade, EXTRA_ADDON_KEYS } from "@/lib/order-items";
 
 // Approx shipping weight per piece in ounces - used when an add-on comes in
@@ -24,6 +24,7 @@ export const ITEM_WEIGHT_OZ: Record<string, number> = {
   pullover: 20,
   jacket: 20,
   socks: 3,
+  belt: ORDER_WEIGHT_OZ.belt,
   fitted_hat: 5,
   snapback_hat: 5,
 };
@@ -191,25 +192,33 @@ export type AddonRow = {
 
 /** Validate + price requested add-on rows against the order's item types. */
 export function priceAddonRows(
-  order: { jerseyStyle?: string | null; jerseyMaterial?: string | null; items?: string[] | null; localPricing?: boolean | null; customJerseyCents?: number | null },
+  order: { sport?: string | null; jerseyStyle?: string | null; jerseyMaterial?: string | null; items?: string[] | null; localPricing?: boolean | null; customJerseyCents?: number | null },
   inputs: AddonRowInput[],
-): { rows: AddonRow[]; totalCents: number } {
+): { rows: AddonRow[]; totalCents: number; error?: string } {
+  // A stale tab may offer sizes that have been retired. Reject the entire
+  // batch so the amount and every piece match what the coach reviewed.
+  const reject = (error: string) => ({ rows: [], totalCents: 0, error });
+  if (inputs.length > 50) return reject("Add up to 50 lines at a time. Split this list before checking out.");
   // The order's own items, plus the always-available add-on apparel (hoodies
   // etc.) any team can add in their design.
   const allowed = new Set([...(order.items?.length ? order.items : ["jersey"]), ...EXTRA_ADDON_KEYS]);
   const rows: AddonRow[] = [];
-  for (const r of inputs.slice(0, 50)) {
-    if (!allowed.has(r.key)) continue;
+  for (const [index, r] of inputs.entries()) {
+    const unavailable = `Item ${index + 1} is unavailable. Refresh the page and choose an item from the current list.`;
+    if (!r || typeof r.key !== "string" || !allowed.has(r.key)) return reject(unavailable);
     const unit =
       r.key === "jersey" && order.customJerseyCents
         ? order.customJerseyCents
-        : itemPriceCents(r.key, order.jerseyStyle, order.localPricing, order.jerseyMaterial);
-    if (!unit) continue;
-    const sizes = sizesFor(r.key);
+        : itemPriceCents(r.key, order.jerseyStyle, order.localPricing, order.jerseyMaterial, order.items);
+    if (!unit) return reject(unavailable);
+    const label = itemLabel(r.key);
+    if (typeof r.size !== "string" || !sizesFor(r.key, order.sport).includes(r.size)) {
+      return reject(`Check item ${index + 1} (${label}). Refresh the page and choose an available size. No payment was taken.`);
+    }
     rows.push({
       key: r.key,
-      label: itemLabel(r.key),
-      size: sizes.includes(r.size ?? "") ? (r.size as string) : sizes[0],
+      label,
+      size: r.size,
       name: (r.name ?? "").trim().slice(0, 30) || undefined,
       number: (r.number ?? "").trim().replace(/[^0-9]/g, "").slice(0, 4) || undefined,
       design: (r.design ?? "").trim().slice(0, 60) || undefined,
@@ -328,7 +337,7 @@ export async function createAddonCheckoutLink(
       restrictions: { completed_sessions: { limit: 1 } },
       ...(shipsSeparately ? { shipping_address_collection: { allowed_countries: ["US"] as const }, shipping_options: shippingOptions } : {}),
       metadata: { kind: "team_order_addon", addonId: addon.id, teamOrderId: order.id, teamName: order.teamName },
-      after_completion: { type: "redirect", redirect: { url: `${SITE}/checkout/success` } },
+      after_completion: { type: "redirect", redirect: { url: `${SITE}/checkout/success?session_id={CHECKOUT_SESSION_ID}` } },
     });
     await setAddonSession(addon.id, link.id);
     return { url: link.url!, addonId: addon.id };

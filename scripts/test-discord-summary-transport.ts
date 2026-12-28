@@ -6,31 +6,34 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import type * as transport from "../src/lib/discord-bot";
+import { SERVICE_PREFIXES } from "../src/lib/designer-schedule";
 
 const THREAD = "111111111111111111";
 const MESSAGE = "222222222222222222";
 const REPLACEMENT = "333333333333333333";
 const BOT = "444444444444444444";
 const FORUM = "555555555555555555";
+const DESIGNER = "666666666666666666";
 const PROJECT = "design:offline-project";
 const MARKER = `slugger-current-summary:v1:${createHash("sha256").update(PROJECT).digest("hex").slice(0, 24)}`;
 const CHANNEL = `/channels/${THREAD}`;
 const MESSAGE_PATH = `${CHANNEL}/messages/${MESSAGE}`;
 const input = { threadId: THREAD, projectKey: PROJECT, body: { content: "Current summary", embeds: [{ title: "Current project", footer: { text: "Staff summary" } }],
   components: [{ type: 1, components: [{ type: 2, style: 5, label: "Open staff record", url: "https://example.invalid/admin/project" }] }] } };
-const activeThread = { id: THREAD, parent_id: FORUM, thread_metadata: { archived: false, locked: false }, applied_tags: [] };
+const activeThread = { id: THREAD, name: "Royals (DR-ABC123)", parent_id: FORUM, thread_metadata: { archived: false, locked: false }, applied_tags: [] };
 const message = { id: MESSAGE, channel_id: THREAD, author: { id: BOT }, pinned: false, embeds: [{ footer: { text: `Staff summary\n${MARKER}` } }] };
 
 type Call = { method: string; path: string; body?: Record<string, unknown> };
 type Step = {
   method?: string; path: string; status?: number; data?: unknown;
   headers?: Record<string, string>; raw?: string; error?: "network" | "timeout";
+  echoPatch?: boolean;
 };
 const source = ts.transpileModule(readFileSync(new URL("../src/lib/discord-bot.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
-function harness(steps: Step[], token: string | undefined = "offline-token") {
+function harness(steps: Step[], token: string | undefined = "offline-token", designer: string | null = DESIGNER) {
   const calls: Call[] = [];
   const delays: number[] = [];
   let now = 0;
@@ -40,7 +43,9 @@ function harness(steps: Step[], token: string | undefined = "offline-token") {
   runInNewContext(source, {
     module: evaluated, exports: evaluated.exports,
     require(name: string) {
-      assert.equal(name, "node:crypto", "Only the hashing library is available");
+      if (name === "./designer-schedule") return { SERVICE_PREFIXES };
+      if (name === "./designer-discord-user") return { designerDiscordUserId: () => designer };
+      assert.equal(name, "node:crypto", "Only the hashing library and schedule helpers are available");
       return { createHash };
     },
     process: { env: { DISCORD_BOT_TOKEN: token } },
@@ -79,7 +84,8 @@ function harness(steps: Step[], token: string | undefined = "offline-token") {
         throw new DOMException("Timed out", "AbortError");
       }
       const status = next.status ?? 200;
-      return new Response(status === 204 ? null : next.raw ?? JSON.stringify(next.data ?? {}), {
+      const data = next.echoPatch ? { ...activeThread, ...calls.at(-1)?.body } : next.data;
+      return new Response(status === 204 ? null : next.raw ?? JSON.stringify(data ?? {}), {
         status, headers: next.headers,
       });
     },
@@ -104,10 +110,16 @@ async function main() {
   const missing = harness([], "");
   assert.equal((await missing.api.upsertDiscordCurrentSummary(input)).reason, "bot_unavailable");
   assert.equal(await missing.api.setThreadStageTag(THREAD, "👀 Awaiting Review"), false);
+  assert.equal(await missing.api.sendDesignerScheduleAlert(THREAD, "Rush", "event-1"), false);
   missing.done();
 
   const invalid = harness([]);
   assert.equal((await invalid.api.upsertDiscordCurrentSummary({ ...input, threadId: "../other-channel" })).reason, "invalid_input");
+  assert.equal(await invalid.api.sendDesignerScheduleAlert("../other-channel", "Rush", "event-1"), false);
+  assert.equal(await invalid.api.sendDesignerScheduleAlert(THREAD, " ", "event-1"), false);
+  assert.equal(await invalid.api.sendDesignerScheduleAlert(THREAD, "Rush", ""), false);
+  assert.equal(await invalid.api.sendDesignerScheduleAlert(THREAD, "a".repeat(2000), "event-1"), false);
+  assert.equal(invalid.calls.length, 0);
   invalid.done();
 
   for (const state of ["archived", "locked"]) {
@@ -242,31 +254,53 @@ async function main() {
   assert.equal(recoverResult.messageId, REPLACEMENT, "Persist a new ID even if post-create body refresh fails");
   recoverId.done();
 
+  const title = invalid.api.designerThreadTitle;
+  assert.equal(title("🚨 RUSH - Royals (DR-123)", "standard"), "🟢 STANDARD — Royals (DR-123)");
+  assert.equal(title("Rush — 14U", "rush"), "🟠 RUSH — Rush — 14U");
+  assert.equal(title("🟡 PENDING REVIEW — 🚨 RUSH - Big Reds", "priority"), "🔴 PRIORITY — Big Reds");
+  const longTitle = title("🟠 RUSH — " + "🐬".repeat(55) + " (DR-DEF456)", "pending");
+  assert.ok(longTitle.length <= 100);
+  assert.ok(longTitle.endsWith("… (DR-DEF456)"));
+  assert.equal(longTitle, decodeURIComponent(encodeURIComponent(longTitle)), "Never split Unicode surrogate pairs");
+  assert.equal(title(longTitle, "pending"), longTitle);
+
   const tags = [
     { id: "old-stage", name: "🎨 Designing" },
     { id: "new-stage", name: "👀 Awaiting Review" },
     { id: "rush", name: "⚡ Rush" },
     { id: "priority", name: "🔥 Priority" },
+    { id: "standard", name: "🟢 Standard" },
+    { id: "pending", name: "🟡 Pending Review" },
     ...Array.from({ length: 5 }, (_, i) => ({ id: `manual-${i}`, name: `Custom ${i}` })),
   ];
   const forum = (): Step => ({ path: `/channels/${FORUM}`, data: { available_tags: tags } });
-  const apply = (): Step => ({ method: "PATCH", path: CHANNEL, data: activeThread });
+  const apply = (): Step => ({ method: "PATCH", path: CHANNEL, echoPatch: true });
   const full = harness([getThread({ ...activeThread, applied_tags: tags.slice(-5).map((tag) => tag.id) }), forum(), apply()]);
-  assert.equal(await full.api.setThreadStageTag(THREAD, "👀 Awaiting Review", { serviceLevel: "rush" }), true);
-  assert.deepEqual(full.calls[2].body?.applied_tags, ["new-stage", "rush", "manual-0", "manual-1", "manual-2"], "Stage and service survive the five-tag cap");
+  assert.equal(await full.api.setThreadStageTag(THREAD, "👀 Awaiting Review", { serviceLevel: "rush" }), false);
+  assert.deepEqual(full.calls[2].body, { name: "🟠 RUSH — Royals (DR-ABC123)" }, "Update the title without discarding custom tags");
   full.done();
 
   const switching = harness([getThread({ ...activeThread, applied_tags: ["old-stage", "rush", "manual-0"] }), forum(), apply()]);
   assert.equal(await switching.api.setThreadStageTag(THREAD, "👀 Awaiting Review", { serviceLevel: "priority" }), true);
   assert.deepEqual(switching.calls[2].body?.applied_tags, ["new-stage", "priority", "manual-0"]);
+  assert.equal(switching.calls[2].body?.name, "🔴 PRIORITY — Royals (DR-ABC123)");
   switching.done();
 
-  for (const serviceLevel of [undefined, "standard"] as const) {
+  for (const serviceLevel of [undefined, "standard", "pending", "rush", "priority"] as const) {
     const test = harness([getThread({ ...activeThread, applied_tags: ["old-stage", "priority", "manual-0"] }), forum(), apply()]);
     assert.equal(await test.api.setThreadStageTag(THREAD, "👀 Awaiting Review", { serviceLevel }), true);
-    assert.deepEqual(test.calls[2].body?.applied_tags, serviceLevel ? ["new-stage", "manual-0"] : ["new-stage", "priority", "manual-0"]);
+    assert.deepEqual(test.calls[2].body?.applied_tags, ["new-stage", serviceLevel ?? "priority", "manual-0"]);
+    assert.equal(test.calls[2].body?.name, serviceLevel ? title(activeThread.name, serviceLevel) : undefined);
     test.done();
   }
+  const unchanged = harness([getThread({ ...activeThread, name: title(activeThread.name, "rush"), applied_tags: ["rush", "new-stage"] }), forum()]);
+  assert.equal(await unchanged.api.setThreadStageTag(THREAD, "👀 Awaiting Review", { serviceLevel: "rush" }), true);
+  assert.equal(unchanged.calls.length, 2, "No writes if the desired title and tags already match");
+  unchanged.done();
+  const nameOnly = harness([getThread({ ...activeThread, name: "🚨 RUSH - Royals (DR-ABC123)", applied_tags: ["new-stage", "pending"] }), forum(), apply()]);
+  assert.equal(await nameOnly.api.setThreadStageTag(THREAD, "👀 Awaiting Review", { serviceLevel: "pending" }), true);
+  assert.deepEqual(nameOnly.calls[2].body, { name: "🟡 PENDING REVIEW — Royals (DR-ABC123)" });
+  nameOnly.done();
 
   const taggedArchive = harness([getThread({ ...activeThread, thread_metadata: { archived: true } })]);
   assert.equal(await taggedArchive.api.setThreadStageTag(THREAD, "👀 Awaiting Review"), false);
@@ -290,7 +324,55 @@ async function main() {
   assert.equal(await tagLimit.api.setThreadStageTag(THREAD, "👀 Awaiting Review"), false, "Never replace or exceed the forum's available tag limit");
   tagLimit.done();
 
-  console.log("Discord summary transport: offline ownership, upsert, nonce, retry, pin, archive and stage-tag tests passed.");
+  const noSlot = harness([
+    getThread({ ...activeThread, applied_tags: ["new-stage", "rush", "manual-0"] }),
+    { path: `/channels/${FORUM}`, data: { available_tags: [
+      tags[1], tags[2], ...Array.from({ length: 18 }, (_, i) => ({ id: `manual-${i}`, name: `Custom ${i}` })),
+    ] } }, apply(),
+  ]);
+  assert.equal(await noSlot.api.setThreadStageTag(THREAD, "👀 Awaiting Review", { serviceLevel: "standard" }), false);
+  assert.deepEqual(noSlot.calls[2].body, { name: "🟢 STANDARD — Royals (DR-ABC123)", applied_tags: ["new-stage", "manual-0"] },
+    "Even when a matching label cannot be created remove the stale Rush flag and use the new title");
+  noSlot.done();
+
+  for (const bad of [
+    { ...activeThread, thread_metadata: { archived: true } },
+    { ...activeThread, thread_metadata: { archived: false, locked: true } },
+    { ...activeThread, id: MESSAGE },
+    { ...activeThread, thread_metadata: undefined },
+  ]) {
+    const test = harness([getThread(bad), getThread(bad)]);
+    assert.equal(await test.api.setThreadStageTag(THREAD, "👀 Awaiting Review", { serviceLevel: "rush" }), false);
+    assert.equal(await test.api.sendDesignerScheduleAlert(THREAD, "Rush", "event-1"), false);
+    assert.equal(test.calls.length, 2, "No write for an archived, locked or unexpected channel");
+    test.done();
+  }
+
+  const content = "🟠 RUSH — Print files due Friday @here @everyone <@123> <@&456>";
+  const alert = harness([getThread(), { ...createMessage(), status: 500 }, createMessage()]);
+  assert.equal(await alert.api.sendDesignerScheduleAlert(THREAD, content, "event-1"), true);
+  const posted = alert.calls[1].body!;
+  assert.deepEqual(posted, alert.calls[2].body);
+  assert.equal(posted.content, `<@${DESIGNER}> ${content}`);
+  assert.deepEqual(posted.allowed_mentions, { parse: [], users: [DESIGNER] });
+  assert.equal(posted.enforce_nonce, true);
+  assert.match(String(posted.nonce), /^[a-f0-9]{25}$/);
+  alert.done();
+  const silent = harness([getThread(), createMessage(), getThread(), createMessage()], "offline-token", null);
+  assert.equal(await silent.api.sendDesignerScheduleAlert(THREAD, content, "event-1"), true);
+  assert.deepEqual(silent.calls[1].body?.allowed_mentions, { parse: [] });
+  assert.equal(silent.calls[1].body?.content, content);
+  assert.equal(silent.calls[1].body?.nonce, posted.nonce);
+  assert.equal(await silent.api.sendDesignerScheduleAlert(THREAD, content, "event-2"), true);
+  assert.notEqual(silent.calls[3].body?.nonce, posted.nonce);
+  silent.done();
+  for (const failure of [{ status: 403 }, { error: "timeout" as const }, { data: { ...message, channel_id: FORUM } }]) {
+    const test = harness([getThread(), { ...createMessage(), ...failure }]);
+    assert.equal(await test.api.sendDesignerScheduleAlert(THREAD, "Rush", "event-1"), false);
+    test.done();
+  }
+
+  console.log("Discord summary transport: offline ownership, upsert, nonce, retry, pin, archive, stage, priority and designer alert tests passed.");
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -12,10 +12,13 @@ import { adminEnabled, getAdminSession, canAccess, canAccessApi } from "@/lib/ad
 import { toE164 } from "@/lib/sms";
 import { AdminPageHeader } from "@/components/admin-page-header";
 import { ManageTabs, type ManageTab } from "@/components/manage-tabs";
+import { loadDesignerSchedules } from "@/lib/designer-schedule-store";
+import { DesignerSchedulePanel } from "@/components/designer-schedule-panel";
 import { DesignManagePanel } from "@/components/design-manage-panel";
 import { DesignConversation } from "@/components/design-conversation";
 import { needsTextReview } from "@/lib/customer-text-review";
 import { AiDesignStudio } from "@/components/ai-design-studio";
+import type { ProofSpec } from "@/lib/slugger-proof";
 import { DesignProgress } from "@/components/design-progress";
 import { PrintFileThumbs } from "@/components/print-file-thumbs";
 import { TeamStoreTeaser } from "@/components/team-store-teaser";
@@ -55,7 +58,7 @@ const STATUS_TONES: Record<string, string> = {
 function fmtDate(value: Date | null | undefined) {
   if (!value) return "Not provided";
   return value.toLocaleDateString("en-US", {
-    timeZone: "America/New_York",
+    timeZone: "UTC",
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -65,7 +68,10 @@ function fmtDate(value: Date | null | undefined) {
 // Staff/designer workspace for a single design request, inside the admin
 // sidebar chrome (not the public marketing header). Same building blocks as the
 // old /design/manage page, but organized into tabs so it's not one long scroll.
-export default async function AdminDesignRequestPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function AdminDesignRequestPage({ params, searchParams }: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string }>;
+}) {
   if (!adminEnabled()) redirect("/admin");
   const session = await getAdminSession();
   if (!session) redirect("/admin/login");
@@ -73,7 +79,7 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
   const restricted = session.role === "designer";
   if (!dbEnabled()) redirect("/admin");
 
-  const { id } = await params;
+  const [{ id }, { tab }] = await Promise.all([params, searchParams]);
   const request = await getById(id);
   if (!request) redirect("/admin/design-requests");
 
@@ -82,7 +88,10 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
   const smsPhone = !restricted && request.contactPhone ? toE164(request.contactPhone) : null;
 
   // Linked-order production data (same derivation as the old manage page).
-  const linkedOrder = await getByDesignRequestId(request.id);
+  const [linkedOrder, schedules] = await Promise.all([
+    getByDesignRequestId(request.id),
+    loadDesignerSchedules({ designRequestIds: [request.id] }).catch(() => null),
+  ]);
   const funded = linkedOrder && (linkedOrder.depositPaidAt || linkedOrder.invoicePaidAt || ["in_production", "paid"].includes(linkedOrder.status));
   const orderProofMode = !linkedOrder ? "review"
     : ["shipped", "cancelled"].includes(linkedOrder.status) ? "locked"
@@ -124,7 +133,9 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
   const estimatedWhiteLabelFee = estimatedWhiteLabelPieces && estimatedWhiteLabelPieces > 0
     ? whiteLabelFeeCents(estimatedWhiteLabelPieces)
     : null;
-  const whiteLabelPricingLocked = Boolean(linkedOrder?.invoiceUrl || linkedOrder?.depositPaidAt || linkedOrder?.invoicePaidAt);
+  const whiteLabelPricingLocked = Boolean(linkedOrder && (linkedOrder.invoiceUrl || linkedOrder.depositPaidAt || linkedOrder.invoicePaidAt ||
+    linkedOrder.fullInvoiceUrl || linkedOrder.balanceInvoiceUrl || linkedOrder.quotedTotalCents != null || linkedOrder.specConfirmedAt ||
+    !["draft","collecting","submitted"].includes(linkedOrder.status)));
 
   let waitingOn = "Slugger";
   if (!needsAction && request.status === "in_design") waitingOn = "Design team";
@@ -217,7 +228,7 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
       />
 
       {managePanel("overview")}
-      {canAccessApi(session.role, "money") ? <AdminDiscordSummary key={request.id} designRequestId={request.id} /> : null}
+      {canAccessApi(session.role, "money") ? <AdminDiscordSummary key={schedules?.get(request.id)?.version ?? request.id} designRequestId={request.id} /> : null}
     </div>
   );
 
@@ -363,6 +374,17 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
     .map((m) => m.text.trim())
     .filter(Boolean);
   const latestChangeRequest = [...crNotes, ...laterMsgs].join("; ") || undefined;
+  // The proof URL array preserves send order, unlike JSON object keys. Only
+  // use corrections for this specific render, never another option or cut.
+  const lastSentByRender: Record<string, ProofSpec> = {};
+  const lastMasterByRender: Record<string, string | undefined> = {};
+  for (const url of request.proofImages ?? []) {
+    const sent = request.aiDesignState?.sentProofs?.[url];
+    if (!sent) continue;
+    lastSentByRender[sent.sourceUrl] = sent.spec;
+    // Sending the original colors again clears any older recolor link.
+    lastMasterByRender[sent.sourceUrl] = sent.masterUrl;
+  }
   const studioInspiration = [
     ...new Set([
       ...(request.inspirationImages ?? []),
@@ -426,6 +448,11 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
           teamName={request.teamName}
           latestChangeRequest={latestChangeRequest}
           initialVersions={request.aiDesignState?.versions ?? []}
+          lastSentByRender={lastSentByRender}
+          lastMasterByRender={lastMasterByRender}
+          briefColors={request.colorHexes ?? []}
+          briefSport={request.sport ?? request.aiDesignState?.sport}
+          briefStyle={request.jerseyStyle ?? request.aiDesignState?.style}
           inspirationImages={studioInspiration}
         />
       ),
@@ -455,6 +482,11 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
         <p className={`mt-1 text-base ${needsAction ? "font-medium text-amber-200" : "text-foreground"}`}>{nextAction}</p>
       </section>
 
+      <div className="mt-4">
+        <DesignerSchedulePanel key={request.id} designRequestId={request.id}
+          schedule={schedules?.get(request.id)} readOnly={!canAccessApi(session.role, "money")} />
+      </div>
+
       <section aria-label="Request summary" className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="border border-line bg-steel/50 p-4">
           <p className="text-[10px] uppercase tracking-[0.14em] text-muted">Waiting on</p>
@@ -463,7 +495,7 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
         <div className="border border-line bg-steel/50 p-4">
           <p className="text-[10px] uppercase tracking-[0.14em] text-muted">Customer in-hand date</p>
           <p className={`mt-1 text-base tabular-nums ${deadlineTone}`}>{fmtDate(request.neededBy)}</p>
-          {request.rush && <p className="mt-0.5 text-xs text-amber-300">Rush timeline</p>}
+          {request.rush && <p className="mt-0.5 text-xs text-amber-300">{request.rushApprovedAt ? "Rush service confirmed" : "Expedited date requested"}</p>}
         </div>
         <div className="border border-line bg-steel/50 p-4">
           <p className="text-[10px] uppercase tracking-[0.14em] text-muted">Revisions</p>
@@ -487,7 +519,7 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
       {!restricted ? (
         <AdminDesignWhiteLabel
           designRequestId={request.id}
-          whiteLabel={request.whiteLabel}
+          whiteLabel={linkedOrder?.whiteLabel ?? request.whiteLabel}
           estimatedPieces={estimatedWhiteLabelPieces ? String(estimatedWhiteLabelPieces) : request.estimatedPieces ?? null}
           estimatedFeeCents={estimatedWhiteLabelFee}
           locked={whiteLabelPricingLocked}
@@ -500,7 +532,7 @@ export default async function AdminDesignRequestPage({ params }: { params: Promi
       ) : null}
 
       <div className="mt-6">
-        <ManageTabs tabs={tabs} defaultTab={nextTab} />
+        <ManageTabs tabs={tabs} defaultTab={tabs.some(t => t.key === tab) ? tab : nextTab} />
       </div>
     </div>
   );

@@ -12,5 +12,5 @@ export default async function InboxPage() {
   if (!session) redirect("/admin/login");
   if (!canAccessApi(session.role, "money")) redirect("/admin");
   if (!dbEnabled()) return <p className="p-5">The order database is unavailable.</p>;
-  return <><MarkStaffDevice /><TeamInbox sender={session.name} /></>;
+  return <><MarkStaffDevice /><TeamInbox sender={session.name} showGmail={session.role === "owner"} /></>;
 }

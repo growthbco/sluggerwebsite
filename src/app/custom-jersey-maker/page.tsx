@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DesignLab } from "@/components/design-lab";
+import css from "@/components/team-tools.module.css";
 
 const FAQS = [
+  { q: "Can you make a real jersey from a picture I made in ChatGPT?", a: "Yes. Upload the picture as inspiration in a free design request. Include your team colors, garment style and any original logo files. A designer will check the details and send a proof for you to review. Check spelling, numbers and logo placement on that proof before ordering." },
   { q: "Is the custom jersey maker free?", a: "Your first concept is free, and adding your email unlocks several more. If you want to keep designing, a one-time $10 session lets you generate as much as you like - and that $10 credits toward your order. There's no separate design fee, and you only pay when you place a real order." },
   { q: "How accurate is the AI mockup?", a: "The mockup is a concept to spark ideas and show your colors and layout front and back. Once you like a direction, our in-house designer redraws it into a clean, production-ready proof. What you approve on that proof is exactly what we produce." },
-  { q: "What happens after I generate a design?", a: "Save or share your concept, then start a free design request. A real Slugger Athletics designer refines it, sends you a proof to approve (revisions included), and only then do we go to production." },
+  { q: "What happens after I generate a design?", a: "Save or share your concept, then start a free design request. A Slugger Athletics designer refines it and sends a proof for review. Production starts after final approval, the completed roster and the required payment." },
   { q: "Do I have to place an order to use it?", a: "No purchase required. Your first concept is free, and adding your email unlocks several more. If you want to keep going, a one-time $10 design session lets you design as much as you like - and that $10 comes right off your order when you're ready. Either way there's no commitment to buy; reach out whenever a concept is ready to become real uniforms." },
   { q: "What can I design?", a: "Jerseys for baseball, softball, basketball, soccer, flag football, volleyball, and more - plus fitted Flexfit hats and mesh-back snapbacks built from our real cap samples. Jerseys start at $28 with names, numbers, and unlimited colors included." },
   { q: "Can I upload my own logo or sketch?", a: "Yes. Drop in a logo file or even a hand-drawn sketch and the tool works it into the concept. Our designer then cleans it up for print." },
@@ -39,22 +41,22 @@ export const metadata: Metadata = {
 export default async function DesignLabPage({ searchParams }: { searchParams: Promise<{ key?: string; ladder?: string; paid?: string }> }) {
   const { key, ladder, paid } = await searchParams;
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-14">
-      <span className="display text-brand text-sm">Free To Try · Jerseys, Fitted Hats &amp; Snapbacks · Made Real By Our Designer</span>
-      <h1 className="display text-4xl sm:text-5xl text-foreground mt-1">Custom Jersey &amp; Hat Maker</h1>
-      <p className="mt-3 text-muted max-w-2xl">
-        Choose a uniform, fitted Flexfit cap, or mesh-back snapback; drop in a logo or even a
-        hand-drawn sketch; and see a concept in seconds in your exact colors.
-      </p>
-      <div className="mt-10">
-        <DesignLab testKey={key} ladder={ladder === "1"} paidJustNow={paid === "1"} />
-      </div>
+    <div className={css.tool}>
+      <header className={css.intro}>
+        <div>
+          <p className="shop-label">Design with AI</p>
+          <h1 className="display">Custom Jersey &amp; <span>Hat Maker</span></h1>
+          <p>Choose your gear and colors, then add a logo or sketch. Your first concept is free.</p>
+        </div>
+        <Link href="/design" className={css.alternate}>Work with a designer</Link>
+      </header>
+      <DesignLab testKey={key} ladder={ladder === "1"} paidJustNow={paid === "1"} />
 
       {/* Explanatory content + FAQ (SEO + AI-answer citability) */}
-      <section className="mt-20 border-t border-line pt-14">
+      <section className={css.guide}>
         <h2 className="display text-3xl text-foreground">Design your own jersey or hat online, free</h2>
         <p className="mt-3 text-muted max-w-3xl">
-          Our builder lets you design a team jersey, fitted Flexfit cap, or snapback online in
+          Our builder lets you design a <Link href="/team-uniforms" className="text-brand hover:underline">team jersey</Link>, fitted Flexfit cap, or snapback online in
           seconds - no design skills needed. Describe the look, choose your colors, and add a logo
           or sketch, and you&apos;ll see a production-friendly concept instantly. It&apos;s the fastest way to explore ideas
           before a real designer builds your production-ready proof. Try it free, then{" "}
@@ -78,7 +80,7 @@ export default async function DesignLabPage({ searchParams }: { searchParams: Pr
           <div className="mt-6 divide-y divide-[color:var(--line)] border-y border-line">
             {FAQS.map((f) => (
               <details key={f.q} className="group py-4">
-                <summary className="cursor-pointer list-none flex items-center justify-between gap-3 text-foreground display">
+                <summary className="cursor-pointer list-none flex items-center justify-between gap-3 text-foreground font-semibold">
                   {f.q}
                   <span className="text-muted transition-transform group-open:rotate-45">＋</span>
                 </summary>

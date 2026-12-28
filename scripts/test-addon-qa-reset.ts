@@ -72,9 +72,9 @@ async function main() {
     // 3. Add-on of 3 jerseys, then the webhook's paid handler.
     console.log("3) Creating 3-jersey add-on and marking it paid (webhook path)...");
     const { rows, totalCents } = priceAddonRows(before, [
-      { key: "jersey", size: "M", name: "GARCIA", number: "7", quantity: 1 },
-      { key: "jersey", size: "L", name: "LEE", number: "12", quantity: 1 },
-      { key: "jersey", size: "XL", name: "BROWN", number: "23", quantity: 1 },
+      { key: "jersey", size: "Medium", name: "GARCIA", number: "7", quantity: 1 },
+      { key: "jersey", size: "Large", name: "LEE", number: "12", quantity: 1 },
+      { key: "jersey", size: "X-Large", name: "BROWN", number: "23", quantity: 1 },
     ]);
     check("add-on priced", rows.length === 3 && totalCents > 0, `${rows.length} rows, $${(totalCents / 100).toFixed(2)}`);
     const addon = await createAddon(orderId, rows, totalCents);

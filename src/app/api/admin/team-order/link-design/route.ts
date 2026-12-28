@@ -1,10 +1,10 @@
 import { approvedDesignOptions } from "@/lib/approved-design-options";
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
 import { teamOrders } from "@/db/schema";
 import { isAdmin } from "@/lib/admin-auth";
-import { getRoster, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
+import { getRoster, teamOrderDiscordHandoff } from "@/lib/team-orders";
 import { getById, markOrdered, approvedMockupImages } from "@/lib/design-requests";
 import { postTeamOrderToDiscord } from "@/lib/discord";
 import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
@@ -32,10 +32,17 @@ export async function POST(req: Request) {
   const design = await getById(body.designRequestId);
   if (!design) return NextResponse.json({ error: "Design not found" }, { status: 404 });
 
-  await db
+  // Linking never changes accepted pricing or opts a customer into a fee.
+  if (order.whiteLabel !== design.whiteLabel) {
+    return NextResponse.json({ error: "The branding choices differ. Confirm the customer's selection and reconcile the order before linking." }, { status: 409 });
+  }
+  const [linked] = await db
     .update(teamOrders)
     .set({ designRequestId: design.id, discordThreadId: design.discordThreadId, updatedAt: new Date() })
-    .where(eq(teamOrders.id, order.id));
+    .where(and(eq(teamOrders.id, order.id), eq(teamOrders.whiteLabel, design.whiteLabel),
+      sql`exists (select 1 from design_requests where id = ${design.id} and white_label = ${order.whiteLabel})`))
+    .returning({id: teamOrders.id});
+  if (!linked) return NextResponse.json({error:"The branding choice changed. Refresh before linking."}, { status: 409 });
 
   // Best-effort: mark the design ordered + drop the roster into its thread so
   // the whole project is together in Discord.
@@ -46,9 +53,10 @@ export async function POST(req: Request) {
   }
   try {
     const roster = await getRoster(order.id);
-    const discordThreadId = await ensureTeamOrderDiscordThread(order.id);
+    const { discordThreadId, designerSchedule } = await teamOrderDiscordHandoff(order.id);
     await postTeamOrderToDiscord(
       {
+        designerSchedule,
         reference: order.reference,
         teamName: order.teamName,
         contactName: order.contactName,

@@ -3,6 +3,7 @@
 // are bought at actual cost from the admin dashboard.
 
 import { SHIPPING_MARGIN } from "@/lib/team-stores";
+import { defaultBoxDimensions, type BoxDimensions } from "@/lib/order-shipping-parcel";
 
 const API = "https://api.goshippo.com";
 
@@ -46,17 +47,11 @@ type ShippoRate = {
   included_insurance_price?: string | null;
 };
 
-function parcelFor(weightOz: number) {
-  // One box class up to 10 lb (16x12x8 is just over the USPS "cubic" volume
-  // threshold, so everything prices by weight): keeps quotes monotonic -
-  // adding an item can never make shipping cheaper, which buyers read as a
-  // bug. Above 10 lb, a large box (dim-weight applies, real for big hauls).
-  const dims =
-    weightOz <= 160
-      ? { length: "16", width: "12", height: "8" }
-      : { length: "18", width: "16", height: "12" };
+function parcelFor(weightOz: number, dims = defaultBoxDimensions(weightOz)) {
   return {
-    ...dims,
+    length: String(dims.length),
+    width: String(dims.width),
+    height: String(dims.height),
     distance_unit: "in",
     weight: String(Math.max(1, Math.round(weightOz))),
     mass_unit: "oz",
@@ -92,6 +87,7 @@ export async function getRates(
   to: { zip: string; street1?: string; street2?: string; city?: string; state?: string; name?: string },
   weightOz: number,
   insuranceValueCents = 0,
+  dimensions?: BoxDimensions,
 ): Promise<QuotedRate[]> {
   if (!shippoEnabled()) throw new Error("SHIPPO_API_KEY not configured");
   const res = await fetch(`${API}/shipments/`, {
@@ -109,7 +105,7 @@ export async function getRates(
         zip: to.zip,
         country: "US",
       },
-      parcels: [parcelFor(weightOz)],
+      parcels: [parcelFor(weightOz, dimensions)],
       // Omitting provider tells Shippo to use its recommended XCover policy
       // rather than carrier-declared-value coverage.
       ...(insuranceValueCents > 0
@@ -135,9 +131,10 @@ export async function getLabelRates(
   to: { name: string; street1: string; street2?: string; city: string; state: string; zip: string },
   weightOz: number,
   insuranceValueCents = 0,
+  dimensions?: BoxDimensions,
 ): Promise<QuotedRate[]> {
   if (!labelReady()) throw new Error("Set SHIP_FROM_STREET (your ship-from address) before buying labels.");
-  return getRates(to, weightOz, insuranceValueCents);
+  return getRates(to, weightOz, insuranceValueCents, dimensions);
 }
 
 /** Cheapest ground charge for a ZIP + weight, with a monotonicity guard:

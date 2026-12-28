@@ -52,6 +52,9 @@ function harness(extra: Record<string, unknown> = {}, concurrentChange = false) 
     } }),
   };
   const api = loadSource("lib/team-orders.ts", {
+    "@/lib/approved-design-options": {},
+    "@/lib/design-requests": {},
+    "@/lib/design-jersey": { approvedJerseyKey: () => null },
     "node:crypto": { randomUUID: () => "offline-token" },
     "drizzle-orm": {
       eq: (...args: unknown[]) => ({ eq: args }), and: (...args: unknown[]) => ({ and: args.filter(Boolean) }), ne: () => ({}), asc: () => ({}),

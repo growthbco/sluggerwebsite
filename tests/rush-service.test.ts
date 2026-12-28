@@ -10,6 +10,15 @@ import * as pricing from "../src/lib/team-order-pricing";
 import { buildCustomerOrderSpec } from "../src/lib/order-spec";
 import * as shipping from "../src/lib/team-order-shipping";
 import * as tax from "../src/lib/pricing";
+import * as orderItems from "../src/lib/order-items";
+import * as jersey from "../src/lib/design-jersey";
+import * as approvedDesigns from "../src/lib/approved-design-options";
+import * as names from "../src/lib/name-placement";
+import * as garment from "../src/lib/garment-price-guard";
+import * as validation from "../src/lib/roster-validation";
+import * as discordShipping from "../src/lib/team-order-discord-shipping";
+import * as destination from "../src/lib/team-invoice-destination";
+import * as rushPricing from "../src/lib/rush-pricing";
 import { loadModule } from "./load-module";
 
 test("rush fee cutoff is 50 billable pieces, not players or setup fees", () => {
@@ -39,6 +48,16 @@ test("rush fee cutoff is 50 billable pieces, not players or setup fees", () => {
   assert.equal(spec.merchandiseSubtotalCents, mixed.totalCents);
 });
 
+const jerseyOrder = {
+  teamName: "Synthetic team", sport: "Baseball", jerseyStyle: "Crew neck", jerseyMaterial: "mesh",
+  items: ["jersey"], whiteLabel: false, localPickup: false, requiresNames: true,
+  approvedDesignUrl: "https://test.invalid/approved.png",
+};
+const jerseyRoster = (quantity: number) => Array.from({ length: quantity }, (_, i) => ({
+  id: "player-" + i, playerName: "Player " + (i + 1), playerNumber: String(i + 1),
+  sizes: { jersey: "Large" }, quantity: 1,
+}));
+
 async function fixture() {
   const pg = new PGlite();
   const columns = getTableConfig(schema.teamOrders).columns;
@@ -48,26 +67,29 @@ async function fixture() {
   const db = drizzle(pg);
   const id = "10000000-0000-0000-0000-000000000001";
   await db.insert(schema.teamOrders).values({
-    id, reference: "TEST", teamName: "Synthetic team", contactName: "Coach",
+    ...jerseyOrder, id, reference: "TEST", contactName: "Coach",
     contactEmail: "test@example.invalid", status: "collecting", manageToken: "valid",
-    rushShipping: false, customJerseyCents: 2700, items: ["jersey"],
+    rushShipping: false, customJerseyCents: 2700, turnaroundTier: "standard",
     priorityFeeCents: 0, updatedAt: new Date("2026-09-04T20:00:00Z"),
   });
   const service = loadModule<typeof import("../src/lib/customer-production-service")>("src/lib/customer-production-service.ts", {
     "@/db": { getDb: () => db }, "@/db/schema": schema,
   });
   const read = async () => (await db.select().from(schema.teamOrders).where(eq(schema.teamOrders.id, id)))[0];
+  const refreshed: string[] = [];
+  const summary = { scheduleDiscordOrderSummaryRefresh: (orderId: string) => refreshed.push(orderId) };
   const route = loadModule<typeof import("../src/app/api/team-order/[token]/service/route")>("src/app/api/team-order/[token]/service/route.ts", {
     "@/db": { dbEnabled: () => true },
     "@/lib/team-orders": { getByManageToken: async (token: string) => token === "valid" ? read() : null,
-      getRoster: async () => [{ sizes: { jersey: "Large" }, quantity: 16 }] },
+      getRoster: async () => jerseyRoster(16) },
+    "@/lib/discord-project-summary": summary,
     "@/lib/team-order-pricing": pricing,
     "@/lib/customer-production-service": service,
   });
   const post = async (choice: string, updatedAt?: string, token = "valid") => route.PATCH(new Request("http://test.invalid", {
     method: "PATCH", body: JSON.stringify({ service: choice, updatedAt: updatedAt ?? (await read()).updatedAt.toISOString() }),
   }), { params: Promise.resolve({ token }) });
-  return { pg, db, id, post, read, service };
+  return { pg, db, id, post, read, service, refreshed, summary };
 }
 
 test("customer can select Rush for 16 jerseys then return to Standard without changing unit price", async () => {
@@ -83,7 +105,10 @@ test("customer can select Rush for 16 jerseys then return to Standard without ch
     assert.equal((await f.read()).customJerseyCents, 2700);
     assert.equal((await f.read()).shippingChargedCents, null);
     assert.equal((await f.post("standard", oldDate)).status, 409);
-    assert.equal((await f.post("standard")).status, 200);
+    const standard = await f.post("standard");
+    assert.equal(standard.status, 200);
+    assert.deepEqual(await standard.json(), { ok: true, rushFeeCents: 0, totalCents: 43200 });
+    assert.deepEqual(f.refreshed, [f.id, f.id]);
     assert.equal((await f.read()).rushShipping, false);
   } finally { await f.pg.close(); }
 });
@@ -94,14 +119,18 @@ test("submitted, invoiced, paid, priority and staff-arranged orders are locked",
     const baseline = await f.read();
     for (const patch of [
       { status: "submitted" as const }, { status: "quoted" as const }, { status: "cancelled" as const },
-      { depositPaidAt: new Date() }, { invoicePaidAt: new Date() }, { shippedAt: new Date() },
+      { depositPaidAt: new Date() }, { invoicePaidAt: new Date() }, { shippedAt: new Date() }, { deliveredAt: new Date() },
       { invoiceUrl: "https://test.invalid/invoice" }, { fullInvoiceUrl: "https://test.invalid/full" },
       { balanceInvoiceUrl: "https://test.invalid/balance" }, { quotedTotalCents: 43000 },
       { turnaroundTier: "priority" }, { priorityFeeCents: 100 }, { timelineStartAt: new Date() },
       { promisedInHandAt: new Date() },
     ]) {
       await f.db.update(schema.teamOrders).set(patch).where(eq(schema.teamOrders.id, f.id));
-      assert.equal((await f.post("rush")).status, 409, JSON.stringify(patch));
+      const blocked = await f.post("rush");
+      assert.equal(blocked.status, 409, JSON.stringify(patch));
+      // A locked order needs staff help. Retrying from a refreshed tab cannot unlock it.
+      assert.match((await blocked.json()).error, /contact .*rush/i, JSON.stringify(patch));
+      assert.deepEqual(f.refreshed, []);
       assert.equal((await f.read()).rushShipping, false);
       await f.db.update(schema.teamOrders).set(baseline).where(eq(schema.teamOrders.id, f.id));
     }
@@ -122,6 +151,8 @@ test("write-time guards reject an invoice or submission arriving after the draft
 
 test("Rush invoice charges the correct fee, requires full payment, and adds no shipping", async () => {
   const f = await fixture();
+  const records: string[] = [];
+  const messages: Array<{ stage: string; payUrl: string; payFullUrl?: string; shippingIncludedWithRush: boolean; shipCents: number; dueCents: number; roster: { item: string; size: string }[]; lines: pricing.QuoteLine[] }> = [];
   const prices: Array<{ unit_amount: number; product_data?: { name: string } }> = [];
   const links: Array<{ metadata: Record<string, string>; optional_items?: unknown; line_items: unknown[] }> = [];
   let quantity = 49;
@@ -130,13 +161,34 @@ test("Rush invoice charges the correct fee, requires full payment, and adds no s
     prices: { create: async (input: typeof prices[number]) => { prices.push(input); return { id: "price_" + prices.length }; } },
     paymentLinks: { create: async (input: typeof links[number]) => { links.push(input); return { id: "pl_test", url: "https://test.invalid/new", metadata: input.metadata }; } },
   };
+  // Execute pricing holds and garment checks, with no CRM or supplier network access.
+  const cost = loadModule<typeof import("../src/lib/designer-invoices")>("src/lib/designer-invoices.ts", {
+    "@/db": {}, "@/db/schema": schema, "@/lib/order-items": orderItems,
+  });
+  const { invoiceRosterEntries } = loadModule<typeof import("../src/lib/team-orders")>("src/lib/team-orders.ts", {
+    "@/db": {}, "@/db/schema": schema, "@/lib/order-items": orderItems, "@/lib/name-placement": names,
+    "@/lib/approved-design-options": approvedDesigns, "@/lib/design-jersey": jersey,
+    "@/lib/design-requests": {}, "@/lib/roster-validation": validation,
+  });
+  const profit = loadModule<typeof import("../src/lib/team-order-profit")>("src/lib/team-order-profit.ts", {
+    "@/db": {}, "@/db/schema": schema, "@/lib/designer-invoices": cost,
+    "@/lib/garment-price-guard": garment, "@/lib/order-items": orderItems,
+    "@/lib/team-order-pricing": pricing, "@/lib/rush-pricing": rushPricing,
+  });
   const invoice = loadModule<typeof import("../src/lib/team-order-invoicing")>("src/lib/team-order-invoicing.ts", {
     "@/db": { getDb: () => f.db }, "@/db/schema": schema,
-    "@/lib/team-orders": { getRoster: async () => [{ size: "Large", quantity }], invoiceRosterEntries: () => [] },
-    "@/lib/team-order-pricing": pricing, "@/lib/pricing": tax,
-    "@/lib/email": { emailTeamOrderInvoice: async (input: { shippingIncludedWithRush: boolean; shipCents: number; stage: string }) => {
-      assert.equal(input.shippingIncludedWithRush, true); assert.equal(input.shipCents, 0); assert.equal(input.stage, "full"); return true;
+    "@/lib/team-orders": { getRoster: async () => jerseyRoster(quantity), invoiceRosterEntries },
+    "@/lib/team-invoice-destination": destination,
+    "@/lib/team-order-discord-shipping": discordShipping,
+    "@/lib/garment-price-guard": garment,
+    "@/lib/discord-project-summary": f.summary,
+    "@/lib/team-order-profit": { ...profit, getRecordedProduction: async () => null, getRequestedProducts: async () => null },
+    "@/lib/order-history": { recordInvoiceEmail: async (_order: unknown, stage: string, sent: boolean) => {
+      assert.equal(sent, true);
+      records.push(stage);
     } },
+    "@/lib/team-order-pricing": pricing, "@/lib/pricing": tax,
+    "@/lib/email": { emailTeamOrderInvoice: async (input: typeof messages[number]) => { messages.push(input); return true; } },
     "@/lib/stripe": { getStripe: () => stripe },
     "@/lib/customers": { getCustomer: async () => null },
     "@/lib/sms": { smsIfConsented: async () => undefined },
@@ -147,11 +199,11 @@ test("Rush invoice charges the correct fee, requires full payment, and adds no s
   try {
     for (quantity of [49, 50]) {
       await f.db.update(schema.teamOrders).set({
-        status: "submitted", rushShipping: true, invoiceUrl: null, fullInvoiceUrl: null,
+        status: "submitted", rushShipping: true, turnaroundTier: "rush", invoiceUrl: null, fullInvoiceUrl: null, quotedTotalCents: null, depositCents: null,
         embroideryFeeWaived: true, taxExempt: true,
       }).where(eq(schema.teamOrders.id, f.id));
       const result = await invoice.sendTeamOrderInvoice({ teamOrderId: f.id, stage: "deposit", ship: "auto" });
-      assert.equal(result.ok, true);
+      assert.equal(result.ok, true, JSON.stringify(result));
       assert.equal(result.stage, "full");
       assert.equal(result.totalCents, quantity * 2700 + (quantity === 49 ? 10000 : 15000));
       assert.equal(result.dueCents, result.totalCents);
@@ -161,7 +213,25 @@ test("Rush invoice charges the correct fee, requires full payment, and adds no s
       assert.equal(links.at(-1)!.optional_items, undefined);
       assert.equal(links.at(-1)!.line_items.length, 1);
       assert.equal(prices.at(-1)!.unit_amount, result.totalCents);
+      const mail = messages.at(-1)!;
+      assert.equal(mail.stage, "full");
+      assert.equal(mail.shippingIncludedWithRush, true);
+      assert.equal(mail.shipCents, 0);
+      assert.equal(mail.dueCents, result.totalCents);
+      assert.equal(mail.roster.length, quantity);
+      assert.ok(mail.roster.every(player => player.item === "Jersey" && player.size === "Large"));
+      assert.equal(mail.payUrl, result.invoiceUrl);
+      assert.equal(mail.payFullUrl, undefined);
+      assert.equal(mail.lines.find(line => /Rush/.test(line.label))?.totalCents, quantity === 49 ? 10000 : 15000);
+      const saved = await f.read();
+      assert.equal(saved.invoiceUrl, result.invoiceUrl);
+      assert.equal(saved.fullInvoiceUrl, saved.invoiceUrl);
+      assert.equal(saved.quotedTotalCents, result.totalCents);
     }
+    assert.equal(links.length, 2);
+    assert.equal(messages.length, 2);
+    assert.deepEqual(records, ["full", "full"]);
+    assert.deepEqual(f.refreshed, [f.id, f.id]);
     assert.equal(shipping.shouldChargeAdditionalTeamOrderShipping({ rushShipping: false, localPickup: false }), true);
     assert.equal(shipping.shouldChargeAdditionalTeamOrderShipping({ rushShipping: true, ship: "auto" }), false);
   } finally { await f.pg.close(); }
@@ -172,20 +242,22 @@ test("submission rejects a Rush or total changed in another tab before any write
     "@/db": { dbEnabled: () => true, getDb: () => { throw new Error("Must reject before writes"); } },
     "@/db/schema": schema, "@/lib/team-order-invoicing": {},
     "@/lib/team-orders": {
-      getByManageToken: async () => ({ id: "test", status: "collecting", rushShipping: true, items: ["jersey"] }),
-      getRoster: async () => [{ size: "Large" }],
+      getByManageToken: async () => ({ ...jerseyOrder, id: "test", status: "collecting", rushShipping: true }),
+      getRoster: async () => jerseyRoster(16),
+      submitTeamOrder: () => assert.fail("A stale review cannot submit the roster"),
     },
-    "@/lib/order-items": { minPiecesForItems: () => 6, missingCheerSizeLabels: () => [] },
-    "@/lib/discord": {}, "@/lib/design-requests": {}, "@/lib/discord-bot": {},
-    "@/lib/team-order-pricing": { computeTeamOrderQuote: () => ({ totalCents: 54800 }) },
-    "@/lib/order-spec": {},
+    "@/lib/order-items": orderItems, "@/lib/approved-design-options": approvedDesigns,
+    "@/lib/garment-price-guard": garment, "@/lib/roster-validation": validation,
+    "@/lib/discord": {}, "@/lib/design-requests": {}, "@/lib/discord-project-summary": {},
+    "@/lib/team-order-pricing": pricing, "@/lib/name-placement": names,
+    "@/lib/order-spec": { buildCustomerOrderSpec },
   });
   for (const [rushShipping, reviewedTotalCents] of [[false, 54800], [true, 44800]]) {
     const response = await route.POST(new Request("http://test.invalid", {
       method: "POST", body: JSON.stringify({ specConfirmed: true, deliveryTermsAccepted: true, rushShipping, reviewedTotalCents }),
     }), { params: Promise.resolve({ token: "test" }) });
     assert.equal(response.status, 409);
-    assert.match((await response.json()).error, /Refresh and review/);
+    assert.match((await response.json()).error, /price or production speed changed.*Refresh and review/);
   }
 });
 

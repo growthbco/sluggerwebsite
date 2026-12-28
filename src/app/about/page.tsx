@@ -1,3 +1,4 @@
+import { ShopIntro } from "@/components/shop-intro";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { MANUFACTURING_COPY } from "@/lib/customer-policy";
@@ -29,21 +30,21 @@ export default function AboutPage() {
     <div>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
 
-      <section className="mx-auto max-w-4xl px-4 sm:px-6 py-16 text-center">
-        <span className="display text-brand text-sm">Ocala, Florida · Ships Nationwide</span>
-        <h1 className="display text-4xl sm:text-6xl text-foreground mt-2">About Slugger Athletics</h1>
+      <ShopIntro photo={{ src: "/media/459960300_1541460063411435_2905091580351667767_n-scaled.jpg", alt: "A Slugger Athletics cap and matching palm tree jersey in pink and turquoise", position: "50% 40%" }}>
+        <span className="shop-label">Ocala, Florida · Ships Nationwide</span>
+        <h1>About <em>Slugger Athletics</em></h1>
         <p className="mt-5 text-lg text-muted max-w-2xl mx-auto">
           We&apos;re a locally owned custom team-uniform shop in Ocala, Florida. We design custom
           jerseys and uniforms, embroider team hats in our shop, and coordinate quality production
           for youth, travel, rec, school, and adult teams nationwide.
         </p>
-      </section>
+      </ShopIntro>
 
-      <section className="bg-steel border-y border-line">
+      <section className="shop-paper border-y border-line">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-16 space-y-4 text-muted leading-relaxed">
           <h2 className="display text-3xl text-foreground">Our story</h2>
           <p>
-            Slugger Athletics started with baseball and softball teams right here in Ocala, and it&apos;s
+            Slugger Athletics started with baseball and <Link href="/custom-softball-uniforms" className="text-brand hover:underline">softball teams</Link> right here in Ocala, and it&apos;s
             still what we do best - though these days we outfit every sport. From the beginning the goal
             has been simple: make it easy for a coach or a team parent to get gear that looks like the
             big travel programs&apos; without the runaround, the hidden fees, or the guesswork.

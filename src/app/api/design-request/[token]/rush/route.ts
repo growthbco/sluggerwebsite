@@ -5,6 +5,9 @@ import { designRequests } from "@/db/schema";
 import { getByManageToken } from "@/lib/design-requests";
 import { emailRushConfirmed } from "@/lib/email";
 import { postDesignThreadUpdate } from "@/lib/discord";
+import { designerBriefText } from "@/lib/designer-schedule";
+import { getScheduleContext } from "@/lib/designer-schedule-store";
+import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
 import { requireApiRole } from "@/lib/admin-auth";
 
 export const runtime = "nodejs";
@@ -41,9 +44,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://sluggerathletics.com";
   const neededStr = request.neededBy
-    ? request.neededBy.toLocaleDateString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric" })
-    : "requested date";
-  await Promise.allSettled([
+    ? request.neededBy.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })
+    : "Not provided";
+  const [, notice] = await Promise.allSettled([
     emailRushConfirmed({
       to: request.contactEmail,
       teamName: request.teamName,
@@ -52,12 +55,25 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       approvedBy: name,
       statusUrl: `${SITE}/design/status/${request.statusToken}`,
     }),
-    postDesignThreadUpdate({
-      threadId: request.discordThreadId ?? undefined,
-      title: `✅ TWO-WEEK RUSH approved by ${name} - ${request.teamName} (${request.reference})`,
-      description: `Two-week production service approved. Requested in-hand date: **${neededStr}**. Rush is $100 for 1–49 pieces or $150 for 50+ pieces; shipping time is additional. Client has been emailed.`,
+    getScheduleContext({ designRequestId: request.id }).catch(() => null).then((context) => {
+      const schedule = context?.schedule;
+      for (const id of context?.threadIds ?? []) {
+        if (id !== request.discordThreadId) scheduleDiscordThreadSummaryRefresh(id);
+      }
+      return postDesignThreadUpdate({
+        threadId: request.discordThreadId ?? undefined,
+        title: `✅ Two-week Rush service approved by ${name} — ${request.teamName} (${request.reference})`,
+        description: `Customer requested in-hand **${neededStr}**. Rush is $100 for 1–49 pieces or $150 for 50+ pieces. Allow additional shipping time.`,
+        fields: [{
+          name: schedule?.override ? "Staff override for designer work" : "Designer schedule",
+          value: schedule ? designerBriefText(schedule) : "Check the pinned summary for current priority and deadlines.",
+        }],
+      });
     }),
   ]);
+  // A successful event queues its own refresh. A failed webhook should not
+  // prevent the bot from updating the pinned summary and thread priority.
+  if (notice.status === "rejected" || !notice.value) scheduleDiscordThreadSummaryRefresh(request.discordThreadId);
 
   return NextResponse.json({ ok: true, rushApprovedAt: approvedAt.toISOString(), rushApprovedBy: name });
 }

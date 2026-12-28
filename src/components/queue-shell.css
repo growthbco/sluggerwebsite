@@ -1,0 +1,291 @@
+.sq-shell {
+  container: queues / inline-size;
+  max-width: 1480px;
+  padding: 18px 20px 24px;
+  margin: auto;
+}
+.sq-nav {
+  display: flex;
+  align-items: stretch;
+  gap: 25px;
+  align-self: stretch;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+.sq-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 47px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.sq-nav a:hover {color:var(--foreground)}
+.sq-nav [aria-current=page] {border-color:var(--brand-gold);color:var(--accent)}
+.sq-bar {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}
+.sq-title {font-size:26px;font-weight:680;line-height:1.22;letter-spacing:-.035em}
+.sq-split {display:grid;grid-template-columns:minmax(0,1.6fr) minmax(340px,1fr);gap:15px;align-items:start}
+.sq-panel {min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--steel)}
+.sq-button,.sq-primary {
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;
+  padding:7px 12px;border-radius:8px;border:1px solid var(--line);background:var(--steel);
+  font-size:13px;font-weight:600;line-height:1.35;color:var(--foreground);
+}
+.sq-controls-row > nav button span {font-size:12px;font-variant-numeric:tabular-nums}
+.sq-stage {display:inline-block;font-size:12px;line-height:1.4;font-weight:550}
+.sq-stage[data-action=true] {
+  color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent);
+  padding:2px 6px;border-radius:5px;font-weight:650;
+}
+.sq-shell :is(button,select,summary):not(:disabled) {cursor:pointer}
+.sq-shell button:disabled {cursor:default}
+.sq-button:hover {background:var(--steel-2)}
+.sq-primary {background:var(--brand-gold);color:var(--on-brand);border-color:transparent}
+.sq-primary:hover {background:var(--brand-gold-dark)}
+@container queues (max-width:840px) {
+  .sq-split {grid-template-columns:minmax(0,1fr)}
+  .sq-shell .sq-split > aside {scroll-margin-top:calc(var(--crm-chrome, 108px) + 8px)}
+  .sq-title {font-size:23px}
+}
+@media(max-width:600px) {
+  .sq-shell {padding:14px 11px}
+  .sq-nav {gap:17px}
+  .sq-nav a {font-size:12px;gap:5px}
+}
+@media(max-width:485px) {
+  .sq-nav {gap:12px}
+  .sq-nav svg {display:none}
+}
+
+/* A single navigation bar leaves the short outer landscape viewport usable.
+   Every workspace destination is also present in the full Menu. */
+.sq-refine {display:none}
+.sq-shell [data-order],.sq-shell [data-request] {scroll-margin-block:calc(var(--crm-chrome) + 8px) 12px}
+@media screen and (max-width:1040px) {
+  .crm.admin-shell:has(> .crm-page-bar > .sq-nav) {
+    --crm-chrome:52px;
+    --queue-left:max(10px,env(safe-area-inset-left,0px));
+    --queue-right:max(10px,env(safe-area-inset-right,0px));
+    grid-template-rows:0 var(--crm-chrome) minmax(0,1fr);
+    -webkit-text-size-adjust:100%;
+  }
+  .crm.admin-shell:has(> .crm-page-bar > .sq-nav) > .crm-rail {display:none}
+  .crm.admin-shell > .crm-page-bar:has(> .sq-nav) {
+    top:0;padding-inline:var(--queue-left) var(--queue-right);gap:8px;
+  }
+  .crm-page-bar .sq-nav {gap:18px}
+  .crm-page-bar .sq-nav a {font-size:13px}
+  .crm-page-bar:has(.sq-nav) .crm-menu {min-height:44px;padding-inline:10px}
+  .crm-page-bar:has(.sq-nav) ~ .crm-main {
+    padding-bottom:max(14px,env(safe-area-inset-bottom,0px));
+  }
+  .crm.admin-shell:has(> [data-admin-dialer="closed"]) > .crm-page-bar:has(.sq-nav) {
+    padding-right:calc(var(--queue-right) + 50px);
+  }
+  .crm-page-bar:has(.sq-nav) ~ [data-admin-dialer] {
+    right:var(--queue-right);z-index:31;
+  }
+  .crm-page-bar:has(.sq-nav) ~ [data-admin-dialer="closed"] {top:4px;bottom:auto}
+  .crm-page-bar:has(.sq-nav) ~ [data-admin-dialer="closed"] > button {
+    justify-content:center;min-height:44px;width:44px;padding:0;border-radius:9px;box-shadow:none;
+  }
+  .crm-page-bar:has(.sq-nav) ~ [data-admin-dialer="closed"] > button span:last-child {display:none}
+  .crm-page-bar:has(.sq-nav) ~ [data-admin-dialer="open"] {
+    bottom:max(8px,env(safe-area-inset-bottom,0px));z-index:90;
+  }
+  .crm-page-bar:has(.sq-nav) ~ [data-admin-dialer="open"] > div {
+    overflow-y:auto;max-height:calc(100dvh - 20px - env(safe-area-inset-bottom,0px));overscroll-behavior:contain;
+  }
+  .sq-shell {padding:10px var(--queue-right) 12px var(--queue-left)}
+  .sq-shell .sq-bar {margin-bottom:10px;gap:8px}
+  .sq-shell .sq-bar > label {order:0;min-height:44px;min-width:0;width:min(330px,46%)}
+  .sq-shell .sq-bar input {font-size:16px;height:42px}
+  .sq-shell .sq-bar .sq-primary {flex-shrink:0}
+  .sq-shell :is(.sq-primary,.sq-button,.sq-controls select,.sq-controls button,.sq-panel > footer button,
+    .sq-panel > nav button,.sq-panel > button,.oq-actions > button,.oq-more > summary) {
+    min-height:44px;
+  }
+  .sq-shell .sq-panel > footer button {min-width:44px;touch-action:manipulation}
+  .sq-shell .sq-panel > button:is([data-request],[data-order]) {min-height:72px}
+  .sq-shell .sq-panel > nav {font-size:13px}
+  .sq-shell .sq-panel > header {padding:11px 14px}
+  .sq-shell .sq-panel > header h2 {font-size:20px}
+  .sq-shell .sq-panel > header p {font-size:13px}
+  .sq-shell .sq-panel > button:first-child {font-weight:600;font-size:14px}
+  .sq-shell .sq-split {gap:16px}
+  .sq-shell .sq-split > aside {scroll-margin-top:calc(var(--crm-chrome) + 6px)}
+  .sq-shell .sq-panel > footer {padding:7px 10px}
+  .sq-shell .sq-panel > header a {touch-action:manipulation}
+  .sq-shell .sq-controls-row {display:flex;align-items:center;border-bottom:1px solid var(--line)}
+  .sq-shell .sq-controls-row > nav {
+    display:flex;flex-wrap:nowrap;flex:1;overflow-x:auto;overscroll-behavior-x:contain;
+    scrollbar-width:none;min-width:0;gap:14px;border:0;padding:0 10px;font-size:13px;
+    scroll-padding-inline:10px;
+  }
+  .sq-shell .sq-controls-row > nav::-webkit-scrollbar {display:none}
+  .sq-shell .sq-controls-row > nav button {flex-shrink:0;white-space:nowrap}
+  .sq-shell .sq-controls-row > nav button:focus-visible {outline-offset:-3px}
+  .sq-shell .sq-controls > div:nth-child(2) {font-size:13px}
+  .sq-shell .sq-controls select {
+    appearance:none;font-size:16px;height:44px;max-width:47%;padding:6px 24px 6px 9px;
+    background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+    background-repeat:no-repeat;background-position:right 14px center,right 9px center;background-size:5px 5px;
+  }
+  .sq-shell .sq-controls[data-expanded=true] .sq-controls-row > nav {flex-wrap:wrap;gap:0 14px}
+  .sq-shell .sq-controls[data-expanded=true] .sq-refine {align-self:stretch}
+  .sq-shell .sq-controls[data-expanded=false] .sq-controls-row > nav {
+    padding-right:22px;scroll-padding-right:22px;
+    mask-image:linear-gradient(to left,transparent,#000 20px);
+  }
+  .sq-shell .sq-controls[data-expanded=true] > div:nth-child(2) a {min-height:44px}
+  .sq-shell .oq-body :is(.oq-note, .oq-actions a, a[href^="tel:"]) {min-height:44px;display:flex;align-items:center}
+  .sq-shell .oq-body a.oq-note {display:block}
+  .sq-shell .sq-controls .sq-refine {
+    position:relative;display:flex;align-items:center;justify-content:center;
+    width:46px;flex:none;border-left:1px solid var(--line);color:var(--muted);
+  }
+  .sq-shell .sq-refine:is([aria-expanded=true],[data-active=true]) {color:var(--accent);background:var(--crm-cream)}
+  .sq-refine[data-active=true]::after {content:"";position:absolute;top:6px;right:6px;width:6px;height:6px;background:currentColor;border-radius:50%}
+  .sq-controls[data-expanded=false] > div:nth-child(2) {display:none}
+  .sq-shell .sq-panel > nav button {white-space:nowrap}
+  .sq-shell .sq-panel > nav button:focus-visible {outline-offset:-3px}
+  .sq-shell .oq-links > a {min-height:44px;display:inline-flex;align-items:center}
+  .sq-shell .oq-links {padding-block:3px}
+  .sq-shell .oq-more {padding-block:2px}
+  .sq-shell .oq-more > summary {line-height:44px}
+}
+@media screen and (max-width:700px) {
+  .sq-shell .sq-bar {flex-wrap:nowrap}
+  .sq-shell .sq-bar > label {flex:1;width:auto}
+  .sq-shell .sq-title {
+    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+  }
+}
+@media screen and (max-width:540px) {
+  .crm-page-bar .sq-nav {gap:12px}
+  .crm-page-bar .sq-nav svg {display:none}
+  .crm-page-bar:has(.sq-nav) .crm-menu {font-size:0;min-width:44px;padding:0}
+  .crm-page-bar:has(.sq-nav) .crm-menu::before {content:"☰";font-size:19px}
+  .sq-shell .sq-bar .sq-primary {padding-inline:10px;gap:4px}
+}
+@media screen and (max-width:365px) {
+  .sq-shell .sq-bar > label svg {display:none}
+  .sq-shell .sq-bar > label {padding-inline:7px}
+  .crm-page-bar .sq-nav a {font-size:12px}
+  .crm-page-bar .sq-nav {gap:8px}
+  .sq-shell .sq-bar .sq-primary {font-size:12px;padding-inline:7px}
+  .sq-shell .sq-panel > nav {font-size:12px}
+}
+@media screen and (max-width:1040px) {
+  @container queues (max-width:840px) {
+    .sq-shell:has(.sq-split[data-picked=true]) .sq-bar {display:none}
+    .sq-shell .sq-split > aside > button:first-child {
+      position:sticky;top:var(--crm-chrome);z-index:3;width:100%;text-align:left;
+      border-radius:11px 11px 0 0;background:var(--steel);border-bottom:1px solid var(--line);
+    }
+  }
+  /* Keep the two columns centered on the fold, even when the optional
+     segment API is off. Each pane scrolls without pushing the other away. */
+  @container queues (min-width:841px) {
+    .sq-split {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .sq-split > .sq-panel {
+      max-height:calc(100dvh - var(--crm-chrome) - 76px - env(safe-area-inset-bottom,0px));
+      overflow-y:auto;scroll-padding-block:8px;
+    }
+    .sq-split > aside > nav {position:sticky;top:0;z-index:2;background:var(--steel)}
+    .sq-split > section > .sq-controls[data-expanded=false] {position:sticky;top:0;z-index:2;background:var(--steel)}
+    .sq-shell .sq-split :is([data-order],[data-request]) {scroll-margin-block:50px 8px}
+  }
+}
+@media screen and (max-height:460px) and (max-width:1040px) {
+  .sq-shell {padding-block:6px}
+  .sq-shell .sq-panel > header {padding-block:6px}
+  .sq-shell .sq-panel > header h2 {font-size:18px;margin-block:1px}
+  .sq-shell .sq-panel > header img {max-height:62px}
+  .sq-shell .sq-panel > nav {font-size:13px}
+  .sq-shell .sq-bar {margin-bottom:6px}
+}
+
+
+@media (hover:none) {
+  .sq-shell .oq-hero [role=tooltip] {display:none}
+}
+
+/* A search with one match already has a selection. On desktop use the list
+   space for the record instead. Keep both panes mounted for folding and for
+   the last page of a longer list, which still needs its pagination. */
+.sq-clear, .sq-single-only {display:none}
+@media screen and (min-width:1041px) {
+  @container queues (min-width:841px) {
+    .sq-split:is([data-visible="1"],[data-visible="2"],[data-visible="3"]) {
+      grid-template-columns:minmax(366px,39%) minmax(0,1fr);
+    }
+    .sq-split:is([data-results="0"],[data-results="1"]) {
+      grid-template-columns:minmax(0,1fr);gap:12px;
+    }
+    .sq-split:is([data-results="0"],[data-results="1"]) > section > :is([aria-hidden="true"],footer),
+    .sq-split[data-results="1"] > section > :is([data-order],[data-request]) {display:none}
+    .sq-split[data-results="1"] > section {display:flex;align-items:center}
+    .sq-split[data-results="1"] .sq-controls {
+      display:flex;align-items:center;justify-content:space-between;flex:1;min-width:0;flex-wrap:wrap;
+    }
+    .sq-split[data-results="1"] .sq-controls :is(nav,div) {border-bottom:0}
+    .sq-split[data-results="1"] .sq-controls > div:last-child {margin-left:auto}
+    .sq-split .sq-clear {
+      display:inline-flex;align-items:center;flex:none;min-height:32px;padding:0 15px;
+      border-left:1px solid var(--line);font-size:12px;font-weight:600;color:var(--accent);
+    }
+    .sq-clear:hover {text-decoration:underline}
+    .sq-split[data-results="1"] > aside {
+      display:grid;grid-template-columns:clamp(320px,36%,460px) minmax(0,1fr);
+      grid-template-rows:auto auto auto 1fr;
+      grid-template-areas:"hero tabs" "hero work" "context work" "resources work";
+    }
+    .sq-split[data-results="1"] > aside > header {grid-area:hero;border-radius:11px 0 0 0}
+    .sq-split[data-results="1"] > aside > nav {
+      grid-area:tabs;border-left:1px solid var(--line);border-radius:0 11px 0 0;
+    }
+    .sq-split[data-results="1"] .sq-context {grid-area:context;min-width:0}
+    .sq-split[data-results="1"] .sq-resources {grid-area:resources;min-width:0}
+    .sq-split[data-results="1"] .sq-work {
+      grid-area:work;min-width:0;border-left:1px solid var(--line);align-content:start;padding:18px 20px;
+    }
+    .sq-split[data-results="1"] .sq-design-body { display: contents; }
+    .sq-split[data-results="1"] .sq-design-body > div {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+      gap: 13px;
+      padding: 15px 17px;
+    }
+    .sq-split[data-results="1"] .sq-design-body > div:last-child { padding-top: 0; }
+    .sq-split[data-results="1"] .sq-proof-grid {
+      grid-template-columns: repeat(auto-fit, minmax(min(190px,100%),1fr));
+    }
+    .sq-split[data-results="1"] .sq-proof-grid img { height: 170px; }
+    .sq-split[data-results="1"] .sq-work > [role="status"] { min-height: 235px; }
+    .sq-split[data-results="1"] .sq-proof-grid button:only-child img { height: 235px; }
+  }
+}
+
+.sq-shell .sq-panel {box-shadow:var(--panel-shadow)}
+.sq-shell .sq-split > aside > header h2 {letter-spacing:-.035em}
+.sq-shell .sq-split > aside > nav {font-size:13px}
+.sq-shell .sq-panel [data-request] {min-height:72px}
+@media(min-width:1041px) {
+  @container queues (min-width:841px) {
+    .sq-split[data-results="1"] > section [data-request] {display:none}
+    .sq-split:not([data-results="0"],[data-visible="1"],[data-visible="2"],[data-visible="3"]) {
+      grid-template-columns:minmax(0,1.2fr) minmax(365px,1fr);gap:18px;
+    }
+    .sq-split:not([data-results="1"]) > aside > header {padding:19px 20px}
+    .sq-split:not([data-results="1"]) > aside > header h2 {font-size:24px}
+    .sq-split:not([data-results="1"]) > aside > header p {font-size:13px}
+    .sq-split:not([data-results="1"]) > aside > nav {position:sticky;top:0;z-index:2;background:var(--steel)}
+  }
+}

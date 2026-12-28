@@ -27,7 +27,7 @@ export default function HalloweenJerseysPage() {
             <p className="mt-6 max-w-lg text-lg leading-relaxed text-muted">Custom Halloween jerseys for tournaments, leagues, and teams that want to show up with a little more spirit.</p>
             <p className="mt-3 max-w-lg text-muted">Your team name. Your colors. Your player details. Start with an example or let us create something original.</p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link href={halloweenDesignUrl("original")} className={button}>Start My Halloween Design →</Link>
+              <Link href={halloweenDesignUrl("original")} className={button}>Start My Halloween Design</Link>
               <a href="#jersey-examples" className="inline-flex min-h-12 w-full items-center justify-center border border-brand/50 px-5 py-3 text-center display text-foreground hover:bg-brand/10 sm:w-auto">View Jersey Examples ↓</a>
             </div>
             <p className="mt-4 text-sm text-brand">Free design to start · No commitment</p>
@@ -63,7 +63,7 @@ export default function HalloweenJerseysPage() {
             <div className="border-t border-line p-6">
               <h3 className="display text-3xl text-foreground">Neon Halloween</h3>
               <p className="mt-3 text-muted">High-contrast color, Halloween details, and room for your team identity. These are example mockups; your final artwork is confirmed in your proof.</p>
-              <Link href={halloweenDesignUrl("neon-halloween")} className={`${button} mt-5`}>Start With This Look →</Link>
+              <Link href={halloweenDesignUrl("neon-halloween")} className={`${button} mt-5`}>Start With This Look</Link>
             </div>
           </article>
           {(["mamba-halloween-black", "mamba-halloween-white"] as const).map((concept) => {
@@ -77,7 +77,7 @@ export default function HalloweenJerseysPage() {
                   <p className="display text-xs tracking-widest text-brand">TEAM DESIGN EXAMPLE · FULL-BUTTON JERSEY</p>
                   <h3 className="display mt-2 text-3xl text-foreground">{design.title}</h3>
                   <p className="mt-3 flex-1 text-muted">A Halloween look created for Mamba Baseball. Use it as inspiration—we&apos;ll customize your own team name, logos, colors, and player details in your proof.</p>
-                  <Link href={halloweenDesignUrl(concept)} className={`${button} mt-5`}>Start With This Look →</Link>
+                  <Link href={halloweenDesignUrl(concept)} className={`${button} mt-5`}>Start With This Look</Link>
                 </div>
               </article>
             );
@@ -93,7 +93,7 @@ export default function HalloweenJerseysPage() {
                 <li>Names and numbers where your team needs them</li>
               </ul>
             </div>
-            <Link href={halloweenDesignUrl("original")} className={`${button} mt-10`}>Create Something Original →</Link>
+            <Link href={halloweenDesignUrl("original")} className={`${button} mt-10`}>Create Something Original</Link>
           </article>
         </div>
       </section>
@@ -116,7 +116,7 @@ export default function HalloweenJerseysPage() {
           <p className="display text-sm tracking-widest text-brand">03 / PLAN FOR YOUR FIRST GAME</p>
           <h2 className="display mt-3 text-4xl text-foreground">Tell us your tournament date.</h2>
           <p className="mt-4 max-w-lg leading-relaxed text-muted">Production starts after final artwork approval, your final roster, and the required payment. Carrier transit follows production. We&apos;ll review your event date before confirming availability—ordering here does not guarantee Halloween delivery.</p>
-          <Link href="/pricing" className="mt-5 inline-flex min-h-11 items-center text-brand underline underline-offset-4">Explore jersey styles and pricing →</Link>
+          <Link href="/pricing" className="mt-5 inline-flex min-h-11 items-center text-brand underline underline-offset-4">Explore jersey styles and pricing</Link>
         </div>
         <div className="space-y-4">
           <div className="border border-line bg-steel p-5"><h3 className="display text-xl text-foreground">Standard / 3-week production</h3><p className="mt-2 text-sm text-muted">50% deposit required. Shipping is calculated separately, or choose free Ocala pickup.</p></div>
@@ -126,7 +126,7 @@ export default function HalloweenJerseysPage() {
       <section className="border-t border-brand/30 bg-brand/10 px-4 py-14 text-center">
         <h2 className="display text-4xl text-foreground sm:text-5xl">Make this your team&apos;s season.</h2>
         <p className="mt-4 text-muted">Start with an idea. We&apos;ll take it to the proof.</p>
-        <Link href={halloweenDesignUrl("original")} className={`${button} mt-7`}>Start My Halloween Design →</Link>
+        <Link href={halloweenDesignUrl("original")} className={`${button} mt-7`}>Start My Halloween Design</Link>
       </section>
     </div>
   );

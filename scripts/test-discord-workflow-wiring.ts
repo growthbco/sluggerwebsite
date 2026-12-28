@@ -54,6 +54,7 @@ function designHarness(request: { archivedAt?: Date | null; archivedNote?: strin
     // A concurrent workspace feature imports these constants; it is outside
     // the exercised artwork-selection/reactivation paths and stays inert.
     "@/lib/ai-concept-handoff": {},
+    "@/lib/branding-choice": {},
     "@/lib/discord-bot": { async unarchiveDiscordThread(threadId: string) { assert.equal(threadId, request.discordThreadId); events.push("unarchive"); return true; } },
     "@/lib/discord-project-summary": { scheduleDiscordThreadSummaryRefresh(threadId: string) { assert.equal(threadId, request.discordThreadId); events.push("aggregate-refresh"); } },
   };

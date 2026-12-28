@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { InfoPage } from "@/components/info-page";
 
 export const metadata: Metadata = {
@@ -21,6 +22,7 @@ export const metadata: Metadata = {
 export default function HypeChainsPage() {
   return (
     <InfoPage
+      photo={{ src: "/products/chains/big-baller.jpg", alt: "Big Baller team hype chain", position: "center" }}
       eyebrow="3D Hype Chains · Ocala, FL"
       h1="Custom Hype Chains"
       intro={
@@ -79,12 +81,12 @@ export default function HypeChainsPage() {
             to toe, for teams that want to stand out.
           </p>
           <p>
-            <a
+            <Link
               href="/product/custom-hype-chain"
               className="inline-block clip-slant bg-brand text-on-brand display text-lg px-8 py-4 hover:bg-brand-dark transition-colors"
             >
               Buy a Custom Hype Chain - $40
-            </a>
+            </Link>
             <span className="block mt-2 text-sm text-muted">$40 per chain, plus a one-time $50 design-file fee. Free mockup - we finalize your colors and pendant after you order.</span>
           </p>
         </>

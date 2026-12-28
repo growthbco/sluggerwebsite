@@ -30,6 +30,8 @@ import { AdminMargin } from "@/components/admin-margin";
 import { getCustomer } from "@/lib/customers";
 import { getRecordedProduction, reviewTeamPricing } from "@/lib/team-order-profit";
 import { AdminPickupToggle } from "@/components/admin-pickup-toggle";
+import { loadDesignerSchedules } from "@/lib/designer-schedule-store";
+import { DesignerSchedulePanel } from "@/components/designer-schedule-panel";
 import { AdminDesignerNote } from "@/components/admin-designer-note";
 import { AdminLinkDesign } from "@/components/admin-link-design";
 import { AdminArchiveButton } from "@/components/admin-archive-button";
@@ -93,13 +95,14 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
   const [o] = await db.select().from(teamOrders).where(eq(teamOrders.id, id)).limit(1);
   if (!o) notFound();
 
-  const [roster, jerseys, paidAddons, pendingAddonsRaw, activeDesigns, siblingPrintOrders] = await Promise.all([
+  const [roster, jerseys, paidAddons, pendingAddonsRaw, activeDesigns, siblingPrintOrders, schedules] = await Promise.all([
     getRoster(o.id),
     getPrintableJerseys(o.id),
     db.select().from(teamOrderAddons).where(and(eq(teamOrderAddons.teamOrderId, o.id), eq(teamOrderAddons.status, "paid"))),
     db.select().from(teamOrderAddons).where(and(eq(teamOrderAddons.teamOrderId, o.id), eq(teamOrderAddons.status, "pending"))),
     db.select({ id: designRequests.id, teamName: designRequests.teamName, reference: designRequests.reference }).from(designRequests),
     o.designRequestId ? getSiblingPrintOrders(o.designRequestId, o.id) : Promise.resolve([]),
+    loadDesignerSchedules({ teamOrderIds: [o.id] }).catch(() => null),
   ]);
   // Resolve each pending add-on's live Stripe payment link (new batches store
   // plink_ ids; legacy ones used expiring cs_ sessions with no reusable link).
@@ -267,6 +270,9 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
         </div>
       </header>
 
+      <DesignerSchedulePanel key={o.id} teamOrderId={o.id}
+        schedule={schedules?.get(o.id)} readOnly={!canAccessApi(session.role, "money")} />
+
       <AdminDeliveryTimeline
         approvedAt={timelineDesign?.approvedAt}
         rosterSubmittedAt={o.submittedAt ?? (o.depositPaidAt ? o.depositPaidAt : null)}
@@ -385,7 +391,7 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
       </Section>
 
       {/* Payment */}
-      {canAccessApi(session.role, "money") ? <AdminDiscordSummary key={o.id} teamOrderId={o.id} /> : null}
+      {canAccessApi(session.role, "money") ? <AdminDiscordSummary key={schedules?.get(o.id)?.version ?? o.id} teamOrderId={o.id} /> : null}
       <Section title="Payment" hint={legacyRushDeposit ? "Only a deposit is recorded for this Rush order. The remaining balance is still due; shipping does not confirm payment." : o.rushShipping ? "Rush orders must be paid in full before production starts. Direct shipping is included." : "Two-stage invoicing: 50% deposit starts production, the balance is due before shipping."}>
         {!paid && !fulfilled && o.quotedTotalCents != null && quote.totalCents > 0 && quote.totalCents !== o.quotedTotalCents && (
           <div className="mb-4">
@@ -451,7 +457,9 @@ export default async function AdminTeamOrderDetail({ params }: { params: Promise
             <AdminCustomPrice teamOrderId={o.id} currentCents={o.customJerseyCents} />
             <AdminLocalToggle teamOrderId={o.id} local={o.localPricing} />
             <AdminTaxToggle teamOrderId={o.id} exempt={o.taxExempt} />
-            <AdminWhiteLabel teamOrderId={o.id} whiteLabel={o.whiteLabel} />
+            {!o.specConfirmedAt && !o.fullInvoiceUrl && !o.balanceInvoiceUrl && o.quotedTotalCents == null
+              ? <AdminWhiteLabel teamOrderId={o.id} whiteLabel={o.whiteLabel} />
+              : <span className="text-xs text-muted">{o.whiteLabel ? "Remove Slugger branding" : "Standard branding"} · Locked</span>}
             <AdminRushToggle teamOrderId={o.id} rush={o.rushShipping} />
             {roster.some((r) => Object.entries(r.sizes ?? {}).some(([k, v]) => (k === "fitted_hat" || k === "snapback_hat") && (v ?? "").trim())) && (
               <AdminEmbroideryToggle teamOrderId={o.id} waived={o.embroideryFeeWaived} />

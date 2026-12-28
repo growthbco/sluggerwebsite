@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
+import { approvedJerseyIssue, approvedJerseyKey } from "@/lib/design-jersey";
 import { customerServiceLocked } from "@/lib/customer-production-service";
 import { dbEnabled, getDb } from "@/db";
 import { teamOrders } from "@/db/schema";
-import { eq } from "drizzle-orm";
-import { createTeamOrder } from "@/lib/team-orders";
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { createTeamOrder, getByDesignRequestId } from "@/lib/team-orders";
 import { getByStatusToken, findActiveDesignByEmail } from "@/lib/design-requests";
 import { resolveJerseyMaterial } from "@/lib/order-items";
+import { scheduleDiscordOrderSummaryRefresh } from "@/lib/discord-project-summary";
 
 export const runtime = "nodejs";
 
@@ -32,6 +34,7 @@ export async function POST(req: Request) {
   let contactEmail = body.contactEmail;
   let contactPhone = body.contactPhone;
   let sport = body.sport;
+  let approvedStyle: string | null = null;
   let designRequestId: string | undefined;
   let discordThreadId: string | undefined;
   let rushFromDesign = false;
@@ -47,6 +50,7 @@ export async function POST(req: Request) {
       whiteLabelFromDesign = Boolean(design.whiteLabel);
       sport = design.sport ?? sport;
       if (design.status === "approved" || design.status === "ordered") {
+        approvedStyle = design.jerseyStyle;
         teamName = design.teamName;
         contactName = design.contactName;
         contactEmail = design.contactEmail;
@@ -60,6 +64,7 @@ export async function POST(req: Request) {
   if (!designRequestId && !body.designToken && body.contactEmail) {
     const design = await findActiveDesignByEmail(body.contactEmail);
     if (design) {
+      if (design.status === "approved" || design.status === "ordered") approvedStyle = design.jerseyStyle;
       designRequestId = design.id;
       discordThreadId = design.discordThreadId ?? undefined;
       rushFromDesign = Boolean(design.rush);
@@ -71,31 +76,40 @@ export async function POST(req: Request) {
   if (!teamName || !contactName || !contactEmail) {
     return NextResponse.json({ error: "Team name, your name, and email are required." }, { status: 400 });
   }
+  if (approvedStyle && approvedJerseyKey(approvedStyle)) {
+    const issue = approvedJerseyIssue(approvedStyle, body);
+    if (issue) return NextResponse.json({ error: issue, code: "GARMENT_REVIEW_REQUIRED" }, { status: 409 });
+    body.jerseyStyle = approvedStyle;
+  }
 
   // Don't spawn a duplicate job: if this design already has an OPEN, unpaid order,
   // hand back THAT order's links instead of starting a second one. A brand new TO
   // is only right once the prior job is in production, shipped, or paid.
   if (designRequestId) {
-    const { getByDesignRequestId } = await import("@/lib/team-orders");
     const existing = await getByDesignRequestId(designRequestId);
     const OPEN_UNPAID = ["draft", "collecting", "submitted", "quoted"];
     if (existing && OPEN_UNPAID.includes(existing.status) && !existing.depositPaidAt && !existing.invoicePaidAt) {
       const selectedMaterial = resolveJerseyMaterial(body.jerseyMaterial, body.jerseyStyle, sport);
       if (customerServiceLocked(existing)) return NextResponse.json({ error: "This order already has a quote or timeline. Continue from its existing order page." }, { status: 409 });
       if (trustedDesignToken) {
-        await getDb()
+        const [updated] = await getDb()
           .update(teamOrders)
           .set({
             sport: sport ?? existing.sport,
             jerseyStyle: body.jerseyStyle ?? existing.jerseyStyle,
             jerseyMaterial: selectedMaterial ?? existing.jerseyMaterial,
             items: body.items?.length ? body.items : existing.items,
-            whiteLabel: whiteLabelFromDesign || existing.whiteLabel,
             ...(typeof body.rushShipping === "boolean" ? { rushShipping: body.rushShipping, turnaroundTier: body.rushShipping ? "rush" : "standard" } : {}),
             localPickup: body.localPickup === true,
             updatedAt: new Date(),
           })
-          .where(eq(teamOrders.id, existing.id));
+          .where(and(eq(teamOrders.id, existing.id), eq(teamOrders.whiteLabel, existing.whiteLabel),
+            inArray(teamOrders.status, ["draft","collecting"]), isNull(teamOrders.depositPaidAt),
+            isNull(teamOrders.invoicePaidAt), isNull(teamOrders.invoiceUrl),
+            isNull(teamOrders.fullInvoiceUrl), isNull(teamOrders.balanceInvoiceUrl)))
+          .returning({id:teamOrders.id});
+        if (!updated) return NextResponse.json({error:"Order changed. Please reopen the current order."}, {status:409});
+        if (typeof body.rushShipping === "boolean") scheduleDiscordOrderSummaryRefresh(existing.id);
       }
       const SITE = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
       return NextResponse.json({
@@ -107,7 +121,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const { reference, selfEntryToken, manageToken } = await createTeamOrder({
+    const { id, reference, selfEntryToken, manageToken } = await createTeamOrder({
       teamName,
       contactName,
       contactEmail,
@@ -123,6 +137,7 @@ export async function POST(req: Request) {
       localPickup: body.localPickup === true,
       smsOptIn: body.smsConsent === true && Boolean(contactPhone),
     });
+    if (discordThreadId) scheduleDiscordOrderSummaryRefresh(id);
     const SITE = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
     return NextResponse.json({
       reference,

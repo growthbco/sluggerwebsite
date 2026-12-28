@@ -14,7 +14,7 @@ export const PRICE_LIST: PriceGroup[] = [
   {
     group: "Jerseys & Shirts",
     rows: [
-      { item: "Round-Neck Jersey (any sport)", priceCents: 2800, note: "Baseball, softball, soccer, pickleball & more - your choice of mesh or dry-fit material" },
+      { item: "Round-Neck Jersey", priceCents: 2800, note: "Baseball, softball, soccer, pickleball & more - your choice of mesh or dry-fit material" },
       { item: "V-Neck Jersey", priceCents: 3000, note: "Fully sublimated with names, numbers, and custom design included" },
       { item: "Dry-Fit Practice Jersey", priceCents: PRACTICE_JERSEY_CENTS, note: "Lightweight practice-weight shirt (not a game jersey) - practice sets, coaches, parents & fans" },
       { item: "Custom Polo", priceCents: 3500, note: "Choose Dri-Fit or Pin-Dot material" },
@@ -24,6 +24,9 @@ export const PRICE_LIST: PriceGroup[] = [
       { item: "Bowling Shirt (full-button)", priceCents: 4200, note: "Camp-collar / full-button bowling shirt in premium microfiber. Crew-cut bowling shirts start at $28." },
       { item: "Quarter-Zip Jersey", priceCents: 4000, note: "Premium quarter-zip pullover in full custom sublimation" },
       { item: "Reversible Basketball Uniform", priceCents: 8500, note: "Two looks in one - home & away" },
+      { item: "Football Jersey (regular fit)", priceCents: 3500, note: "For play without shoulder pads" },
+      { item: "Football Jersey (over pads)", priceCents: 4500, note: "Cut to fit over shoulder pads" },
+      { item: "Flag Football Jersey", priceCents: 2800, note: "Stretch spandex top. Matching shorts add $28 per player." },
       { item: "Hockey Jersey", priceCents: 5500, note: "Fully sublimated ice-hockey jersey (sweater) - standard or lace-up collar" },
       { item: "Cheer Uniform (Set)", priceCents: 12000, note: "Simple sublimated cheer set; rhinestone sets are $175. Same price youth to adult. Accessories: crop top $48, brief $35, pom-poms $40, bow $25, socks $20, team bag $90" },
     ],
@@ -55,7 +58,7 @@ export const PRICE_LIST: PriceGroup[] = [
   },
 ];
 
-// 2026 bundles (owner-approved Jul 2026). Priced with round-neck jerseys and
+// 2026 softball bundles only. Priced with round-neck jerseys and
 // snapback hats; button jerseys upgrade at the usual difference. The discount
 // is deliberately small - bundles exist to simplify the decision, not to be
 // cheap (margins stay above the 2x floor).
@@ -72,24 +75,24 @@ export const BUNDLES: Bundle[] = [
   {
     name: "Game Day Bundle",
     priceCents: 8900,
-    compareAtCents: 9300,
-    includes: ["Crew-Style Custom Jersey", "Baseball / Softball Pants", "Snapback Hat"],
+    compareAtCents: 2800 + 4000 + 3000, // crew, pants, snapback
+    includes: ["Crew-Style Custom Jersey", "Softball Pants", "Snapback Hat"],
     image: "/bundles/game-day.jpg",
     blurb: "Everything one player needs to take the field - jersey, pants, and the hat to match.",
   },
   {
     name: "Home & Away Bundle",
     priceCents: 9300,
-    compareAtCents: 9600,
-    includes: ["2 Crew-Style Custom Jerseys (home + away)", "Baseball / Softball Pants"],
+    compareAtCents: 2 * 2800 + 4000,
+    includes: ["2 Crew-Style Custom Jerseys (home + away)", "Softball Pants"],
     image: "/bundles/home-away.jpg",
     blurb: "Two looks, one price - a home and an away jersey with pants to run all season.",
   },
   {
     name: "The Total Package",
     priceCents: 12900,
-    compareAtCents: 13600,
-    includes: ["2 Crew-Style Custom Jerseys (home + away)", "Baseball / Softball Pants", "Snapback Hat", "Custom Socks"],
+    compareAtCents: 2 * 2800 + 4000 + 3000 + 1500,
+    includes: ["2 Crew-Style Custom Jerseys (home + away)", "Softball Pants", "Snapback Hat", "Custom Socks"],
     image: "/bundles/total-package.jpg",
     blurb: "The full kit, head to toe - our best per-player value.",
   },

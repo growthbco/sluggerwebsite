@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { approvedDesignOptions } from "@/lib/approved-design-options";
+import { BRANDING_CONSENT_VERSION, brandingConsent } from "@/lib/branding-choice";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { eq, ne, and, or, asc, desc, sql } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -7,7 +8,7 @@ import { designRequests, teamOrders, designLabVisitors, designLabRenders } from 
 import { UNRESPONSIVE_ARCHIVE_NOTE, isUnresponsiveArchiveNote } from "@/lib/proof-follow-up-policy";
 import { getDesignRevisionLimit, MAX_REVISIONS } from "@/lib/design-revision-limits";
 import { getDesignRevisionLockMessage } from "@/lib/design-revision-locks";
-import { AI_CONCEPT_CONSENT, AI_CONCEPT_CONSENT_VERSION } from "@/lib/ai-concept-handoff";
+import { conceptConsent, AI_CONCEPT_CONSENT_VERSION } from "@/lib/ai-concept-handoff";
 
 /** Human-readable "what to mock up" line: "Jersey (Two-button), Shorts, Hat".
  *  The jersey cut rides along on the jersey/shirt entry. */
@@ -20,6 +21,8 @@ export function formatProducts(productTypes?: string[] | null, jerseyStyle?: str
 export type NewDesignRequest = {
   /** Server-verified AI appearance approval, never inferred from intake text. */
   approvedConceptUrl?: string;
+  /** Only set by the verified maker intake after checking the consent version. */
+  whiteLabel?: boolean;
   conceptChanges?: string;
   teamName: string;
   sport?: string;
@@ -175,7 +178,7 @@ export async function findActiveDesignByEmail(email: string) {
 /** Client submits the intake form -> create a request, mint tokens. */
 export async function createDesignRequest(input: NewDesignRequest) {
   if (input.approvedConceptUrl) {
-    const issue = garmentPriceIssue({ items: input.productTypes, jerseyStyle: input.jerseyStyle }, false);
+    const issue = garmentPriceIssue({ items: input.productTypes, jerseyStyle: input.jerseyStyle, sport: input.sport }, false);
     if (issue) throw new Error(issue);
   }
   const db = getDb();
@@ -199,11 +202,13 @@ export async function createDesignRequest(input: NewDesignRequest) {
       ...(input.conceptChanges ? { changeRequests: [{ at: new Date().toISOString(), generalNote: input.conceptChanges }] } : {}),
       ...(input.approvedConceptUrl ? {
         approvedAt: new Date(),
+        whiteLabel: input.whiteLabel === true,
         approvedDesignUrl: input.approvedConceptUrl,
         approvedDesignUrls: [input.approvedConceptUrl],
         proofImages: [input.approvedConceptUrl],
         proofReviewUrls: [input.approvedConceptUrl],
-        messages: [{ at: new Date().toISOString(), from: "client" as const, name: input.contactName, text: `[${AI_CONCEPT_CONSENT_VERSION}] ${AI_CONCEPT_CONSENT}\nApproved reference: ${input.approvedConceptUrl}` }],
+        messages: [{ at: new Date().toISOString(), from: "client" as const, name: input.contactName,
+          text: `[${AI_CONCEPT_CONSENT_VERSION}]${input.whiteLabel === undefined ? "" : " [" + BRANDING_CONSENT_VERSION + "]"} ${conceptConsent(input.whiteLabel)}\nApproved reference: ${input.approvedConceptUrl}` }],
       } : {}),
       teamName: input.teamName,
       sport: input.sport,
@@ -497,12 +502,45 @@ function unchangedReview(snapshot: ProofSnapshot, mode: "customer" | "staff" | "
   );
 }
 
+type ApprovalBranding = {
+  whiteLabel: boolean;
+  order: Pick<typeof teamOrders.$inferSelect, "id" | "whiteLabel"> | null;
+};
+
+// Recheck the exact linked order under a row lock. A stale review must not
+// change the price of an issued invoice or opt a second order into the fee.
+function currentBranding(request: ProofSnapshot, choice: ApprovalBranding) {
+  const order = choice.order;
+  const expected = order ? sql`count(*) = 1 and bool_and(
+      id = ${order.id}::uuid and white_label is not distinct from ${order.whiteLabel}
+      and ${allowedOrders("customer")}
+      and (white_label = ${choice.whiteLabel} or
+        (invoice_url is null and full_invoice_url is null and balance_invoice_url is null and quoted_total_cents is null))
+    )` : sql`count(*) = 0`;
+  return and(
+    sql`${designRequests.whiteLabel} is not distinct from ${request.whiteLabel}`,
+    sql`${designRequests.productTypes} is not distinct from ${request.productTypes && JSON.stringify(request.productTypes)}::jsonb`,
+    sql`(select ${expected} from (
+      select id, status, white_label, deposit_paid_at, invoice_paid_at,
+             invoice_url, full_invoice_url, balance_invoice_url, quoted_total_cents
+      from team_orders where design_request_id = ${request.id} and archived_at is null
+      order by id for update
+    ) locked_orders)`,
+  );
+}
+
+// Append at write time so a reply and approval cannot erase each other.
+function appendMessage(message: DesignMessage) {
+  return sql`coalesce(${designRequests.messages}, '[]'::jsonb) || ${JSON.stringify([message])}::jsonb`;
+}
+
 // Keep the status link and the order's primary artwork consistent in a single
 // statement. A failed or stale approval never changes a linked order.
 async function saveApproval(
   request: ProofSnapshot, urls: string[], staff?: {
     labels: Record<string, string>; skus: Record<string, string>; attach?: string; ordered?: boolean;
   },
+  branding?: ApprovalBranding,
 ) {
   const db = getDb();
   const now = new Date();
@@ -515,6 +553,13 @@ async function saveApproval(
         ? "ordered" : primary ? "approved" : "proof_sent",
       approvedAt: primary ? request.approvedAt ?? now : null,
       approvedDesignUrl: primary, approvedDesignUrls: urls,
+      ...(branding ? {
+        whiteLabel: branding.whiteLabel,
+        messages: appendMessage({
+          at: now.toISOString(), from: "client", name: request.contactName,
+          text: `[${BRANDING_CONSENT_VERSION}] ${brandingConsent(branding.whiteLabel)}\nApproved proofs: ${urls.filter(url => !approvedUrlsOf(request).includes(url)).join(", ")}`,
+        }),
+      } : {}),
       ...(staff?.attach ? {
         proofImages: [...(request.proofImages ?? []), staff.attach],
         proofReviewUrls: [...customerProofs(request).current, staff.attach],
@@ -522,10 +567,11 @@ async function saveApproval(
       proofLabels: staff?.labels, designSkus: staff?.skus, updatedAt: now,
     })
     .where(and(eq(designRequests.id, request.id), unchangedReview(request, mode),
+      branding ? currentBranding(request, branding) : undefined,
       unchangedRosterAssignments(request, urls, staff?.labels)))
     .returning({ id: designRequests.id }));
   const synced = db.$with("synced_artwork").as(db.update(teamOrders)
-    .set({ approvedDesignUrl: primary, updatedAt: now })
+    .set({ approvedDesignUrl: primary, updatedAt: now, whiteLabel: branding?.whiteLabel })
     .where(and(eq(teamOrders.designRequestId, request.id),
       sql`exists (select 1 from saved_artwork) and archived_at is null
           and ${allowedOrders(mode)}`))
@@ -581,7 +627,7 @@ export async function addProofImages(
   id: string,
   urls: string[],
   labels?: Record<string, string>,
-  options: { replaceCurrentReview?: boolean; onSavedAt?: (at: Date) => void } = {},
+  options: { replaceCurrentReview?: boolean; onSavedAt?: (at: Date) => void; studioProof?: import("./slugger-proof").StudioProof | null } = {},
 ) {
   const db = getDb();
   const [existing] = await db.select().from(designRequests).where(eq(designRequests.id, id)).limit(1);
@@ -590,6 +636,9 @@ export async function addProofImages(
     await reactivateUnresponsiveDesignRequest(id);
   }
   const incoming = [...new Set(urls.filter(Boolean))];
+  const studioProof = options.studioProof;
+  if (studioProof && (incoming.length !== 1 || existing.proofImages?.includes(incoming[0]) ||
+      !existing.aiDesignState?.versions.some(v => v.url === studioProof.sourceUrl))) return null;
   const merged = [...new Set([...(existing.proofImages ?? []), ...incoming])];
   const { current: previousReview, history } = customerProofs(existing);
   const existingApproved = approvedUrlsOf(existing);
@@ -626,6 +675,13 @@ export async function addProofImages(
     .update(designRequests)
     .set({
       proofImages: merged,
+      // Keep the swatches that were actually sent with each immutable proof.
+      // Merge inside the same write so concurrent generations stay intact.
+      ...(studioProof ? { aiDesignState: sql`jsonb_set(
+        ${designRequests.aiDesignState}, '{sentProofs}',
+        coalesce(${designRequests.aiDesignState}->'sentProofs', '{}'::jsonb)
+        || ${JSON.stringify({ [incoming[0]]: studioProof })}::jsonb
+      )` } : {}),
       proofReviewUrls: reviewUrls,
       supersededProofUrls,
       proofLabels: mergedLabels,
@@ -669,17 +725,20 @@ export async function removeProofImage(id: string, url: string) {
 /** Client approves one OR MORE proofs (e.g. a jersey + hat + pants set, or
  *  several practice jerseys). The first stays in approvedDesignUrl for older
  *  single-URL surfaces; all of them go in approvedDesignUrls. */
-export async function approveDesign(id: string, approvedUrls?: string | string[], snapshot?: typeof designRequests.$inferSelect) {
+export async function approveDesign(
+  id: string, approvedUrls?: string | string[], snapshot?: typeof designRequests.$inferSelect,
+  branding?: ApprovalBranding,
+) {
   const requested = (Array.isArray(approvedUrls) ? approvedUrls : approvedUrls ? [approvedUrls] : []).filter(Boolean);
   const existing = snapshot ?? (await getDb().select().from(designRequests).where(eq(designRequests.id, id)).limit(1))[0];
   if (!existing || existing.id !== id || !requested.length) return null;
-  const issue = garmentPriceIssue({ items: existing.productTypes, jerseyStyle: existing.jerseyStyle }, false);
+  const issue = garmentPriceIssue({ items: existing.productTypes, jerseyStyle: existing.jerseyStyle, sport: existing.sport }, false);
   if (issue) throw new Error(issue);
   const { current } = customerProofs(existing);
   if (requested.some(url => !current.includes(url))) return null;
   await reactivateUnresponsiveDesignRequest(id);
   const urls = [...new Set([...approvedUrlsOf(existing), ...requested])];
-  return await saveApproval(existing, urls) ? urls : null;
+  return await saveApproval(existing, urls, undefined, branding) ? urls : null;
 }
 
 /** Staff use the same approval order as the customer. Only explicit removal
@@ -786,17 +845,13 @@ export async function addDesignMessage(
   attachments?: string[],
 ): Promise<DesignMessage[] | null> {
   const db = getDb();
-  const [existing] = await db.select().from(designRequests).where(eq(designRequests.id, id)).limit(1);
-  if (!existing) return null;
   if (from === "client") await reactivateUnresponsiveDesignRequest(id);
 
   const now = new Date();
-  const messages = [
-    ...(existing.messages ?? []),
-    { at: now.toISOString(), from, text, ...(name ? { name } : {}), ...(attachments?.length ? { attachments } : {}) },
-  ];
-  await db.update(designRequests).set({ messages, updatedAt: now }).where(eq(designRequests.id, id));
-  return messages;
+  const messages = appendMessage({ at: now.toISOString(), from, text, name, attachments });
+  const [saved] = await db.update(designRequests).set({ messages, updatedAt: now })
+    .where(eq(designRequests.id, id)).returning({ messages: designRequests.messages });
+  return saved?.messages ?? null;
 }
 
 /** Called after a team order is submitted against this design. */

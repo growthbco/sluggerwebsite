@@ -1,6 +1,6 @@
 /** Offline only. Every fetch is intercepted; no database or live credentials. */
 import assert from "node:assert/strict";
-import { postAddonToDesignerDiscord, postDesignThreadUpdate, postTeamOrderPaidToDiscord, postTeamOrderToDiscord } from "../src/lib/discord";
+import { createDesignThread, postAddonToDesignerDiscord, postDesignRequestToDiscord, postDesignThreadUpdate, postTeamOrderPaidToDiscord, postTeamOrderToDiscord } from "../src/lib/discord";
 import { designerRosterSections, discordEmbedPages, splitDiscordText, type DiscordEmbed, type DiscordRosterRow } from "../src/lib/discord-roster-format";
 
 type Post = { url: URL; body: { content?: string; allowed_mentions: { parse: string[]; users?: string[] }; thread_name?: string; embeds: DiscordEmbed[] }; attachment?: string; form?: FormData };
@@ -71,7 +71,7 @@ assertLimits(paginated.map((embed) => ({ url: new URL("https://example.invalid")
 
 async function run() {
   const originalFetch = globalThis.fetch;
-  const keys = ["DISCORD_DESIGN_REQUESTS_WEBHOOK_URL", "DISCORD_DESIGN_REQUESTS_FORUM", "DATABASE_URL", "BREVO_API_KEY"];
+  const keys = ["DISCORD_DESIGN_REQUESTS_WEBHOOK_URL", "DISCORD_DESIGN_REQUESTS_FORUM", "DISCORD_DESIGNER_USER_ID", "DATABASE_URL", "BREVO_API_KEY"];
   const oldEnv = keys.map((key) => [key, process.env[key]] as const);
   const posts: Post[] = [];
   let failAt = -1;
@@ -79,6 +79,7 @@ async function run() {
   let retryAttachment = false;
   process.env.DISCORD_DESIGN_REQUESTS_WEBHOOK_URL = "https://example.invalid/test-webhook?existing=keep";
   process.env.DISCORD_DESIGN_REQUESTS_FORUM = "true";
+  process.env.DISCORD_DESIGNER_USER_ID = "111111111111111111";
   delete process.env.DATABASE_URL;
   delete process.env.BREVO_API_KEY;
   globalThis.fetch = (async (input, init) => {
@@ -94,13 +95,32 @@ async function run() {
     return url.searchParams.has("wait") ? Response.json(omitThreadId ? {} : { channel_id: "created-test-thread" }) : new Response(null, { status: 204 });
   }) as typeof fetch;
   try {
+    for (const rush of [true, false]) {
+      const result = await postDesignRequestToDiscord({ reference: "DR-TEST", teamName: "Owls", neededBy: "2027-01-01", rush });
+      assert.equal(result.threadId, "created-test-thread");
+      assert.equal(posts[0].body.thread_name, `${rush ? "🟡 PENDING REVIEW" : "🟢 STANDARD"} — Owls (DR-TEST)`);
+      assert.deepEqual(posts[0].body.allowed_mentions, { parse: [] });
+      assert.doesNotMatch(JSON.stringify(posts[0].body), /@here|🚨 RUSH/);
+      assert.match(textOf(posts), /Mockup due: Unassigned\nPrint files due: Unassigned/);
+      assert.match(textOf(posts), /Jan 1, 2027/);
+      if (rush) assert.match(textOf(posts), /Continue artwork in the normal queue/);
+      posts.length = 0;
+    }
+    const designerSchedule = { priority: "priority", mockupDue: "2027-01-01", printFilesDue: "2027-01-03" } as const;
+    const deadlines = /Mockup due: Jan 1, 2027\nPrint files due: Jan 3, 2027/;
+    await createDesignThread({ title: "Owls (TO-TEST)", designerSchedule });
+    assert.equal(posts[0].body.thread_name, "🔴 PRIORITY — Owls (TO-TEST)");
+    assert.match(textOf(posts), deadlines);
+    posts.length = 0;
     const original = structuredClone(order);
-    assert.equal(await postTeamOrderToDiscord({ ...order, designProofs: proofs }, { designThreadId: "existing-thread" }), true);
+    assert.equal(await postTeamOrderToDiscord({ ...order, designerSchedule, designProofs: proofs }, { designThreadId: "existing-thread" }), true);
     assertLimits(posts);
     assertSinglePing(posts);
     assert.ok(posts.length > 10);
     assert.ok(posts.every((post) => post.url.searchParams.get("thread_id") === "existing-thread" && post.url.searchParams.get("existing") === "keep"));
     const initialText = textOf(posts);
+    assert.match(initialText, deadlines);
+    assert.match(initialText, /🔴 PRIORITY/);
     assert.doesNotMatch(initialText, /PRIVATE-CONTACT|private@example|HAT-ONLY-NAME/);
     assert.match(initialText, /Fitted Hat: handled separately/);
     assert.match(initialText, /Name: \[blank — do not print\] · Number: \[blank — do not print\].*Quantity: ×3/);
@@ -120,12 +140,13 @@ async function run() {
     const longNote = `NOTE-START-${unicode}-NOTE-END`;
     assert.equal(await postTeamOrderPaidToDiscord({
       reference: order.reference, teamName: order.teamName, stage: "full", totalCents: 12345, designThreadId: "existing-thread",
-      details: unicode,
+      details: unicode, designerSchedule,
       finalRoster: { ...order, roster: [{ name: "PRIVATE-ROSTER-NAME", number: "7", size: "L", notes: longNote }], namePlacement: "none", designProofs: proofs },
     }), true);
     assertLimits(posts);
     assertSinglePing(posts);
     const paid = textOf(posts);
+    assert.match(paid, deadlines);
     assert.match(paid, /Full payment received: \*\*\$123\.45/);
     assert.doesNotMatch(paid, /Balance received|Clear to START|Clear to ship|PRIVATE-ROSTER-NAME/);
     assert.match(paid, /approved proof, current print-file QA/);

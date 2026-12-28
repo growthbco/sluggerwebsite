@@ -131,7 +131,7 @@ const SECTIONS: PolicySection[] = [
 
 export default function ReturnsPage() {
   return (
-    <div className="mx-auto max-w-3xl px-4 sm:px-6 py-14">
+    <div className="shop-policy mx-auto max-w-3xl px-4 sm:px-6 py-14">
       <header className="max-w-2xl">
         <span className="display text-brand text-sm">Returns</span>
         <h1 className="display text-4xl sm:text-5xl text-foreground mt-1">Returns &amp; Exchanges</h1>

@@ -1,43 +1,46 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Image from "next/image";
 
 export function ProductGallery({ images, name }: { images: { src: string; alt: string }[]; name: string }) {
   const [active, setActive] = useState(0);
-  const [zoom, setZoom] = useState(false);
+  const viewer = useRef<HTMLDialogElement>(null);
   const main = images[active] ?? images[0];
 
   return (
     <div>
-      <div className="relative aspect-square bg-steel border border-line overflow-hidden">
+      <div className="relative aspect-square rounded-md bg-white overflow-hidden">
         {main && (
-          <button type="button" onClick={() => setZoom(true)} className="absolute inset-0 cursor-zoom-in group" title="Click to expand" aria-label={`Expand ${main.alt || name}`}>
-            <Image src={main.src} alt={main.alt || name} fill sizes="(max-width: 1024px) 100vw, 50vw" className="object-cover" priority unoptimized />
-            <span className="absolute bottom-2 right-2 grid h-7 w-7 place-items-center rounded-full bg-ink/75 text-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>
+          <button type="button" onClick={() => viewer.current?.showModal()} className="absolute inset-0 group" title="Click to expand" aria-label={`Expand ${main.alt || name}`}>
+            <Image src={main.src} alt={main.alt || name} fill sizes="(max-width: 800px) 100vw, 46vw" className="object-contain cursor-zoom-in" preload unoptimized />
+            <span className="absolute bottom-3 right-3 grid size-10 place-items-center rounded-full bg-black/75 text-white" aria-hidden>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <circle cx="10.5" cy="10.5" r="7.5" /><path d="m16 16 5 5M7.5 10.5h6M10.5 7.5v6" />
+              </svg>
             </span>
           </button>
         )}
       </div>
-      {zoom && main && (
-        <div className="fixed inset-0 z-[90] bg-black/85 grid place-items-center p-3" role="dialog" aria-modal="true" onClick={() => setZoom(false)}>
+      {main && (
+        <dialog ref={viewer} aria-label={main.alt || name} className="m-auto max-h-[96dvh] max-w-[96vw] rounded-md backdrop:bg-black/85" onClick={() => viewer.current?.close()}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={main.src} alt={main.alt || name} className="max-h-[95vh] max-w-[98vw] object-contain rounded bg-white" />
-          <button type="button" className="absolute top-4 right-4 text-white text-3xl leading-none" aria-label="Close">×</button>
-        </div>
+          <img src={main.src} alt={main.alt || name} className="max-h-[95dvh] max-w-[95vw] object-contain cursor-zoom-out bg-white" />
+          <button type="button" className="absolute top-3 right-3 rounded-full size-11 bg-black/80 text-white text-3xl leading-none" aria-label="Close">×</button>
+        </dialog>
       )}
       {images.length > 1 && (
-        <div className="mt-3 grid grid-cols-5 gap-2">
+        <div className="mt-3 grid grid-cols-5 gap-2.5">
           {images.map((img, i) => (
             <button
-              key={i}
+              key={img.src}
+              type="button"
+              aria-pressed={i === active}
+              aria-label={`View photo ${i + 1} of ${images.length}`}
               onClick={() => setActive(i)}
-              className={`relative aspect-square bg-steel border overflow-hidden ${
-                i === active ? "border-brand" : "border-line hover:border-brand/50"
-              }`}
+              className={`relative aspect-square bg-white rounded-md overflow-hidden outline-2 outline-offset-2 ${i === active ? "outline-brand" : "outline-transparent hover:outline-brand/50"}`}
             >
-              <Image src={img.src} alt={img.alt || name} fill sizes="20vw" className="object-cover" unoptimized />
+              <Image src={img.src} alt={img.alt || name} fill sizes="(max-width:800px) 18vw, 10vw" className="object-contain" unoptimized />
             </button>
           ))}
         </div>

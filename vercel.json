@@ -1,4 +1,9 @@
 {
+  "redirects": [
+    { "source": "/about-us/", "destination": "/about", "permanent": true },
+    { "source": "/order-tracking/", "destination": "/portal", "permanent": true },
+    { "source": "/returns-exchanges/", "destination": "/returns", "permanent": true }
+  ],
   "crons": [
     {
       "path": "/api/cron/scheduled-sms",

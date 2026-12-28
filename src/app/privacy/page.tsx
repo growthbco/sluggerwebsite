@@ -8,7 +8,8 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <div className="mx-auto max-w-3xl px-4 sm:px-6 py-14">
+    <div className="shop-policy mx-auto max-w-3xl px-4 sm:px-6 py-14">
+      <p className="shop-label">Slugger Athletics</p>
       <h1 className="display text-4xl sm:text-5xl text-foreground">Privacy Policy</h1>
       <p className="mt-3 text-sm text-muted">Last updated {new Date().getFullYear()}</p>
 
@@ -38,8 +39,22 @@ export default function PrivacyPage() {
         <div>
           <h2 className="display text-xl text-foreground">Sharing</h2>
           <p className="mt-2">
-            We share information only with the service providers needed to fulfill
-            your order (for example, payment processing and shipping).
+            We work with service providers to process payments, ship orders,
+            operate the website and measure its performance.
+          </p>
+        </div>
+        <div>
+          <h2 className="display text-xl text-foreground">Website Analytics</h2>
+          <p className="mt-2">
+            We use Google Analytics and Vercel Analytics to measure visits to
+            public pages, referral sources, successful inquiries, orders and
+            payments. Google Analytics uses cookies to associate visits and events.
+            A first-visit cookie helps us identify where inquiries came from
+            for up to 90 days. We report the type of inquiry and a general sport
+            category for design requests. Payment events can include the amount,
+            payment type and a pseudonymous transaction identifier. We exclude
+            private order links, customer contact details, form contents, rosters
+            and card details from these analytics events.
           </p>
         </div>
         <div>

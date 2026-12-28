@@ -1,3 +1,4 @@
+import { pantsCut } from "./order-items";
 import { strFromU8, unzipSync } from "fflate";
 import type { ImportedRow, ImportItemDef } from "@/components/roster-import";
 
@@ -85,6 +86,31 @@ function sizeCode(v: string) {
     .replace(/x{2,5}(?=l$)/, (xs) => xs.length + "x");
 }
 
+const isPants = (key: string) => pantsCut(key) !== null;
+function pantsHeading(key: string) {
+  if (/^baseballsoftballpants?(size)?$/.test(key)) return "long_pants";
+  const label = key.replace(/size$/, "").replace(/^(?:baseball|softball)/, "");
+  if (/^pants?$/.test(label)) return "pants";
+  if (/^knickers?(pants?)?$/.test(label)) return "knickers";
+  if (/^(longpants?(openbottom)?|openbottom(pants?)?)$/.test(label)) return "long_pants";
+}
+
+// Require the complete clothing-size pair from the youth chart. A bare S, M,
+// L or XL remains adult, and a conflicting label stays in the review grid.
+const pantsYouthCodes = new Map([
+  ["xxs(3t-4t)", "yxxs"], ["xs(4-5)", "yxs"], ["s(6-8)", "ys"],
+  ["m(10-12)", "ym"], ["l(14-16)", "yl"], ["xl(18-20)", "yxl"],
+]);
+function importedSize(def: ImportItemDef, value: string) {
+  let code = sizeCode(value);
+  if (isPants(def.key)) {
+    const label = value.toLowerCase().replace(/\s+/g, "").replace(/–/g, "-").replace(/^(?:youth|y)/, "");
+    const shortLabel = label.replace("small", "s").replace("medium", "m").replace("x-large", "xl").replace("large", "l");
+    code = pantsYouthCodes.get(shortLabel) ?? (code === "y2xs" ? "yxxs" : code);
+  }
+  return def.sizes.find((s) => sizeCode(s) === code) ?? value;
+}
+
 export type RosterSheet = { rows: ImportedRow[]; coaches: ImportedRow[]; warnings: string[] };
 
 export async function spreadsheetRows(file: File, defs: ImportItemDef[]): Promise<RosterSheet> {
@@ -95,8 +121,25 @@ export async function spreadsheetRows(file: File, defs: ImportItemDef[]): Promis
   const name = /^(?:player|athlete|fullname|playername|name|nameonback|nameonjersey|jerseyname|lastname|first(last)?name|playersname|backname)$/;
   const number = /^(?:uniform|player|jersey|shirt)?(?:no|num|number)$/;
   const quantity = /^(qty|quantity|count|pieces|units|amount|jerseyqty|jerseyquantity)$/;
+  const pants = defs.filter((d) => isPants(d.key));
+  function pantsColumn(def: ImportItemDef, headings: string[]) {
+    const matches = headings.flatMap((heading, i) => {
+      const explicitStorePants = pants.some(p => p.key === "baseball_pants") && /^baseballpants?(size)?$/.test(heading);
+      const cut = explicitStorePants ? "long_pants" : pantsHeading(heading);
+      if (cut === "pants" && pants.length > 1) {
+        throw new Error("Label each pants column Long Pants or Knickers so we can match the right cut.");
+      }
+      if (cut && cut !== "pants" && !pants.some((d) => pantsCut(d.key) === cut)) {
+        throw new Error(`This sheet includes ${cut === "knickers" ? "knickers" : "long pants"}. Check the selected items and column labels.`);
+      }
+      const generic = defs.length === 1 && /^(size|uniformsize|playersize|adultyouthsize)$/.test(heading);
+      return cut === pantsCut(def.key) || cut === "pants" || generic ? [i] : [];
+    });
+    if (matches.length > 1) throw new Error(`Multiple size columns for ${def.label}. Keep one per cut.`);
+    return matches[0] ?? -1;
+  }
   const header = rows.slice(0, 25).findIndex((r) => r.some((v) => name.test(clean(v)) || number.test(clean(v)) || quantity.test(clean(v)))
-    && r.some((v) => /size/.test(clean(v)) || number.test(clean(v))));
+    && r.some((v) => /size/.test(clean(v)) || number.test(clean(v)) || (pants.length && pantsHeading(clean(v)))));
   if (header < 0) throw new Error("Add a header row with Name, Number and Size, then try again.");
   const keys = Array.from(rows[header], (v) => clean(v ?? ""));
   const find = (re: RegExp) => keys.findIndex((v) => re.test(v));
@@ -117,6 +160,7 @@ export async function spreadsheetRows(file: File, defs: ImportItemDef[]): Promis
     warnings.push("Hat sizes are separate from this roster. Confirm hats with Slugger before ordering.");
   }
   const columns = defs.map((def) => {
+    if (isPants(def.key)) return pantsColumn(def, keys);
     const labels = [clean(def.key), clean(def.label)];
     if (def.key.endsWith("_hat") && hatCount === 1) labels.push("hat", "cap");
     if (def.key.endsWith("__top")) labels.push("top");
@@ -151,10 +195,11 @@ export async function spreadsheetRows(file: File, defs: ImportItemDef[]): Promis
     if (!row.some(Boolean)) { gap = true; continue; }
     const coach = row.findIndex((value) => /^(coach|coaches|staff)$/.test(clean(value ?? "")));
     const headings = Array.from(row, (value) => clean(value ?? "").replace(/size$/, ""));
-    if (coach >= 0 && headings.includes("jersey")) {
+    if (coach >= 0 && (headings.includes("jersey") || (pants.length && headings.some(pantsHeading)))) {
       coachName = coach;
       coachQuantity = uniqueColumn(headings, "coach quantity");
       coachColumns = defs.map((def) => {
+        if (isPants(def.key)) return pantsColumn(def, headings);
         if (def.key.endsWith("_hat") && hatCount === 1) return headings.findIndex((k) => /^(hat|cap)$/.test(k));
         if (/jersey$/.test(def.key)) return headings.indexOf("jersey");
         return headings.indexOf(clean(def.key));
@@ -170,7 +215,7 @@ export async function spreadsheetRows(file: File, defs: ImportItemDef[]): Promis
     const sizes: Record<string, string> = {};
     defs.forEach((def, i) => {
       const value = row[(coachColumns ?? columns)[i]];
-      if (value) sizes[def.key] = def.sizes.find((s) => sizeCode(s) === sizeCode(value)) ?? value;
+      if (value) sizes[def.key] = importedSize(def, value);
     });
     if (coachColumns) {
       append(coaches, { name: row[coachName], number: "", sizes, notes: "Coach" }, row[coachQuantity]);

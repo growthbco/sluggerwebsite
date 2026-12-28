@@ -27,26 +27,25 @@ export function ProofLightbox({ src, alt = "Proof", onClose }: Props) {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/90 p-4 sm:p-10"
+      className="fixed inset-0 z-[110] grid h-dvh grid-rows-[auto_minmax(0,1fr)] bg-black/90 px-2 pt-1 pb-2"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="Proof preview"
     >
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Close preview"
-        className="absolute top-4 right-4 z-10 grid place-items-center h-11 w-11 clip-slant bg-brand text-on-brand display text-lg hover:bg-brand-dark transition-colors"
-      >
-        ✕
-      </button>
-      <div className="relative h-full w-full cursor-zoom-out">
+      <div className="mb-1 flex items-center justify-between gap-3">
+        <p className="min-w-0 truncate pl-1 text-sm font-semibold text-white">{alt}</p>
+        <button
+          type="button"
+          aria-label="Close preview"
+          className="grid size-11 shrink-0 place-items-center clip-slant bg-brand text-on-brand display text-lg hover:bg-brand-dark transition-colors"
+        >
+          ✕
+        </button>
+      </div>
+      <div className="relative h-full w-full min-w-0 cursor-zoom-out">
         <Image src={src} alt={alt} fill sizes="100vw" className="object-contain" unoptimized />
       </div>
-      <p className="absolute bottom-3 left-1/2 -translate-x-1/2 text-xs text-white/70 pointer-events-none">
-        Click anywhere or press Esc to close
-      </p>
     </div>
   );
 }

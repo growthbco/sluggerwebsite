@@ -1,3 +1,5 @@
+import { automaticPriority, designerBriefText, formatDesignerDeadlines, SERVICE_PREFIXES, orderServiceTier, type DesignerBrief } from "./designer-schedule";
+import { PRIORITY_PRODUCTION_DAYS, RUSH_PRODUCTION_DAYS, STANDARD_PRODUCTION_DAYS } from "./customer-policy";
 import { approvedDesignOptions } from "./approved-design-options";
 import { getDesignRevisionLimit } from "./design-revision-limits";
 import { resolveNamePlacement } from "./name-placement";
@@ -80,6 +82,7 @@ export type DiscordSummaryRosterRow = {
 };
 
 export type DiscordProjectSummaryInput = {
+  schedule?: DesignerBrief;
   design?: DiscordSummaryDesign | null;
   order?: DiscordSummaryOrder | null;
   roster?: DiscordSummaryRosterRow[];
@@ -160,14 +163,6 @@ function proofState(input: DiscordProjectSummaryInput) {
   return { approved, review, conflicts, timestamp, finalApproved: Boolean(timestamp && approved.length && (!review.length || confirmedSelection) && !conflicts && ["approved", "ordered"].includes(design.status)) };
 }
 
-function serviceTier(order: DiscordSummaryOrder): "standard" | "rush" | "priority" {
-  if (order.turnaroundTier === "priority") return "priority";
-  if (order.turnaroundTier === "rush" || order.rushShipping) return "rush";
-  if (order.turnaroundTier === "standard") return "standard";
-  const saved = order.specSnapshot?.serviceLevel;
-  return saved === "Priority" ? "priority" : saved === "Rush" ? "rush" : "standard";
-}
-
 function rosterCounts(order: DiscordSummaryOrder, roster: DiscordSummaryRosterRow[]) {
   const items = [...new Set(order.items ?? [])];
   const totals = new Map(items.map((key) => [key, 0]));
@@ -208,6 +203,11 @@ export function getDiscordProjectSummaryStage(input: DiscordProjectSummaryInput)
   return "🎨 Designing";
 }
 
+export function isActiveDesignerProject(input: DiscordProjectSummaryInput) {
+  return !(input.order ?? input.design)?.archivedAt &&
+    !["🚚 Shipped", "🚫 Cancelled", "💤 Unresponsive"].includes(getDiscordProjectSummaryStage(input));
+}
+
 /** Builds one deterministic current-state message, with no DB calls or repricing. */
 export function buildDiscordProjectSummary(input: DiscordProjectSummaryInput): DiscordProjectSummaryMessage {
   const { order, design } = input;
@@ -218,9 +218,15 @@ export function buildDiscordProjectSummary(input: DiscordProjectSummaryInput): D
   const holds: string[] = [];
   const refs = [design?.reference, order?.reference].filter(Boolean).map((ref) => label(ref, 80)).join(" · ");
   const title = `CURRENT SUMMARY · ${refs} · ${label(order?.teamName ?? design?.teamName, 100)}`.slice(0, 256);
-  const description = order
+  const schedule = input.schedule ?? { priority: automaticPriority(input), mockupDue: null, printFilesDue: null };
+  const inactive = !isActiveDesignerProject(input);
+  const handedOff = !order && design?.status === "ordered";
+  const scheduleText = inactive ? "Closed or inactive · no new work assigned."
+    : handedOff ? `**${SERVICE_PREFIXES[schedule.priority]} · DESIGNER QUEUE**\n${formatDesignerDeadlines(schedule)}\nDesign handed off. Follow the linked order summary and production holds.`
+    : designerBriefText(schedule);
+  const description = scheduleText + "\n\n" + (order
     ? `Order phase: **${label(order.status.replace(/_/g, " "), 60)}**${design ? ` · Design: **${label(design.status.replace(/_/g, " "), 60)}**` : " · Standalone order"}. This summary applies only to ${label(order.reference, 80)}.`
-    : `Design phase: **${label(design!.status.replace(/_/g, " "), 60)}** · No team order included.`;
+    : `Design phase: **${label(design!.status.replace(/_/g, " "), 60)}** · No team order included.`);
   const add = (name: string, value: string) => {
     if (name.length > 256 || value.length > 1024) throw new Error(`Discord summary field too long: ${name}`);
     fields.push({ name, value, inline: false });
@@ -230,7 +236,7 @@ export function buildDiscordProjectSummary(input: DiscordProjectSummaryInput): D
 
   if (order) {
     const counts = rosterCounts(order, roster);
-    const tier = serviceTier(order);
+    const tier = orderServiceTier(order);
     if (order.status === "cancelled") holds.push("Order is cancelled; do not produce or ship");
     if (order.archivedAt) holds.push("Order is archived; staff must review before any further work");
     if (!proofs.finalApproved) holds.push("Final artwork approval/current approved proof set needs staff verification");
@@ -262,7 +268,7 @@ export function buildDiscordProjectSummary(input: DiscordProjectSummaryInput): D
       : tier === "rush"
         ? `Rush · 2 weeks production\nApplicable Rush fee: ${money(rushFee)}${rushFee === 0 ? " — waived" : ""} (${rushSource}). Shipping included. Full payment required.`
         : "Standard · 3 weeks production\nDeposit, approved artwork and final roster required.";
-    add("Saved service level", `${service}\nFee display does not add a charge or change the recorded balance. Carrier transit follows production.`);
+    add("Saved service level · billing and production", `${service}\nFee display does not add a charge or change the recorded balance. Carrier transit follows production.`);
     if (tier === "priority" && (cents(order.priorityFeeCents) ?? 0) <= 0) holds.push("Manually approved Priority premium is missing");
     const total = cents(order.quotedTotalCents) ?? (stamp(order.specConfirmedAt) ? cents(order.specSnapshot?.merchandiseSubtotalCents) : null);
     const fullPaid = Boolean(stamp(order.invoicePaidAt));
@@ -281,12 +287,15 @@ export function buildDiscordProjectSummary(input: DiscordProjectSummaryInput): D
     const prerequisites = [proofs.finalApproved ? stamp(design?.approvedAt) : null, stamp(order.submittedAt), stamp(requiredPaymentAt)];
     const derivedStart = prerequisites.every(Boolean) ? day(new Date(Math.max(...prerequisites.map((value) => new Date(value!).getTime())))) : null;
     const start = day(order.timelineStartAt);
+    const days = tier === "priority" ? PRIORITY_PRODUCTION_DAYS : tier === "rush" ? RUSH_PRODUCTION_DAYS : STANDARD_PRODUCTION_DAYS;
+    const firstDay = start ?? derivedStart;
+    const target = firstDay ? day(new Date(Date.parse(firstDay + "T00:00:00Z") + days * 86400000)) : null;
     const requested = day(order.requestedInHandAt) ?? day(design?.neededBy);
     const promised = day(order.promisedInHandAt);
     if (order.customerDatePromised && !promised) holds.push("A date was promised but its exact date is missing");
     if (order.manualEntryAt && !start) holds.push("Manual production start date is missing");
     if (order.manualEntryAt && !requested) holds.push("Manual order's requested in-hand date is missing");
-    add("Dates — request, promise and production", `Requested in-hand: ${requested ?? "Not recorded"} (customer request)\nPromised in-hand: ${promised ?? (order.customerDatePromised ? "MISSING — staff confirmation required" : "No promise recorded")}\nProduction start: ${start ? `${start} (staff-recorded timeline start)` : derivedStart ? `${derivedStart} (prerequisite-based estimate; not a release authorization)` : "Not established — prerequisites incomplete"}\nRecorded timing never overrides a production hold.`);
+    add("Dates — request, promise and production", `Requested in-hand: ${requested ?? "Not recorded"} (customer request)\nPromised in-hand: ${promised ?? (order.customerDatePromised ? "MISSING — staff confirmation required" : "No promise recorded")}\nProduction start: ${start ? `${start} (staff-recorded timeline start)` : derivedStart ? `${derivedStart} (prerequisite-based estimate; not a release authorization)` : "Not established — prerequisites incomplete"}\nEstimated production completion: ${target ?? "Not established"}. Shipping follows production.\nRecorded timing never overrides a production hold.`);
     const delivery = { localPickup: order.localPickup ?? undefined, rushShipping: tier === "rush", shippingAddress: order.shippingAddress };
     const shipping = buildTeamOrderDiscordShippingField(delivery);
     add(shipping.name, shipping.value);

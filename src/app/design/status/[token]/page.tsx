@@ -1,3 +1,5 @@
+import { isBrandingLocked } from "@/lib/branding-choice";
+import { makerProofForStatus } from "@/lib/slugger-proof";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { dbEnabled } from "@/db";
@@ -151,7 +153,7 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
       {!isApproved && canApprove && <StageRoster itemKeys={linked?.items ?? itemsForDesignRequest(request)} sport={linked?.sport ?? request.sport} />}
       <section id="design" className="scroll-mt-6">
         <DesignStatusPanel
-          key={JSON.stringify([request.status, approvedProofs, reviewProofs])}
+          key={JSON.stringify([request.status, approvedProofs, reviewProofs, linked?.whiteLabel ?? request.whiteLabel, isBrandingLocked(linked)])}
           canApprove={canApprove}
           token={token}
           teamName={request.teamName}
@@ -162,11 +164,14 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
           proofLabels={request.proofLabels ?? {}}
           initialApprovedUrl={request.approvedDesignUrl}
           approvedUrls={approvedProofs}
+          makerProof={makerProofForStatus(request, approvedProofs)}
           teamOrderUrl="#roster"
           rosterAvailable={Boolean(order) && !submitted}
           revisionsUsed={request.revisionsUsed ?? 0}
           maxRevisions={getDesignRevisionLimit(request.maxRevisions)}
-          whiteLabel={request.whiteLabel}
+          whiteLabel={linked?.whiteLabel ?? request.whiteLabel}
+          brandingLocked={isBrandingLocked(linked)}
+          estimatedPieces={request.estimatedPieces}
           rush={rushOrder}
         />
       </section>

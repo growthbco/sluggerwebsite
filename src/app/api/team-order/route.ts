@@ -1,4 +1,5 @@
-import { approvedDesignOptions } from "@/lib/approved-design-options";
+import { approvedDesignColors, approvedDesignOptions } from "@/lib/approved-design-options";
+import { approvedJerseyIssue, approvedJerseyKey } from "@/lib/design-jersey";
 import { NextResponse } from "next/server";
 import { customerServiceLocked } from "@/lib/customer-production-service";
 import { waitUntil } from "@vercel/functions";
@@ -6,12 +7,12 @@ import { postTeamOrderToDiscord } from "@/lib/discord";
 import { scheduleDiscordThreadSummaryRefresh } from "@/lib/discord-project-summary";
 import { dbEnabled, getDb } from "@/db";
 import { teamOrders } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getByStatusToken, findActiveDesignByEmail, markOrdered, approvedMockupImages } from "@/lib/design-requests";
-import { createTeamOrder, importCoachRoster, submitTeamOrder, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
+import { createTeamOrder, importCoachRoster, submitTeamOrder, teamOrderDiscordHandoff } from "@/lib/team-orders";
 import { autoInvoiceOnSubmit } from "@/lib/team-order-invoicing";
 import { rosterRowIssue } from "@/lib/roster-validation";
-import { notDesignerMade, resolveJerseyMaterial } from "@/lib/order-items";
+import { usesTeamTotals, resolveJerseyMaterial } from "@/lib/order-items";
 import { computeTeamOrderQuote } from "@/lib/team-order-pricing";
 import { buildCustomerOrderSpec } from "@/lib/order-spec";
 
@@ -36,6 +37,8 @@ export async function POST(req: Request) {
     designToken?: string;
     deliveryTermsAccepted?: boolean;
     specConfirmed?: boolean;
+    reviewedWhiteLabel?: boolean;
+    reviewedTotalCents?: number;
     rushShipping?: boolean; localPickup?: boolean;
   };
   try {
@@ -113,6 +116,11 @@ export async function POST(req: Request) {
     );
   }
 
+  if (design?.jerseyStyle && approvedJerseyKey(design.jerseyStyle)) {
+    const issue = approvedJerseyIssue(design.jerseyStyle, body);
+    if (issue) return NextResponse.json({ error: issue, code: "GARMENT_REVIEW_REQUIRED" }, { status: 409 });
+    body.jerseyStyle = design.jerseyStyle;
+  }
   const items = body.items?.length ? body.items : ["jersey"];
   const selectedMaterial = resolveJerseyMaterial(
     body.jerseyMaterial,
@@ -124,9 +132,9 @@ export async function POST(req: Request) {
   }
   if (roster.length > 200) return NextResponse.json({ error: "Orders over 200 rows need separate roster uploads on your design approval page." }, { status: 400 });
   for (const [index, row] of roster.entries()) {
-    // Hats, beanies and socks are separate bulk-size lines in this form.
+    // Hats, beanies, socks and belts are separate bulk-size lines in this form.
     const sized = Object.keys(row.sizes ?? {}).filter(k => row.sizes?.[k]);
-    const bulk = sized.length > 0 && sized.every(k => k === "socks" || notDesignerMade(k));
+    const bulk = sized.length > 0 && sized.every(usesTeamTotals);
     const issue = rosterRowIssue(row, bulk ? sized.filter(k => items.includes(k)) : items, design?.sport ?? body.sport, bulk ? [] : designOptions);
     if (issue) return NextResponse.json({ error: `Row ${index + 1} — ${issue}` }, { status: 400 });
   }
@@ -151,20 +159,43 @@ export async function POST(req: Request) {
     // form, carry that choice onto the reused record instead of silently
     // keeping the earlier Mesh default.
     if (reuse && customerServiceLocked(reuse)) return NextResponse.json({ error: "This order already has a quote or timeline. Continue from its existing order page." }, { status: 409 });
+    // Only a prior design approval (or a staff decision) can authorize a fee.
+    // A typed email match alone must never silently add a charge.
+    const removal = Boolean(reuse?.whiteLabel ?? design?.whiteLabel);
+    const reviewError = () => NextResponse.json({
+      error: "Please reopen your approval link and review your current roster and branding fee before submitting.",
+    }, { status: 409 });
+    if ((body.reviewedWhiteLabel ?? false) !== removal || (removal && !body.designToken)) return reviewError();
+    if (removal) {
+      // The standalone form cannot display rows already saved in the linked
+      // roster. Their quantity changes the per-order minimum. Use the hub.
+      if (reuse && (await (await import("@/lib/team-orders")).getRoster(reuse.id)).length) return reviewError();
+      const preview = computeTeamOrderQuote({
+        ...reuse, items, whiteLabel: true,
+        jerseyStyle: body.jerseyStyle ?? reuse?.jerseyStyle,
+        jerseyMaterial: selectedMaterial ?? reuse?.jerseyMaterial,
+        rushShipping: body.rushShipping ?? reuse?.rushShipping ?? design?.rush ?? false,
+      }, roster);
+      if (preview.totalCents !== body.reviewedTotalCents) return reviewError();
+    }
     if (reuse && body.designToken && design) {
-      await getDb()
+      const [updated] = await getDb()
         .update(teamOrders)
         .set({
           sport: design.sport ?? body.sport ?? reuse.sport,
           jerseyStyle: body.jerseyStyle ?? reuse.jerseyStyle,
           jerseyMaterial: selectedMaterial ?? reuse.jerseyMaterial,
           items,
-          whiteLabel: Boolean(design?.whiteLabel || reuse.whiteLabel),
-            ...(typeof body.rushShipping === "boolean" ? { rushShipping: body.rushShipping, turnaroundTier: body.rushShipping ? "rush" : "standard" } : {}),
+          ...(typeof body.rushShipping === "boolean" ? { rushShipping: body.rushShipping, turnaroundTier: body.rushShipping ? "rush" : "standard" } : {}),
           localPickup: body.localPickup === true,
           updatedAt: new Date(),
         })
-        .where(eq(teamOrders.id, reuse.id));
+        .where(and(eq(teamOrders.id, reuse.id), eq(teamOrders.whiteLabel, removal),
+          inArray(teamOrders.status, ["draft","collecting"]), isNull(teamOrders.depositPaidAt),
+          isNull(teamOrders.invoicePaidAt), isNull(teamOrders.invoiceUrl),
+          isNull(teamOrders.fullInvoiceUrl), isNull(teamOrders.balanceInvoiceUrl)))
+        .returning({id:teamOrders.id});
+      if (!updated) return reviewError();
     }
     const created = reuse
       ? { id: reuse.id, reference: reuse.reference, selfEntryToken: reuse.selfEntryToken!, manageToken: reuse.manageToken! }
@@ -188,7 +219,7 @@ export async function POST(req: Request) {
     const added = await importCoachRoster(created.id, roster.map(r => ({
       playerName: r.name, playerNumber: r.number, size: r.size,
       sizes: r.sizes, design: r.design, notes: r.notes, quantity: r.quantity,
-    })));
+    })), "coach", removal);
     if (!added) return NextResponse.json({ error: "The order has changed. Refresh and check the roster before continuing." }, { status: 409 });
     const persistedRoster = await (await import("@/lib/team-orders")).getRoster(created.id);
     const [persistedOrder] = await getDb().select().from(teamOrders).where(eq(teamOrders.id, created.id)).limit(1);
@@ -199,16 +230,17 @@ export async function POST(req: Request) {
       design
         ? {
             neededBy: design.neededBy,
-            colors: [design.colors?.trim(), (design.colorHexes ?? []).join(", ")].filter(Boolean).join(" · ") || null,
+            colors: approvedDesignColors(design, designOptions),
             designs: designOptions,
           }
         : null,
       computeTeamOrderQuote(persistedOrder, persistedRoster),
     );
+    if (persistedOrder.whiteLabel !== removal || (removal && spec.merchandiseSubtotalCents !== body.reviewedTotalCents)) return reviewError();
     await submitTeamOrder(created.id, new Date(), spec, persistedOrder.rushShipping, {
       namePlacement: persistedOrder.namePlacement,
       requiresNames: persistedOrder.requiresNames,
-    });
+    }, removal);
     // Auto-invoice ONLY when the submitter proved they own this funnel by
     // presenting a valid design token. This endpoint is public and takes an
     // attacker-controlled teamName / email / phone; without the proof, auto-
@@ -241,9 +273,10 @@ export async function POST(req: Request) {
 
     // 2. Notify (never the source of truth). Linked orders post into the
     // design's existing thread so the whole project stays in one place.
-    const discordThreadId = await ensureTeamOrderDiscordThread(created.id);
+    const { discordThreadId, designerSchedule } = await teamOrderDiscordHandoff(created.id);
     const posted = await postTeamOrderToDiscord(
       {
+        designerSchedule,
         reference: created.reference,
       teamName,
       contactName,
@@ -255,6 +288,7 @@ export async function POST(req: Request) {
       requiresNames: persistedOrder.requiresNames,
       namePlacement: persistedOrder.namePlacement,
       items,
+      whiteLabel: persistedOrder.whiteLabel,
       localPickup: persistedOrder.localPickup,
       requestedInHandAt: persistedOrder.requestedInHandAt ?? design?.neededBy,
       promisedInHandAt: persistedOrder.promisedInHandAt,

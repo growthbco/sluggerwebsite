@@ -1,5 +1,5 @@
 import { approvedDesignOptions } from "@/lib/approved-design-options";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
 import { and, eq, isNull } from "drizzle-orm";
@@ -127,8 +127,8 @@ export async function POST(req: Request) {
         const result = await markAddonPaid(session.metadata.addonId, session.id, paidTotal);
         if (result) {
           const { taxCents } = await import("@/lib/pricing");
-          const { ensureTeamOrderDiscordThread } = await import("@/lib/team-orders");
-          const discordThreadId = await ensureTeamOrderDiscordThread(result.order.id);
+          const { teamOrderDiscordHandoff } = await import("@/lib/team-orders");
+          const { discordThreadId, designerSchedule } = await teamOrderDiscordHandoff(result.order.id);
           // Itemized breakdown so the ping is self-explanatory: who was added,
           // and exactly why the total is what it is (goods + tax + shipping).
           const money = (c: number) => `$${(c / 100).toFixed(2)}`;
@@ -144,6 +144,7 @@ export async function POST(req: Request) {
             (shipping > 0 ? ` + shipping ${money(shipping)} (ships separately)` : "") +
             ` = **${money(paidTotal)}**`;
           await postTeamOrderPaidToDiscord({
+            designerSchedule,
             reference: `${result.order.reference} ADD-ON`,
             teamName: `➕ ${result.order.teamName}`,
             totalCents: paidTotal,
@@ -157,6 +158,7 @@ export async function POST(req: Request) {
           // Tell the designer to add these pieces to the print file (posts in
           // the project's design thread when there is one).
           await postAddonToDesignerDiscord({
+            designerSchedule,
             reference: result.order.reference,
             teamName: result.order.teamName,
             rows: result.addon.rows,
@@ -260,6 +262,12 @@ export async function POST(req: Request) {
             namePlacement: teamOrders.namePlacement,
           });
         if (row) {
+          if (isDeposit && session.payment_status === "paid") {
+            after(async () => {
+              const { prepareDepositBalance } = await import("@/lib/team-order-invoicing");
+              await prepareDepositBalance(row.id);
+            });
+          }
           // Settle any referral: this coach may have been attributed when they
           // first landed via a referral link. Reward fires once, on real order.
           // Also redeem any referral credit that was applied to this link (full
@@ -273,7 +281,7 @@ export async function POST(req: Request) {
               await redeemCredit(row.contactEmail, applied);
             }
           } catch (e) { console.error("referral settle (team invoice) failed:", e); }
-          const { ensureTeamOrderDiscordThread, getRoster } = await import("@/lib/team-orders");
+          const { teamOrderDiscordHandoff, getRoster } = await import("@/lib/team-orders");
           const finalRosterEntries = isDeposit || isFull ? await getRoster(row.id) : null;
           const [lockedOrder] = finalRosterEntries
             ? await db.select().from(teamOrders).where(eq(teamOrders.id, row.id)).limit(1)
@@ -323,11 +331,12 @@ export async function POST(req: Request) {
             : undefined;
           const stage = isDeposit ? "deposit" : isFull ? "full" : "balance";
           await trackDiscordHandoff(row, stage, async () => {
-            const discordThreadId = await ensureTeamOrderDiscordThread(row.id);
+            const { discordThreadId, designerSchedule } = await teamOrderDiscordHandoff(row.id);
             const { unarchiveDiscordThread } = await import("@/lib/discord-bot");
             const { scheduleDiscordThreadSummaryRefresh } = await import("@/lib/discord-project-summary");
             await unarchiveDiscordThread(discordThreadId);
             const posted = await postTeamOrderPaidToDiscord({
+              designerSchedule,
               reference: row.reference,
               teamName: row.teamName,
               totalCents: session.amount_total ?? 0,

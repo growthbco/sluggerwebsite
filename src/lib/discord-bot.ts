@@ -1,6 +1,8 @@
 // Bot-owned project summaries and forum/thread maintenance. None of these
 // helpers changes the bot's permissions or requires a hosted Gateway process.
 import { createHash } from "node:crypto";
+import { designerDiscordUserId } from "./designer-discord-user";
+import { SERVICE_PREFIXES, type DesignerPriority } from "./designer-schedule";
 
 const API = "https://discord.com/api/v10";
 
@@ -75,41 +77,55 @@ export const STAGE_TAGS = [
   "🚫 Cancelled",
 ] as const;
 export type StageTag = (typeof STAGE_TAGS)[number];
-export const SERVICE_TAGS = { rush: "⚡ Rush", priority: "🔥 Priority" } as const;
+export const SERVICE_TAGS = {
+  standard: "🟢 Standard", pending: "🟡 Pending Review", rush: "🟠 Rush", priority: "🔴 Priority",
+} as const;
+const legacyTags = { rush: "⚡ Rush", priority: "🔥 Priority" } as const;
+const serviceTags = new Set<string>([...Object.values(SERVICE_TAGS), ...Object.values(legacyTags)]);
+
+/** Keep staff's team name and the terminal (reference) when the 100-character
+ * thread limit is tight. Only remove our own prefixes, never a team named Rush. */
+export function designerThreadTitle(currentName: string, level: DesignerPriority): string {
+  const prefix = `${SERVICE_PREFIXES[level]} — `;
+  const name = currentName.trim().replace(/^(?:(?:🟢 STANDARD|🟡 PENDING REVIEW|🟠 RUSH|🔴 PRIORITY|🚨 RUSH)\s*[-–—]\s*)+/iu, "");
+  if (prefix.length + name.length <= 100) return prefix + name;
+  const ref = name.match(/ \([^()]{1,45}\)$/u)?.[0] ?? "";
+  const shortened = name.slice(0, 100 - prefix.length - ref.length - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+  return `${prefix}${shortened}…${ref}`;
+}
 
 const botHeaders = () => ({
   Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`,
   "Content-Type": "application/json",
 });
 
-/** Set one stage plus an optional service flag, preserving unrelated tags as
- * far as Discord's five-tag limit allows. Stage and requested service always
- * take precedence. Omitted serviceLevel leaves existing service flags alone.
- * Missing tags use the existing forum configuration permission; no permission
- * changes are attempted. Archived/locked threads are never reopened here. */
+/** Preserve staff tags and update the title even if the forum has run out of
+ * tag slots. Report partial updates. Stage-only callers leave priority alone. */
 export async function setThreadStageTag(
   threadId: string | null | undefined,
   tag: StageTag,
-  options: { serviceLevel?: "standard" | "rush" | "priority"; deadline?: number } = {},
+  options: { serviceLevel?: DesignerPriority; deadline?: number } = {},
 ): Promise<boolean> {
-  if (!threadId || !discordBotEnabled()) return false;
+  if (!threadId || !/^\d{15,20}$/.test(threadId) || !discordBotEnabled()) return false;
   try {
     const deadline = Math.min(Date.now() + OPERATION_TIMEOUT_MS, options.deadline ?? Infinity);
     const token = process.env.DISCORD_BOT_TOKEN!;
     const threadRes = await botRequest<DiscordThread>(`/channels/${encodeURIComponent(threadId)}`, { token, deadline });
     if (!threadRes.ok) return false;
     const thread = threadRes.data;
-    if (!thread.parent_id || thread.thread_metadata?.archived || thread.thread_metadata?.locked) return false;
+    if (!activeThread(thread, threadId)) return false;
+    const level = options.serviceLevel;
+    const name = level && thread.name ? designerThreadTitle(thread.name, level) : undefined;
 
-    const forumPath = `/channels/${encodeURIComponent(thread.parent_id)}`;
+    const forumPath = `/channels/${thread.parent_id}`;
     const forumRes = await botRequest<{ available_tags?: ForumTag[] }>(forumPath, { token, deadline });
-    if (!forumRes.ok) return false;
-    let tags = forumRes.data.available_tags ?? [];
-    const serviceName = options.serviceLevel && options.serviceLevel !== "standard"
-      ? SERVICE_TAGS[options.serviceLevel] : undefined;
-    const missing = [tag, serviceName].filter((name): name is NonNullable<typeof name> =>
-      Boolean(name) && !tags.some((available) => available.name === name));
-    if (missing.length > 0 && tags.length + missing.length <= 20) {
+    const forumTags = forumRes.ok ? forumRes.data.available_tags : undefined;
+    let tags = forumTags ?? [];
+    const legacy = level === "rush" || level === "priority" ? legacyTags[level] : undefined;
+    const serviceName = level && (legacy && tags.some((t) => t.name === legacy) ? legacy : SERVICE_TAGS[level]);
+    const missing = [tag, serviceName].filter((label): label is NonNullable<typeof label> =>
+      Boolean(label) && !tags.some((available) => available.name === label)).slice(0, Math.max(0, 20 - tags.length));
+    if (forumTags && missing.length > 0) {
       const createRes = await botRequest<{ available_tags?: ForumTag[] }>(forumPath, {
         token, deadline, method: "PATCH",
         // Preserve IDs, moderation and emoji metadata of every existing tag.
@@ -118,19 +134,24 @@ export async function setThreadStageTag(
       if (createRes.ok) tags = createRes.data.available_tags ?? tags;
     }
     const target = tags.find((t) => t.name === tag);
-    if (!target) return false;
-    const serviceTag = tags.find((t) => t.name === serviceName);
+    const serviceTag = serviceName && tags.find((t) => t.name === serviceName);
     const stageIds = new Set(tags.filter((t) => (STAGE_TAGS as readonly string[]).includes(t.name)).map((t) => t.id));
-    const serviceIds = new Set(tags.filter((t) => (Object.values(SERVICE_TAGS) as string[]).includes(t.name)).map((t) => t.id));
-    const kept = (thread.applied_tags ?? []).filter((id) =>
-      !stageIds.has(id) && !(options.serviceLevel !== undefined && serviceIds.has(id)));
-    const applied = [...new Set([target.id, ...(serviceTag ? [serviceTag.id] : []), ...kept])].slice(0, 5);
-    const complete = !serviceName || Boolean(serviceTag);
-    if (JSON.stringify(applied) === JSON.stringify(thread.applied_tags ?? [])) return complete;
+    const serviceIds = new Set(tags.filter((t) => serviceTags.has(t.name)).map((t) => t.id));
+    const existing = thread.applied_tags ?? [];
+    const kept = existing.filter((id) => !(target && stageIds.has(id)) && !(level && serviceIds.has(id)));
+    const managed = [target?.id, serviceTag?.id].filter((id): id is string => !!id);
+    const applied = [...managed.slice(0, Math.max(0, 5 - kept.length)), ...kept];
+    const complete = Boolean(target && (!level || (serviceTag && name)) && applied.length === managed.length + kept.length);
+    const patch: { name?: string; applied_tags?: string[] } = {};
+    if (name && thread.name !== name) patch.name = name;
+    if (existing.length !== applied.length || applied.some((id) => !existing.includes(id))) patch.applied_tags = applied;
+    if (!patch.name && !patch.applied_tags) return complete;
     const applyRes = await botRequest<DiscordThread>(`/channels/${encodeURIComponent(threadId)}`, {
-      token, deadline, method: "PATCH", body: { applied_tags: applied },
+      token, deadline, method: "PATCH", body: patch,
     });
-    return applyRes.ok && complete;
+    return applyRes.ok && complete && applyRes.data.id === threadId
+      && (!patch.name || applyRes.data.name === patch.name)
+      && (!patch.applied_tags || patch.applied_tags.every((id) => applyRes.data.applied_tags?.includes(id)));
   } catch {
     return false;
   }
@@ -144,10 +165,45 @@ type ForumTag = {
   emoji_name?: string | null;
 };
 type DiscordThread = {
+  id: string;
+  guild_id?: string;
+  name?: string;
   parent_id?: string;
   applied_tags?: string[];
   thread_metadata?: { archived?: boolean; locked?: boolean };
 };
+function activeThread(thread: DiscordThread, id: string): thread is DiscordThread & { parent_id: string } {
+  const guild = process.env.DISCORD_GUILD_ID?.trim();
+  return thread.id === id && /^\d{15,20}$/.test(thread.parent_id ?? "")
+    && (!guild || thread.guild_id === guild)
+    && thread.thread_metadata?.archived === false && !thread.thread_metadata.locked;
+}
+
+/** Notify only the configured designer, scoped to the existing active thread.
+ * Discord's nonce deduplicates retries for a few minutes. The caller should
+ * persist successful delivery for durable deduplication of later refreshes. */
+export async function sendDesignerScheduleAlert(threadId: string, content: string, eventId: string): Promise<boolean> {
+  const token = process.env.DISCORD_BOT_TOKEN;
+  if (!token || !/^\d{15,20}$/.test(threadId) || !content.trim() || !eventId.trim()) return false;
+  const designer = designerDiscordUserId();
+  const message = designer ? `<@${designer}> ${content}` : content;
+  if (message.length > 2000) return false;
+  const deadline = Date.now() + OPERATION_TIMEOUT_MS;
+  const path = `/channels/${threadId}`;
+  try {
+    const thread = await botRequest<DiscordThread>(path, { token, deadline });
+    if (!thread.ok || !activeThread(thread.data, threadId)) return false;
+    const nonce = createHash("sha256").update(`designer-schedule:${threadId}:${eventId}`).digest("hex").slice(0, 25);
+    const sent = await botRequest<DiscordMessage>(`${path}/messages`, {
+      token, deadline, method: "POST",
+      body: { content: message, nonce, enforce_nonce: true,
+        allowed_mentions: designer ? { parse: [], users: [designer] } : { parse: [] } },
+    });
+    return sent.ok && sent.data.channel_id === threadId && /^\d{15,20}$/.test(sent.data.id);
+  } catch {
+    return false;
+  }
+}
 export type DiscordSummaryBody = {
   content?: string;
   embeds?: Array<{ footer?: { text: string; icon_url?: string }; [key: string]: unknown }>;

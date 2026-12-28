@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
-import { teamOrders } from "@/db/schema";
+import { crmActivity, teamOrders } from "@/db/schema";
 import { getRoster, invoiceRosterEntries } from "@/lib/team-orders";
 import { computeTeamOrderQuote, estimateOrderParcelsOz } from "@/lib/team-order-pricing";
+import { teamInvoiceDestination } from "@/lib/team-invoice-destination";
 import { taxCents } from "@/lib/pricing";
 import { renderTeamOrderInvoice } from "@/lib/email";
 import { requireApiRole } from "@/lib/admin-auth";
@@ -55,14 +56,32 @@ export async function GET(req: Request) {
   const invoiceStage = rushRequiresFullPayment ? "full" : stage;
   const dueCents = rushRequiresFullPayment ? totalCents : stage === "deposit" ? depositCents : totalCents - depositCents;
 
+  // Preserve the actual tax on a deposit collected before the address
+  // became available. Legacy receipts retain their previous calculation.
+  const history = await db.select({ detail: crmActivity.detail }).from(crmActivity)
+    .where(and(eq(crmActivity.email, order.contactEmail.trim().toLowerCase()),
+      inArray(crmActivity.action, ["Invoice email accepted", "Invoice email unconfirmed"]),
+      eq(sql`${crmActivity.detail}->>'teamOrderId'`, order.id)))
+    .orderBy(desc(crmActivity.createdAt));
+  const snapshots = history.map(r => r.detail as { stage: string; amounts?: {
+    tax: number; credit: number; fullTax: number; fullCredit: number;
+  } });
+  const starting = snapshots.find(r => r.stage === "deposit" || r.stage === "full")?.amounts;
+  const final = snapshots.find(r => r.stage === "balance")?.amounts;
+  const amounts = stage === "balance" ? final : starting;
+  const legacyTax = (goods: number) => order.taxExempt ? 0 : taxCents(goods);
+
   // If the order is fully paid, show a RECEIPT (verify payment without Stripe)
   // instead of an invoice with pay buttons.
   if (order.invoicePaidAt) {
     const money = (c: number) => `$${(c / 100).toFixed(2)}`;
-    const tax = order.taxExempt ? 0 : taxCents(totalCents);
+    const paidInFull = Boolean(order.depositPaidAt && Math.abs(+order.invoicePaidAt - +order.depositPaidAt) < 60000 && !order.balanceInvoiceUrl);
+    const tax = paidInFull ? starting?.fullTax ?? legacyTax(totalCents)
+      : !starting && !final ? legacyTax(totalCents)
+      : (starting?.tax ?? legacyTax(depositCents)) + (final?.tax ?? legacyTax(totalCents - depositCents));
+    const credit = paidInFull ? starting?.fullCredit ?? 0 : final?.credit ?? 0;
     const ship = order.shippingChargedCents ?? 0;
-    const grand = totalCents + tax + ship;
-    const paidInFull = Boolean(order.depositPaidAt && Math.abs(+order.invoicePaidAt - +order.depositPaidAt) < 60000);
+    const grand = totalCents + tax + ship - credit;
     const paidDate = order.invoicePaidAt.toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short" });
     const itemRows = (quote?.lines ?? [])
       .map((l) => `<tr><td style="padding:6px 14px;">${l.label}${l.quantity > 1 ? ` &times; ${l.quantity}` : ""}</td><td style="padding:6px 14px;text-align:right;">${money(l.totalCents)}</td></tr>`)
@@ -82,7 +101,8 @@ export async function GET(req: Request) {
         <table style="width:100%;border-collapse:collapse;font-size:14px;">
           ${itemRows}
           ${line("Subtotal", money(totalCents))}
-          ${order.taxExempt ? line("Sales tax", "Exempt") : line("FL Sales Tax (7%)", money(tax))}
+          ${credit ? line("Referral credit", money(-credit)) : ""}
+          ${line("Sales tax", order.taxExempt && !tax ? "Exempt" : money(tax))}
           ${line(`Shipping${shipBoxes > 1 ? ` (${shipBoxes} boxes - hats ship separately)` : ""}`, ship > 0 ? money(ship) : order.rushShipping ? "Included with Rush" : order.localPickup ? "Local pickup" : "$0.00")}
           ${line("Total paid", money(grand), true)}
         </table>
@@ -112,7 +132,8 @@ export async function GET(req: Request) {
     lines,
     totalCents,
     dueCents,
-    taxDueCents: order.taxExempt ? 0 : taxCents(dueCents),
+    taxDueCents: amounts?.tax ?? (!sentUrl && teamInvoiceDestination(order).location === "outside" ? 0 : legacyTax(dueCents)),
+    creditAppliedCents: amounts?.credit,
     taxExempt: order.taxExempt,
     shipCents: stage === "balance" ? order.shippingChargedCents ?? 0 : 0,
     shipBoxes,

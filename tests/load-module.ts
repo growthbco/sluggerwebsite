@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 export function loadModule<T>(path: string, mocks: Record<string, unknown>): T {
   const filename = resolve(path);
   const source = ts.transpileModule(readFileSync(filename, "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
     fileName: filename,
   }).outputText;
   const localRequire = createRequire(filename);

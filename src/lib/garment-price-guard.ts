@@ -1,11 +1,32 @@
 /** Read-only validation. Never infer a billable cut from artwork or sport. */
 export function garmentPriceIssue(order: {
   items?: string[] | null;
+  sport?: string | null;
   jerseyStyle?: string | null;
   jerseyMaterial?: string | null;
 }, requireMaterial = true): string | null {
-  if (order.items?.length && !order.items.some((item) => /^jersey(?:\s*\/\s*shirt)?$/i.test(item.trim()))) return null;
   const style = (order.jerseyStyle ?? "").trim().toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
+  const sport = order.sport?.trim() ?? "";
+  const hockey = /\bhockey\b/i.test(sport);
+  const flag = /\bflag[ _-]*football\b/i.test(sport);
+  const genericJersey = order.items?.some((item) => /^jersey(?:\s*\/\s*shirt)?$/i.test(item.trim()));
+  // Designs use a readable cut name. Orders must use the dedicated item so
+  // that a specialty jersey cannot be billed as the base crew neck.
+  if (style === "hockey jersey" || style === "flag football jersey") {
+    const isHockey = style === "hockey jersey";
+    const key = isHockey ? "hockey_jersey" : "flag_football_jersey";
+    if ((isHockey ? !hockey || flag : !flag || hockey) ||
+        (requireMaterial && (genericJersey || !order.items?.includes(key)))) {
+      return "Garment review required: match the jersey to its sport and specialty uniform.";
+    }
+    return null;
+  }
+  const tackle = style === "football (regular fit)" || style === "football (over pads)";
+  if (tackle && (hockey || flag || (sport && !/\b(?:football|7v7)\b/i.test(sport)) ||
+      (requireMaterial && order.items?.length && !genericJersey))) {
+    return "Garment review required: confirm the football jersey fit and sport.";
+  }
+  if (order.items?.length && !genericJersey) return null;
   const crew = ["crew", "crew neck", "crewneck", "standard crew neck"].includes(style);
   const vneck = ["v neck", "vneck"].includes(style);
   const full = ["full button", "full button jersey"].includes(style);
@@ -13,7 +34,7 @@ export function garmentPriceIssue(order: {
   const zip = ["quarter zip", "quarter zip jersey"].includes(style);
   const bowling = ["bowling", "bowling shirt", "bowling shirt (camp collar)", "camp collar"].includes(style);
   if (!style) return "Garment review required: confirm the jersey style before approval or invoicing. A missing style cannot default to a $28 crew neck.";
-  if (!(crew || vneck || full || two || zip || bowling)) return "Garment review required: choose a recognized jersey style before approval or invoicing.";
+  if (!(crew || vneck || full || two || zip || bowling || tackle)) return "Garment review required: choose a recognized jersey style before approval or invoicing.";
   if (!requireMaterial) return null;
   const material = (order.jerseyMaterial ?? "").trim().toLowerCase();
   const allowed = bowling ? ["microfiber"] : full ? ["polyester", "microfiber"] : two || zip ? ["polyester"] : ["mesh", "dry-fit"];

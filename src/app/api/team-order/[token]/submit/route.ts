@@ -1,4 +1,4 @@
-import { approvedDesignOptions } from "@/lib/approved-design-options";
+import { approvedDesignColors, approvedDesignOptions } from "@/lib/approved-design-options";
 import { NextResponse } from "next/server";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { waitUntil } from "@vercel/functions";
@@ -6,7 +6,7 @@ import { autoInvoiceOnSubmit } from "@/lib/team-order-invoicing";
 import { dbEnabled, getDb } from "@/db";
 import { teamOrders } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { getByManageToken, getRoster, submitTeamOrder, ensureTeamOrderDiscordThread } from "@/lib/team-orders";
+import { getByManageToken, getRoster, submitTeamOrder, teamOrderDiscordHandoff } from "@/lib/team-orders";
 import { rosterRowIssue } from "@/lib/roster-validation";
 import { minPiecesForItems } from "@/lib/order-items";
 import { postTeamOrderToDiscord } from "@/lib/discord";
@@ -29,6 +29,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   let deliveryTermsAccepted = false;
   let specConfirmed = false;
   let reviewedRush: boolean | undefined;
+  let reviewedWhiteLabel: boolean | undefined;
   let reviewedTotal: number | undefined;
   let requestedLocalPickup: boolean | undefined;
   let reviewedNamePlacement: NamePlacement | null | undefined;
@@ -37,6 +38,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     deliveryTermsAccepted = body.deliveryTermsAccepted === true;
     specConfirmed = body.specConfirmed === true;
     reviewedRush = typeof body.rushShipping === "boolean" ? body.rushShipping : undefined;
+    reviewedWhiteLabel = typeof body.reviewedWhiteLabel === "boolean" ? body.reviewedWhiteLabel : undefined;
     reviewedTotal = Number.isInteger(body.reviewedTotalCents) ? body.reviewedTotalCents : undefined;
     requestedLocalPickup = typeof body.localPickup === "boolean" ? body.localPickup : undefined;
     reviewedNamePlacement = body.reviewedNamePlacement === null || isNamePlacement(body.reviewedNamePlacement)
@@ -73,6 +75,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     );
   }
 
+  if ((reviewedWhiteLabel ?? false) !== Boolean(order.whiteLabel)) {
+    return NextResponse.json({ error: "The Slugger branding option changed. Refresh and review the order before submitting." }, { status: 409 });
+  }
   if (reviewedRush !== order.rushShipping || reviewedTotal !== computeTeamOrderQuote(order, roster).totalCents) {
     return NextResponse.json({ error: "Your price or production speed changed. Refresh and review the current total before submitting." }, { status: 409 });
   }
@@ -118,7 +123,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     const preview = design
       ? {
           neededBy: design.neededBy,
-          colors: [design.colors?.trim(), (design.colorHexes ?? []).join(", ")].filter(Boolean).join(" · ") || null,
+          colors: approvedDesignColors(design, designProofs),
           designs: designProofs,
         }
       : null;
@@ -126,12 +131,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     await submitTeamOrder(order.id, new Date(), spec, order.rushShipping, {
       namePlacement: order.namePlacement,
       requiresNames: order.requiresNames,
-    });
+    }, order.whiteLabel);
     // Linked orders post into the design's existing thread (one project, one
     // thread); standalone orders get their own thread in the same forum.
-    const discordThreadId = await ensureTeamOrderDiscordThread(order.id);
+    const { discordThreadId, designerSchedule } = await teamOrderDiscordHandoff(order.id);
     await postTeamOrderToDiscord(
       {
+        designerSchedule,
         reference: order.reference,
         teamName: order.teamName,
         contactName: order.contactName,

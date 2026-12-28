@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { approvedDesignsNeedPlayerChoice, formatSize, isOneSizeField, missingCheerSizeLabels, sizeFieldsForItems } from "@/lib/order-items";
+import { approvedDesignsNeedPlayerChoice, formatOrderSize, isOneSizeField, missingCheerSizeLabels, sizeFieldsForItems } from "@/lib/order-items";
 import { namePlacementInstructions, namePlacementLabel, resolveNamePlacement, type NamePlacement } from "@/lib/name-placement";
 
 export function SelfEntryForm({ token, items, sport, designs = [], requiresNames = true, namePlacement }: { token: string; items: string[]; sport?: string | null; designs?: { label: string; image: string; sku?: string | null }[]; requiresNames?: boolean; namePlacement?: NamePlacement | null }) {
@@ -122,7 +122,7 @@ export function SelfEntryForm({ token, items, sport, designs = [], requiresNames
             <label className="display text-sm text-foreground">{field.label} Size *</label>
             <select className={`mt-2 ${inputCls}`} value={sizes[field.key] ?? ""} onChange={(e) => setSize(field.key, e.target.value)}>
               <option value="">Select</option>
-              {field.sizes.map((s) => <option key={s} value={s}>{formatSize(s)}</option>)}
+              {field.sizes.map((s) => <option key={s} value={s}>{formatOrderSize(field.key, s)}</option>)}
             </select>
           </div>
         ))}

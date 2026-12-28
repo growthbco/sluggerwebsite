@@ -56,7 +56,7 @@ export function AdminDesignWhiteLabel({ designRequestId, whiteLabel, estimatedPi
               ? `Estimated upgrade: ${money(estimatedFeeCents)} for ${estimatedPieces} pieces. The final invoice recalculates from the actual roster.`
               : "The final fee is $2.50 per actual roster piece, with a $50 order minimum."}
           </p>
-          {locked && <p className="mt-2 text-xs text-amber-300">Pricing is locked because an invoice or payment already exists. Update and reissue the invoice from the linked team order.</p>}
+          {locked && <p className="mt-2 text-xs text-amber-300">Branding is locked for this order. Review its confirmed specifications and payment history before making changes.</p>}
         </div>
         {!locked && (
           <button

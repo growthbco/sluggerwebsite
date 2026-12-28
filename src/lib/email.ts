@@ -1,4 +1,5 @@
 import type { ContactAttachment } from "@/lib/contact-attachments";
+import { BRANDING_PRICE } from "@/lib/branding-choice";
 // Sends transactional email via Brevo (https://brevo.com).
 // Used for contact-form submissions, design-request confirmations, and
 // designer notifications. The higher-level helpers below stay provider-agnostic.
@@ -130,6 +131,7 @@ export async function emailOrderTimelineConfirmation(args: OrderTimelineEmailCon
 /** Email the designer/business that a new design request came in. */
 export async function emailDesignRequestToDesigner(req: {
   appearanceApproved?: boolean;
+  whiteLabel?: boolean;
   reference: string;
   teamName: string;
   sport?: string;
@@ -158,7 +160,7 @@ export async function emailDesignRequestToDesigner(req: {
     <p style="margin:0 0 10px;"><strong>Team:</strong> ${esc(req.teamName)} ${req.sport ? `(${esc(req.sport)})` : ""}</p>
     ${neededByStr ? `<p style="margin:0 0 10px;"><strong>Needed by:</strong> ${neededByStr}</p>` : ""}
     <p style="margin:0 0 10px;"><strong>Contact:</strong> ${esc(req.contactName)} · ${esc(req.contactEmail)}${req.contactPhone ? ` · ${esc(req.contactPhone)}` : ""}</p>
-    ${req.appearanceApproved ? `<p><strong>Design selected — apply official branding and prepare print files.</strong> No duplicate mockup unless changes are requested or materially necessary. This is not clearance to print.</p>` : ""}
+    ${req.appearanceApproved ? `<p><strong>${req.whiteLabel ? "Branding removal selected. Omit the SA logo, Slugger front size tag and neck label on every piece, even if visible on the proof." : "Design selected. Apply official branding where applicable."}</strong> Prepare print files and seek approval for material changes. Printing requires final order details, payment and print-file checks.</p>` : ""}
     ${req.products ? `<p style="margin:0 0 10px;"><strong>${req.appearanceApproved ? "Production prep" : "🎨 Mock up"}:</strong> ${esc(req.products)}</p>` : ""}
     ${req.colors ? `<p style="margin:0 0 10px;"><strong>Colors:</strong> ${esc(req.colors)}</p>` : ""}
     ${req.vision ? `<p style="margin:14px 0 6px;"><strong>Vision:</strong></p><p style="margin:0;">${esc(req.vision).replace(/\n/g, "<br>")}</p>` : ""}
@@ -186,6 +188,7 @@ export async function emailDesignRequestConfirmation(args: {
   reference: string;
   statusUrl: string;
   appearanceApproved?: boolean;
+  whiteLabel?: boolean;
   changesRequested?: boolean;
 }): Promise<boolean> {
   return sendEmail({
@@ -196,7 +199,9 @@ export async function emailDesignRequestConfirmation(args: {
       heading: `We got it, ${esc(args.teamName)}!`,
       intro: `Reference: <strong>${esc(args.reference)}</strong>`,
       bodyHtml: `
-        ${args.appearanceApproved ? `<p style="margin:0 0 12px;"><strong>Your selected design appearance is approved.</strong> We’ll apply the official SA logo and jock-tag artwork where applicable and prepare the print files, preserving your chosen look. We’ll ask for approval again only if you request changes or a material visual change is necessary.</p><p>Continue below to your sizes and order details. Printing still requires the completed order, required payment, and print-file checks.</p>` : `<p style="margin:0 0 12px;">${args.changesRequested ? "We received your requested changes. Our designer will prepare a revised proof for your approval." : "Our in-house designer is starting work on your free mockup. We'll email you when it's ready to review."}</p><p>Bookmark your tracking link below to review and approve your proof when it is ready.</p>`}
+        ${args.appearanceApproved ? `<p style="margin:0 0 12px;"><strong>Your selected design appearance is approved.</strong> ${args.whiteLabel
+          ? `We’ll remove the SA logo, Slugger front size tag and neck label from every piece. Your invoice will include ${BRANDING_PRICE} for branding removal. Your final roster sets the fee.`
+          : "We’ll apply the official SA logo, front size tag and neck label where applicable."} We’ll ask for approval again only if you request changes or a material visual change is necessary.</p><p>Continue below to your sizes and order details. Printing still requires the completed order, required payment, and print-file checks.</p>` : `<p style="margin:0 0 12px;">${args.changesRequested ? "We received your requested changes. Our designer will prepare a revised proof for your approval." : "Our in-house designer is starting work on your free mockup. We'll email you when it's ready to review."}</p><p>Bookmark your tracking link below to review and approve your proof when it is ready.</p>`}
         ${welcomeHtml}
         ${portalLinkHtml}
       `,
@@ -314,7 +319,7 @@ export function renderTeamOrderInvoice(args: TeamOrderInvoiceContent): { subject
       ? `Your ${args.teamName} Rush order: ${money(args.dueCents)} payment starts production (${args.reference})`
       : isDeposit
       ? `Your ${args.teamName} order: ${money(args.dueCents)} deposit starts production (${args.reference})`
-      : `Final balance for your ${args.teamName} order: ${money(args.dueCents)} (${args.reference})`,
+      : `Final balance for your ${args.teamName} order: ${money(args.dueCents + args.taxDueCents + (args.shipCents ?? 0) - (args.creditAppliedCents ?? 0))} (${args.reference})`,
     html: brandedEmail({
       preheader: isFull
         ? `Rush orders are paid in full before production begins.`
@@ -333,7 +338,7 @@ export function renderTeamOrderInvoice(args: TeamOrderInvoiceContent): { subject
             <td style="padding:6px 14px;background:#f6f4ee;text-align:right;">${money(args.dueCents)}</td>
           </tr>
           <tr>
-            <td style="padding:6px 14px;background:#f6f4ee;border-left:3px solid #b8a36c;">Sales tax (7%)</td>
+            <td style="padding:6px 14px;background:#f6f4ee;border-left:3px solid #b8a36c;">${args.taxDueCents > 0 ? "FL sales tax (7%)" : "Sales tax"}</td>
             <td style="padding:6px 14px;background:#f6f4ee;text-align:right;">${args.taxExempt ? "Exempt" : money(args.taxDueCents)}</td>
           </tr>
           ${

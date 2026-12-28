@@ -1,11 +1,15 @@
 "use client";
 
+import { BrandingChoice } from "@/components/branding-choice";
+import { BRANDING_CONSENT_VERSION, brandingConsent, isBrandingProject } from "@/lib/branding-choice";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { ProofAnnotator, type Annotation } from "@/components/proof-annotator";
 import { approvedDesignOptions } from "@/lib/approved-design-options";
+import { CustomerProof } from "@/components/slugger-proof";
+import type { ProofSpec } from "@/lib/slugger-proof";
 import { ProofLightbox } from "@/components/proof-lightbox";
 
 type Props = {
@@ -19,11 +23,14 @@ type Props = {
   proofLabels?: Record<string, string>;
   initialApprovedUrl: string | null;
   approvedUrls?: string[];
+  makerProof?: { index:number; image:string; spec:ProofSpec } | null;
   teamOrderUrl: string;
   rosterAvailable?: boolean;
   revisionsUsed: number;
   maxRevisions: number;
   whiteLabel?: boolean;
+  brandingLocked?: boolean;
+  estimatedPieces?: string | null;
   rush?: boolean;
 };
 
@@ -48,11 +55,14 @@ export function DesignStatusPanel({
   proofLabels = {},
   initialApprovedUrl,
   approvedUrls = [],
+  makerProof,
   teamOrderUrl,
   rosterAvailable = true,
   revisionsUsed,
   maxRevisions,
   whiteLabel = false,
+  brandingLocked = false,
+  estimatedPieces,
   rush = false,
 }: Props) {
   const [currentStatus, setCurrentStatus] = useState(status);
@@ -72,6 +82,8 @@ export function DesignStatusPanel({
   // a clear record the client understood approval is final.
   const [confirming, setConfirming] = useState(false);
   const [ack, setAck] = useState(false);
+  const [removeBranding, setRemoveBranding] = useState(whiteLabel);
+  const [estimate, setEstimate] = useState(() => /^[1-9]\d{0,4}$/.test(estimatedPieces ?? "") ? estimatedPieces! : "12");
   const [showChanges, setShowChanges] = useState(false);
   const [generalNote, setGeneralNote] = useState("");
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -99,7 +111,8 @@ export function DesignStatusPanel({
   const canChoose = canApprove && !isApproved;
   const label = (url: string) => rosterLabels.get(url) || proofLabels[url] || (proofImages.includes(url)
     ? `Proof ${proofImages.indexOf(url) + 1}` : `Earlier proof ${supersededProofImages.indexOf(url) + 1}`);
-  const isJerseyProject = productTypes.some((p) => /jersey|shirt/i.test(p));
+  const isJerseyProject = isBrandingProject(productTypes);
+  const estimateValid = !isJerseyProject || brandingLocked || Number(estimate) > 0;
   const revisionsLeft = Math.max(0, maxRevisions - used);
   const maxedOut = revisionsLeft === 0;
 
@@ -125,14 +138,17 @@ export function DesignStatusPanel({
   }
 
   async function approve() {
-    if (selected.length === 0) return;
+    if (!ack || !estimateValid || busy || selected.length === 0) return;
     setBusy("approving");
     setMessage("");
     try {
       const res = await fetch(`/api/design-request/${token}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approvedUrls: selected }),
+        body: JSON.stringify({
+          approvedUrls: selected,
+          ...(isJerseyProject ? { whiteLabel: removeBranding, expectedWhiteLabel: whiteLabel, brandingConsentVersion: BRANDING_CONSENT_VERSION } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not approve");
@@ -230,7 +246,7 @@ export function DesignStatusPanel({
               {whiteLabel ? (
                 <>White-label upgrade recorded: the finished gear will not include Slugger branding. The final charge is $2.50 per roster piece with a $50 order minimum.</>
               ) : (
-                <>Note: every finished jersey includes standard Slugger Athletics branding - a size barcode tag on the lower-right front, the SA logo at the top of the back, and a neck label reading &quot;Slugger Athletics&quot; - even if it isn&apos;t shown on the proof.</>
+                <>Standard jerseys include an SA back logo, a Slugger Athletics neck label and a lower-right front size tag. {canChoose && !brandingLocked ? "Review your branding options before approving." : "These marks may be absent from the proof."}</>
               )}
             </p>
           )}
@@ -325,9 +341,9 @@ export function DesignStatusPanel({
 
       {hasProof && canChoose && (
         <p className="text-sm text-foreground bg-brand/10 border border-brand/40 px-4 py-3">
-          ⚠ <strong>Your approved design is what we produce.</strong> Every name, number, size, logo,
-          and detail on the proof you approve prints exactly as shown. Not right yet? Request changes -
-          revisions are included. Approval locks the artwork; production starts only after your roster is confirmed and your deposit is paid.
+          <strong>Check your team artwork before approving.</strong> Request changes if anything looks off.
+          {isJerseyProject && " Your branding choice determines which Slugger marks appear on the finished gear."}
+          {" "}Production starts after roster confirmation and {rush ? "full payment" : "the deposit"}.
         </p>
       )}
 
@@ -343,7 +359,9 @@ export function DesignStatusPanel({
                 {approvedShown.length === 1 ? "Your approved design" : `Your ${approvedShown.length} approved designs`}
               </p>
               <div className={`mt-2 grid gap-3 ${approvedShown.length === 1 ? "grid-cols-1 max-w-md mx-auto" : "grid-cols-1 sm:grid-cols-2"}`}>
-                {approvedShown.map((u) => (
+                {approvedShown.map((u, index) => makerProof?.index === index ? (
+                  <CustomerProof key={u} image={makerProof.image} spec={makerProof.spec} approved />
+                ) : (
                   <button key={u} type="button" onClick={() => setExpanded(u)} className="relative block aspect-[4/3] bg-white border-2 border-brand rounded overflow-hidden cursor-zoom-in">
                     <Image src={u} alt="Approved design" fill unoptimized className="object-contain" />
                   </button>
@@ -374,7 +392,7 @@ export function DesignStatusPanel({
           </p>
           <p className="w-full text-foreground" aria-live="polite">{selected.length} selected{selected.length ? " · " + selected.map(label).join(", ") : ""}</p>
           <button
-            onClick={() => { setAck(false); setConfirming(true); }}
+            onClick={() => { setAck(false); setMessage(""); setConfirming(true); }}
             disabled={selected.length === 0 || busy !== ""}
             className="clip-slant bg-brand hover:bg-brand-dark text-on-brand display text-lg px-8 py-4 transition-colors disabled:opacity-60"
           >
@@ -398,7 +416,7 @@ export function DesignStatusPanel({
               aria-labelledby="approve-confirm-title"
               onClick={(e) => { if (e.target === e.currentTarget && busy === "") setConfirming(false); }}
             >
-              <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-steel border border-amber-500/50 p-6 text-left">
+              <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-steel border border-amber-500/50 rounded-lg p-4 sm:p-6 text-left">
                 <h2 id="approve-confirm-title" className="display text-2xl text-foreground">Review your selection</h2>
                 {selected.map((url) => (
                   <div key={url} className="flex gap-3 items-center mt-3 text-sm text-foreground">
@@ -407,19 +425,27 @@ export function DesignStatusPanel({
                   </div>
                 ))}
                 <p className="mt-3 text-sm text-foreground/90">
-                  Approving locks {selected.length > 1 ? "these designs" : "this design"} as your final artwork. Every logo, color, and design detail will be produced as shown.
+                  Approving locks {selected.length > 1 ? "these designs" : "this design"} as your final artwork. Check team logos, spelling and colors carefully.
                 </p>
                 <p className="mt-2 text-sm text-foreground/90">
                   <strong>This does not start production or charge you.</strong> Next you&apos;ll confirm your roster, review the full price, and receive {rush ? "the required Rush pay-in-full invoice" : "the deposit invoice"}.
                 </p>
+                {isJerseyProject && (brandingLocked ? (
+                  <p className="mt-3 text-sm text-brand">Your branding choice is locked with the current price. Please contact us for changes.</p>
+                ) : (
+                  <BrandingChoice whiteLabel={removeBranding} disabled={!!busy} estimate={estimate}
+                    onEstimate={value=>{setEstimate(value);setAck(false);}}
+                    onChange={value=>{setRemoveBranding(value);setAck(false);}} />
+                ))}
                 <label className="mt-4 flex items-start gap-2.5 text-sm text-foreground cursor-pointer select-none">
                   <input
                     type="checkbox"
+                    disabled={!!busy || !estimateValid}
                     checked={ack}
                     onChange={(e) => setAck(e.target.checked)}
                     className="mt-0.5 h-4 w-4 shrink-0 accent-brand"
                   />
-                  <span>I&apos;ve checked the artwork and approve it as the final design for this order.</span>
+                  <span>I&apos;ve checked the artwork and approve it as the final design for this order.{isJerseyProject && " " + brandingConsent(removeBranding)}</span>
                 </label>
                 <p className="mt-2 text-xs text-muted">
                   By approving you agree to our{" "}
@@ -429,7 +455,7 @@ export function DesignStatusPanel({
                 <div className="mt-5 flex flex-wrap gap-3">
                   <button
                     onClick={approve}
-                    disabled={!ack || busy !== ""}
+                    disabled={!ack || !estimateValid || busy !== ""}
                     className="clip-slant bg-brand hover:bg-brand-dark text-on-brand display px-6 py-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {busy === "approving" ? "Approving…" : "Approve & continue"}

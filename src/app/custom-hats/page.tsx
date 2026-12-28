@@ -1,3 +1,4 @@
+import { ShopIntro } from "@/components/shop-intro";
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
@@ -135,11 +136,9 @@ export default function CustomHatsPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
 
       {/* Hero */}
-      <section className="mx-auto max-w-4xl px-4 sm:px-6 py-16 text-center">
-        <span className="display text-brand text-sm">Stitched In-House · Free Mockups · From $30</span>
-        <h1 className="display text-4xl sm:text-6xl text-foreground mt-2">
-          Custom Embroidered Hats
-        </h1>
+      <ShopIntro photo={{ src: "/products/hats/mamba-m-flexfit.jpg", alt: "Mamba Flexfit cap with custom embroidery", position: "center" }}>
+        <span className="shop-label">Stitched In-House · Free Mockups · From $30</span>
+        <h1>Custom Embroidered <em>Hats</em></h1>
         <p className="mt-5 text-lg text-muted max-w-2xl mx-auto">
           Fitted Flexfit caps, snapbacks, and trucker hats embroidered with your logo - flat
           pricing at <strong className="text-foreground">$30-38 per hat</strong> with a{" "}
@@ -157,10 +156,10 @@ export default function CustomHatsPage() {
             Get a Quote
           </Link>
         </div>
-      </section>
+      </ShopIntro>
 
       {/* Styles + pricing */}
-      <section className="bg-steel border-y border-line">
+      <section className="shop-paper border-y border-line">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16">
           <h2 className="display text-3xl sm:text-4xl text-foreground">Hat Styles & Pricing</h2>
           <p className="mt-3 text-muted max-w-2xl">

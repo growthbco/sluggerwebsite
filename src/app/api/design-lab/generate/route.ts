@@ -219,7 +219,11 @@ export async function POST(req: Request) {
     // concept so the wording flows through uninterrupted (never cut off behind
     // the mockup) and the artwork can't be shopped to another printer; the
     // clean version only ever exists as the designer's real proof.
-    payload.data = await watermarkImage(payload.data as string);
+    const markedPreview = await watermarkImage(payload.data as string);
+    if (!markedPreview || markedPreview === payload.data) {
+      return NextResponse.json({ error: "Could not prepare the branded preview. Please try again." }, { status: 502 });
+    }
+    payload.data = markedPreview;
     const mime = "image/png"; // watermarkImage always returns PNG
     console.log(`design-lab generation #${capUsage.used} of ${capUsage.cap} today`);
     // Persist every render (fire-and-forget) so there's a reviewable history.

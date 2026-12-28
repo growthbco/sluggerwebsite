@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { trackLead } from "@/lib/marketing-analytics";
 import { upload } from "@vercel/blob/client";
 import { SmsConsentNote } from "@/components/sms-consent";
 import { loadRememberedContact, saveRememberedContact } from "@/lib/remembered-contact";
@@ -139,9 +140,10 @@ export function ContactForm({ initialSubject, initialMessage }: { initialSubject
         body: JSON.stringify({ name, email, phone, subject, message, attachments }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok || data?.ok !== true) {
+      if (!res.ok || data?.ok !== true || (data.emailed !== true && data.notified !== true)) {
         throw new Error(typeof data?.error === "string" ? data.error : "Could not send your message. Please try again.");
       }
+      if (subject === "Team order" || subject === "Custom design / quote") trackLead("contact_quote");
       setSentFileCount(attachments.length);
       setStatus("done");
       saveRememberedContact({ name, email, phone });

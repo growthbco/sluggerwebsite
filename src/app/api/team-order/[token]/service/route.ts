@@ -3,6 +3,7 @@ import { dbEnabled } from "@/db";
 import { getByManageToken, getRoster } from "@/lib/team-orders";
 import { computeTeamOrderQuote } from "@/lib/team-order-pricing";
 import { customerServiceLocked, saveCustomerProductionService } from "@/lib/customer-production-service";
+import { scheduleDiscordOrderSummaryRefresh } from "@/lib/discord-project-summary";
 
 export const runtime = "nodejs";
 
@@ -24,6 +25,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ token:
     if (!(await saveCustomerProductionService(order, rush, body.updatedAt))) {
       return NextResponse.json({ error: "Your order changed. Refresh the page before changing production speed." }, { status: 409 });
     }
+    scheduleDiscordOrderSummaryRefresh(order.id);
     const quote = computeTeamOrderQuote({ ...order, rushShipping: rush }, await getRoster(order.id));
     return NextResponse.json({ ok: true, rushFeeCents: quote.rushFeeCents, totalCents: quote.totalCents });
   } catch (error) {

@@ -1,3 +1,5 @@
+import { readStudioProof, type StudioProof } from "./slugger-proof";
+
 /**
  * Roster rows carry a display label, so that label must be identical on every
  * screen and production handoff. Resolve the full set in approval order before
@@ -17,4 +19,24 @@ export function approvedDesignOptions(
     used.add(label.toLowerCase());
     return { label, image, sku: skus?.[image] ?? null };
   });
+}
+
+/** Use the swatches on the exact approved files. Revisions in progress and
+ * other proofs in the same review must never change an order's colors. */
+export function approvedDesignColors(
+  design: {
+    colors?: string | null;
+    colorHexes?: string[] | null;
+    aiDesignState?: { sentProofs?: Record<string, StudioProof> } | null;
+  },
+  approved: readonly { image: string; label: string }[],
+): string | null {
+  const sent = design.aiDesignState?.sentProofs;
+  const palettes = approved.map(({ image }) => readStudioProof(sent?.[image])?.spec.colors.join(", "));
+  if (!palettes.some(Boolean)) {
+    return [design.colors?.trim(), (design.colorHexes ?? []).join(", ")].filter(Boolean).join(" · ") || null;
+  }
+  if (approved.length === 1) return palettes[0] ?? null;
+  // The original brief is not specific to any one of several approved items.
+  return approved.map(({ label }, i) => `${label} — ${palettes[i] ?? "See approved artwork"}`).join(" · ");
 }

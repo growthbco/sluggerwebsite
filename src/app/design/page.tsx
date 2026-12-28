@@ -1,9 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import Image from "next/image";
+import css from "@/components/team-tools.module.css";
 import { DesignIntakeForm } from "@/components/design-intake-form";
 import { resolveHalloweenConcept } from "@/lib/halloween-designs";
 import { resolveChristmasConcept } from "@/lib/christmas-designs";
 import { isKickballCampaign } from "@/lib/lead-inquiries";
+import { parseExtras, layerKey, rosterCount } from "@/lib/team-estimate";
+import { itemPriceCents } from "@/lib/team-order-pricing";
+import { minPiecesForItems } from "@/lib/order-items";
+import { findTeamJersey } from "@/lib/custom-team-catalog";
 
 export const metadata: Metadata = {
   title: "Start a Design - Custom Jersey & Uniform Design",
@@ -12,53 +18,61 @@ export const metadata: Metadata = {
   alternates: { canonical: "/design" },
 };
 
-export default async function DesignPage({ searchParams }: { searchParams: Promise<{ campaign?: string; concept?: string; sport?: string }> }) {
+export default async function DesignPage({ searchParams }: { searchParams: Promise<{ campaign?: string; concept?: string; sport?: string; teamStyle?: string; pieces?: string; extras?: string; outerwear?: string }> }) {
   const params = await searchParams;
   const concept = resolveHalloweenConcept(params.campaign, params.concept);
   const christmasConcept = resolveChristmasConcept(params.campaign, params.concept);
   const kickball = isKickballCampaign(params.campaign);
-  const initialSport = (typeof params.sport === "string" ? params.sport.trim().slice(0, 80) : "") || (kickball ? "Kickball" : "");
+  // Only catalog entries can supply a cut. Never take an arbitrary style or price from a URL.
+  const jersey = concept || christmasConcept || kickball ? undefined : findTeamJersey(params.teamStyle);
+  const layer = !params.teamStyle && !params.campaign ? layerKey(params.outerwear) : undefined;
+  const extras = jersey ? parseExtras(jersey.sport, params.extras) : [];
+  const fromEstimator = !!layer || jersey?.sport === "Baseball" || jersey?.sport === "Flag Football";
+  const pieces = jersey
+    ? rosterCount(params.pieces, jersey.minimum, extras.reduce((sum, e) => sum + e.cents, jersey.unitCents))
+    : layer ? rosterCount(params.pieces, minPiecesForItems([layer]), itemPriceCents(layer)) : undefined;
+  const initialSport = jersey?.sport || (layer ? "Team Jackets" : "") || (typeof params.sport === "string" ? params.sport.trim().slice(0, 80) : "") || (kickball ? "Kickball" : "");
   return (
-    <div className="mx-auto max-w-3xl px-4 sm:px-6 py-14">
-      <header className="max-w-2xl">
-        <span className="display text-brand text-sm">Free with Order</span>
-        <h1 className="display text-4xl sm:text-5xl text-foreground mt-1">Start Your Design</h1>
-        <div className="mt-6 max-w-2xl">
-          <Link href="/custom-jersey-maker" className="block bg-brand/10 border border-brand/60 hover:bg-brand/20 p-5 transition-colors">
-            <span className="display text-[11px] tracking-wider text-brand">⚡ NEW - IMPATIENT? TRY THIS</span>
-            <p className="display text-xl sm:text-2xl mt-1 text-foreground">Design It Yourself With AI →</p>
-            <p className="text-sm text-muted mt-1">Pick colors, describe your idea, see a front-and-back concept in seconds - then our designer makes it real. Free to try.</p>
-          </Link>
-          <p className="mt-4 display text-sm text-muted">OR DESCRIBE IT AND OUR DESIGNER TAKES IT FROM HERE ↓</p>
+    <div className={`${css.tool} ${css.design}`}>
+      <header className={css.intro}>
+        <div>
+          <p className="shop-label">Free mockup</p>
+          <h1 className="display">Start Your <span>Design</span></h1>
+          <p>Tell us about your team and our in-house designer will create a custom mockup for you. No design fee or commitment to order.</p>
         </div>
-        <p className="mt-3 text-muted">
-          Tell us what you want. Drop in inspiration images or describe your
-          vision &mdash; our in-house designer works up a mockup, sends it
-          back, and you approve when you love it.
-        </p>
-        <p className="mt-3 text-sm text-foreground/90 border-l-2 border-brand pl-3">
-          <span className="display text-brand">Free to start.</span> See your team&apos;s
-          mockup on us &mdash; no design fee, no commitment.
-        </p>
+        <Link href="/custom-jersey-maker" className={css.alternate}>
+          <svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" aria-hidden="true">
+            <path d="m10 4 2.5 6.5L19 13l-6.5 2.5L10 22l-2.5-6.5L1 13l6.5-2.5L10 4ZM19 1v6m-3-3h6m-3 13v4m-2-2h4"/>
+          </svg>
+          Try the free AI builder
+        </Link>
       </header>
-
-      <ol className="mt-8 grid sm:grid-cols-3 gap-3">
-        {[
-          { n: 1, t: "Describe & upload", d: "Share your vision and any inspiration images." },
-          { n: 2, t: "We mock it up", d: "Our designer sends you a free proof to review." },
-          { n: 3, t: "Approve & order", d: "Approve the design, then your team places the order." },
-        ].map((s) => (
-          <li key={s.n} className="bg-steel border border-line p-4">
-            <div className="h-8 w-8 grid place-items-center clip-slant bg-brand text-on-brand display text-sm">{s.n}</div>
-            <h3 className="display text-foreground mt-3 text-sm">{s.t}</h3>
-            <p className="text-sm text-muted mt-1">{s.d}</p>
-          </li>
-        ))}
-      </ol>
-
-      <div className="mt-10">
-        <DesignIntakeForm key={`${concept ? `halloween:${concept}` : christmasConcept ? `christmas:${christmasConcept}` : kickball ? "kickball" : "general"}:${initialSport}`} initialSport={initialSport} halloweenConcept={concept} christmasConcept={christmasConcept} kickball={kickball} />
+      <div id="team-brief" className={css.brief}>
+        <DesignIntakeForm
+          key={`${concept ? `halloween:${concept}` : christmasConcept ? `christmas:${christmasConcept}` : kickball ? "kickball" : "general"}:${initialSport}:${jersey?.slug ?? ""}:${pieces ?? ""}:${layer ?? ""}:${extras.map(e => e.key).join(",")}`}
+          initialSport={initialSport}
+          initialStyle={jersey?.style}
+          initialPieces={pieces}
+          initialPlayers={fromEstimator ? pieces : undefined}
+          initialExtras={extras.map(e => e.label)}
+          initialLayer={layer}
+          halloweenConcept={concept}
+          christmasConcept={christmasConcept}
+          kickball={kickball}
+        />
       </div>
+      <aside className={css.nextSteps} aria-labelledby="design-steps">
+        <Image src="/sports/teams/sluggers.webp" alt="Matching pinstripe jerseys with individual player names and numbers" width={1440} height={1080} sizes="(max-width: 960px) 90vw, 30vw"/>
+        <div>
+          <h2 id="design-steps" className="display">How it works</h2>
+          <ol>
+            <li>Describe your idea or upload a logo, sketch or photo.</li>
+            <li>Our designer sends a free proof for your team to review.</li>
+            <li>Approve your design when you’re ready, then build your roster and order.</li>
+          </ol>
+          <Link href="/gallery">Browse team designs</Link>
+        </div>
+      </aside>
     </div>
   );
 }

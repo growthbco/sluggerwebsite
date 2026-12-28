@@ -1,3 +1,4 @@
+import { ShopIntro } from "@/components/shop-intro";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SERVICE_GROUPS, type Service } from "@/lib/services-list";
@@ -60,9 +61,9 @@ export default function ServicesPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
 
       {/* Hero */}
-      <section className="mx-auto max-w-4xl px-4 sm:px-6 py-16 text-center">
-        <span className="display text-brand text-sm">In-House Design &amp; Embroidery · Free Mockups · Upfront Pricing</span>
-        <h1 className="display text-4xl sm:text-6xl text-foreground mt-2">Our Services</h1>
+      <ShopIntro photo={{ src: "/media/450164625_1328087788578011_6133848037475787248_n.jpg", alt: "Three embroidered team caps with matching lettering and a custom player number", position: "50% 51%" }}>
+        <span className="shop-label">In-House Design &amp; Embroidery · Free Mockups · Upfront Pricing</span>
+        <h1>Our <em>Services</em></h1>
         <p className="mt-5 text-lg text-muted max-w-2xl mx-auto">
           Everything we make and how much it costs - custom embroidered hats, fully sublimated
           team uniforms, and the free design and team order tools that come with every job. Product
@@ -77,11 +78,11 @@ export default function ServicesPage() {
             Get a Quote
           </Link>
         </div>
-      </section>
+      </ShopIntro>
 
       {/* Service groups */}
       {SERVICE_GROUPS.map((group, i) => (
-        <section key={group.title} className={i % 2 === 0 ? "bg-steel border-y border-line" : undefined}>
+        <section key={group.title} className={i % 2 === 0 ? "shop-paper border-y border-line" : undefined}>
           <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16">
             <h2 className="display text-3xl sm:text-4xl text-foreground">{group.title}</h2>
             <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -94,8 +95,8 @@ export default function ServicesPage() {
                     )}
                   </div>
                   <p className="mt-2 text-sm text-muted flex-1">{s.description}</p>
-                  <Link href={s.href} className="mt-4 inline-block text-sm text-brand hover:underline">
-                    Learn more →
+                  <Link href={s.href} aria-label={`Learn more about ${s.name}`} className="mt-4 inline-block text-sm text-brand underline underline-offset-4">
+                    Learn more
                   </Link>
                 </div>
               ))}

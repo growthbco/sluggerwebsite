@@ -32,17 +32,6 @@ const dateKey = (iso: string) => {
   return `${part("year")}-${part("month")}-${part("day")}`;
 };
 
-const KIND_TONE: Record<Txn["kind"], string> = {
-  Deposit: "border-sky-500/30 text-sky-300 bg-sky-500/10",
-  "Final balance": "border-green-500/30 text-green-300 bg-green-500/10",
-  "Paid in full": "border-green-500/30 text-green-300 bg-green-500/10",
-  "Add-on": "border-brand/30 text-brand bg-brand/10",
-  "Custom invoice": "border-violet-500/30 text-violet-300 bg-violet-500/10",
-  "Team store": "border-amber-500/30 text-amber-300 bg-amber-500/10",
-  "Buy-in": "border-amber-500/30 text-amber-300 bg-amber-500/10",
-  Shop: "border-line text-muted bg-steel",
-};
-
 const KIND_OPTIONS = ["All", "Deposit", "Final balance", "Paid in full", "Add-on", "Custom invoice", "Team store", "Buy-in", "Shop"] as const;
 const RANGE_OPTIONS: { value: Range; label: string }[] = [
   { value: "all", label: "All time" },
@@ -55,7 +44,7 @@ const RANGE_OPTIONS: { value: Range; label: string }[] = [
 ];
 
 function KindBadge({ kind }: { kind: Txn["kind"] }) {
-  return <span className={`inline-flex rounded-full border px-2 py-1 text-[10px] font-medium uppercase tracking-wide ${KIND_TONE[kind]}`}>{kind}</span>;
+  return <span className="text-sm font-medium">{kind}</span>;
 }
 
 function MethodBadge({ transaction }: { transaction: Txn }) {
@@ -163,7 +152,7 @@ export function AdminTransactions({ txns, generatedAtISO }: { txns: Txn[]; gener
   }
 
   return (
-    <div className="space-y-5">
+    <div className="crm-ledger space-y-5">
       <section aria-label="Filtered payment summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {tiles.map((tile) => (
           <div key={tile.label} className="rounded-xl border border-line bg-steel/60 p-4">

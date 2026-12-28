@@ -3,6 +3,13 @@
 import type { CSSProperties } from "react";
 
 const PATHS: Record<string, React.ReactNode> = {
+  megaphone: <><path d="M3 9h5l12-5v16L8 15H3zM8 9v6m-3 0 2 5h3l-2-5M22 10v4"/></>,
+  search: <><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></>,
+  sidebar: <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></>,
+  moon: <path d="M20 14A9 9 0 0 1 10 4a8.3 8.3 0 1 0 10 10Z"/>,
+  sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></>,
+  pipeline: <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 8v7m4-7v4m4-4v9"/></>,
+  arrow: <path d="M4 12h16m-6-6 6 6-6 6"/>,
   grid: (<><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>),
   chat: <path d="M4 5h16v11H8l-4 3z" />,
   users: (<><circle cx="9" cy="7" r="3" /><path d="M2 21v-2a5 5 0 015-5h4a5 5 0 015 5v2M16 3a3 3 0 010 6M22 21v-2a5 5 0 00-3-4.5" /></>),

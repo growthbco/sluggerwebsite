@@ -24,5 +24,11 @@ export async function generateStudioImage(parts: ImagePart[], product: ProductTy
       return { error: "Official Slugger branding could not be loaded. Please retry; no image was generated.", status: 503 };
     }
   }
-  return generateJerseyImage(brandedParts, productAspect(product), { quality: "high", operation });
+  // Match the Sunburst High comparison with default complexity. Catalog
+  // renders and production asset sheets keep their separate settings.
+  return generateJerseyImage(brandedParts, productAspect(product), {
+    model: "gpt-image-2.6-sunburst",
+    quality: "high",
+    operation,
+  });
 }

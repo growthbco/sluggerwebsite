@@ -1,4 +1,5 @@
 import { paymentMonth, teamOrderReceipts } from "@/lib/team-order-payment-state";
+import "./today.css";
 import { TodayQueue, type QueueTask } from "@/components/today-queue";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -17,7 +18,7 @@ import { DesignerDashboard } from "@/components/designer-dashboard";
 export const metadata: Metadata = { title: "Admin", robots: { index: false } };
 export const dynamic = "force-dynamic";
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
+const money = (c: number) => (c / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 
 type TodayTask = QueueTask & { priority: number; sortAt: Date };
 
@@ -276,14 +277,13 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const revSeries = monthKeys.map((m) => ({ ...m, cents: revByMonth[m.key] }));
   const revMax = Math.max(1, ...revSeries.map((r) => r.cents));
 
-  // Pipeline lanes: how many orders sit at each stage + a couple of real names.
   const PIPELINE_STAGES = [
-    { value: "collecting", title: "Collecting Roster", dot: "bg-muted" },
-    { value: "submitted", title: "Submitted / Review", dot: "bg-amber-400" },
-    { value: "quoted", title: "Awaiting Payment", dot: "bg-amber-300" },
-    { value: "in_production", title: "In Production", dot: "bg-brand" },
-    { value: "paid", title: "Paid / Awaiting Arrival", dot: "bg-green-400" },
-    { value: "shipped", title: "Shipped", dot: "bg-muted" },
+    { value: "collecting", title: "Collecting rosters" },
+    { value: "submitted", title: "Awaiting review" },
+    { value: "quoted", title: "Awaiting payment" },
+    { value: "in_production", title: "In production" },
+    { value: "paid", title: "Paid, awaiting arrival" },
+    { value: "shipped", title: "Shipped" },
   ];
   const stageData = PIPELINE_STAGES.map((s) => {
     const rows = activeOrders.filter((o) => o.status === s.value);
@@ -296,27 +296,16 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   });
   const pipelineTotal = stageData.reduce((s, x) => s + x.count, 0);
 
-  // Chart geometry (SVG user units); the series drives an area + line.
-  const CW = 600, CH = 200, PAD = 18;
-  const pts = revSeries.map((r, i) => ({
-    x: revSeries.length > 1 ? (i / (revSeries.length - 1)) * CW : CW / 2,
-    y: CH - PAD - (r.cents / revMax) * (CH - PAD * 2),
-  }));
-  const linePts = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-  const areaPath = `M${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" L")} L${CW},${CH} L0,${CH} Z`;
-  const lastPt = pts[pts.length - 1];
-  const hasRevenue = revSeries.some((r) => r.cents > 0);
-
   const allCards = [
     { href: "/admin/design-requests", icon: "pen", title: `Design Requests (${activeDesigns.length})`, sub: needsAction.length ? `${needsAction.length} waiting on us` : "All caught up" },
     { href: "/admin/team-orders", icon: "box", title: `Team Orders (${activeOrders.length})`, sub: `${inProduction} in production` },
     { href: "/admin/awaiting-payment", icon: "clock", title: `Awaiting Payment (${outstanding.length})`, sub: `${money(outstandingTotal)} due` },
-    { href: "/admin/texts", icon: "chat", title: "Conversations", sub: "Texts + WhatsApp on (352) 414-7270" },
-    { href: "/admin/calls", icon: "phone", title: "Calls", sub: "Call log + recordings on (352) 414-7270" },
-    { href: "/admin/customers", icon: "users", title: "Customers", sub: "Directory with spend + one-tap text" },
+    { href: "/admin/texts", icon: "chat", title: "Conversations", sub: "Texts and WhatsApp · (352) 414-7270" },
+    { href: "/admin/calls", icon: "phone", title: "Calls", sub: "History and recordings · (352) 414-7270" },
+    { href: "/admin/customers", icon: "users", title: "Customers", sub: "Order history and messages" },
     { href: "/admin/design-lab", icon: "flask", title: "Design Lab Leads", sub: `${labPaid} paid · ${labLeads} leads` },
-    { href: "/admin/stores", icon: "store", title: `Team Stores (${stores.filter((s) => s.storeActive).length} open)`, sub: "Storefronts + sales" },
-    { href: "/admin/payments", icon: "swap", title: "Transactions", sub: "Every dollar in, newest first" },
+    { href: "/admin/stores", icon: "store", title: `Team Stores (${stores.filter((s) => s.storeActive).length} open)`, sub: "Storefronts and sales" },
+    { href: "/admin/payments", icon: "swap", title: "Transactions", sub: "Payment history" },
     { href: "/admin/assistant", icon: "sparkle", title: "AI Assistant", sub: `${aiFacts.length} fact${aiFacts.length === 1 ? "" : "s"} taught` },
   ];
   // Designers see design work only - money tiles and customer/store cards
@@ -324,145 +313,82 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const showMoney = session.role !== "designer";
   const cards = allCards.filter((c) => canAccess(session.role, c.href.split("?")[0]));
 
-  return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-10">
-      <MarkStaffDevice />
+  const metrics = [
+    { name: "Paid this month", value: money(paidThisMonthCents), hint: `${paidThisMonthCount} payment${paidThisMonthCount === 1 ? "" : "s"}`, href: "/admin/payments", icon: "card" },
+    { name: "Est. payments due", value: money(outstandingTotal), hint: `${outstanding.length} team order${outstanding.length === 1 ? "" : "s"}`, href: "/admin/awaiting-payment", icon: "clock" },
+    { name: "In production", value: inProduction, hint: "Team orders", href: "/admin/team-orders?status=in_production", icon: "box" },
+    { name: "Designs to review", value: needsAction.length, hint: `${activeDesigns.length} active requests`, href: "/admin/design-requests", icon: "pen" },
+  ];
 
-      {/* Header */}
-      <header className="flex flex-wrap items-end justify-between gap-3">
+  return (
+    <div className="today-page">
+      <MarkStaffDevice />
+      <header className="today-heading">
         <div>
-          <span className="text-[11px] uppercase tracking-[0.2em] text-muted">Workspace</span>
-          <h1 className="display text-4xl text-foreground mt-1">Today</h1>
+          <h1 className="display">Today</h1>
+          <p>{now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "America/New_York" })}</p>
         </div>
-        <div className="flex items-center gap-3">
-          {showMoney && (
-            <Link href="/admin/invoice/new" className="inline-flex items-center gap-1.5 text-xs display text-on-brand bg-brand rounded-full px-4 py-2 hover:bg-brand-dark transition-colors">
-              + New invoice
-            </Link>
-          )}
-          <AdminLogout />
-        </div>
+        {showMoney && <div className="today-actions">
+          <Link href="/admin/invoice/new">New invoice</Link>
+          <Link href="/admin/team-order/new">+ New order</Link>
+        </div>}
       </header>
 
-      <TodayQueue tasks={todayTasks} resolve={resolveOperationalEvent} />
+      {showMoney && <nav className="today-metrics" aria-label="Business overview">
+        {metrics.map(m => <Link key={m.href} href={m.href}>
+          <span><AdminIcon name={m.icon} className="size-4" />{m.name}</span>
+          <strong>{m.value}</strong>
+          <small>{m.hint}</small>
+        </Link>)}
+      </nav>}
 
-      {/* Lead: revenue chart + KPI column */}
-      {showMoney && (
-        <section className="mt-6 grid grid-cols-1 xl:grid-cols-3 gap-4">
-          <div className="xl:col-span-2 rounded-xl border border-line bg-steel p-5">
-            <div className="flex items-start justify-between">
-              <div>
-                <h2 className="display text-sm text-foreground">Revenue</h2>
-                <p className="text-xs text-muted mt-0.5">Every payment in, last 6 months</p>
-              </div>
-              <div className="text-right">
-                <p className="display text-xl text-brand tabular-nums">{money(paidThisMonthCents)}</p>
-                <p className="text-[11px] text-muted">this month</p>
-              </div>
-            </div>
-            <div className="relative mt-4 h-[200px] w-full">
-              {hasRevenue ? (
-                <svg className="w-full h-full" viewBox={`0 0 ${CW} ${CH}`} preserveAspectRatio="none">
-                  <defs>
-                    <linearGradient id="revfill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#b8a36c" stopOpacity="0.22" />
-                      <stop offset="100%" stopColor="#b8a36c" stopOpacity="0" />
-                    </linearGradient>
-                  </defs>
-                  <line x1="0" y1={CH * 0.33} x2={CW} y2={CH * 0.33} stroke="rgba(255,255,255,0.06)" />
-                  <line x1="0" y1={CH * 0.66} x2={CW} y2={CH * 0.66} stroke="rgba(255,255,255,0.06)" />
-                  <path d={areaPath} fill="url(#revfill)" />
-                  <polyline points={linePts} fill="none" stroke="#b8a36c" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-                  <circle cx={lastPt.x} cy={lastPt.y} r="4" fill="#b8a36c" />
-                  <circle cx={lastPt.x} cy={lastPt.y} r="8" fill="#b8a36c" opacity="0.2" />
-                </svg>
-              ) : (
-                <div className="flex h-full items-center justify-center text-sm text-muted">No payments recorded yet</div>
-              )}
-              <div className="absolute -bottom-1 left-0 right-0 flex justify-between px-0.5 text-[10px] text-muted/70">
-                {revSeries.map((r) => <span key={r.key}>{r.label}</span>)}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-rows-4 gap-4">
-            {[
-              { label: "Paid this month", value: money(paidThisMonthCents), sub: `${paidThisMonthCount} payment${paidThisMonthCount === 1 ? "" : "s"}`, href: "/admin/payments" },
-              { label: "Estimated team payments due", value: money(outstandingTotal), sub: `${outstanding.length} awaiting payment`, warn: outstanding.length > 0, href: "/admin/awaiting-payment" },
-              { label: "In production", value: String(inProduction), sub: "team orders", href: "/admin/team-orders?status=in_production" },
-              { label: "Team stores live", value: String(stores.filter((s) => s.storeActive).length), sub: "open now", href: "/admin/stores" },
-            ].map((t) => (
-              <Link key={t.label} href={t.href} className={`rounded-xl border p-4 flex items-center justify-between transition-colors ${t.warn ? "border-amber-500/40 bg-amber-500/[0.05] hover:border-amber-400/60" : "border-line bg-steel hover:border-brand/50"}`}>
-                <div>
-                  <p className="text-xs text-muted">{t.label}</p>
-                  <p className="display text-2xl text-foreground mt-1 tabular-nums">{t.value}</p>
-                  <p className="text-[11px] text-muted mt-0.5">{t.sub}</p>
-                </div>
+      <div className="today-columns">
+        <TodayQueue tasks={todayTasks} resolve={resolveOperationalEvent} />
+        {showMoney && <aside>
+          <section className="today-panel">
+            <header>
+              <h2>Order stages</h2>
+              <Link href="/admin/pipeline">Pipeline <AdminIcon name="arrow" className="size-4" /></Link>
+            </header>
+            {stageData.map(s => (
+              <Link key={s.value} href={`/admin/team-orders?status=${s.value}`}
+                className="crm-task-link today-stage"
+                title={s.names.join(", ") + (s.extra ? ` +${s.extra} more` : "")}>
+                <span>{s.title}</span>
+                <span className="today-track" aria-hidden="true"><i style={{width: `${100*s.count/Math.max(1,pipelineTotal)}%`}} /></span>
+                <b>{s.count}</b>
               </Link>
             ))}
-          </div>
-        </section>
-      )}
-
-      {/* Pipeline board */}
-      {showMoney && (
-        <section className="mt-6 rounded-xl border border-line bg-steel overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-4 border-b border-line">
-            <div className="flex items-center gap-3">
-              <h2 className="display text-sm text-foreground">Active pipeline</h2>
-              <span className="text-[10px] text-muted bg-steel-2 px-2 py-0.5 rounded-full">6 stages · {pipelineTotal} orders</span>
-            </div>
-          </div>
-          <div className="p-5 overflow-x-auto">
-            <div className="flex items-stretch gap-2.5 min-w-[900px]">
-              {stageData.map((s, i) => (
-                <div key={s.value} className="contents">
-                  <Link href={`/admin/team-orders?status=${s.value}`} className="flex-1 min-w-0 group">
-                    <div className="flex items-center justify-between mb-3">
-                      <span className="flex items-center gap-2 text-[11px] display uppercase tracking-wide text-foreground">
-                        <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} /> {s.title}
-                      </span>
-                      <span className={`text-[10px] ${s.count > 0 ? "text-brand" : "text-muted"}`}>{s.count}</span>
-                    </div>
-                    <div className="space-y-2">
-                      {s.names.length === 0 ? (
-                        <div className="rounded-lg border border-dashed border-line h-[60px] flex items-center justify-center text-[11px] text-muted">Empty</div>
-                      ) : (
-                        s.names.map((n, k) => (
-                          <div key={k} className="rounded-lg border border-line bg-steel-2/60 p-2.5 group-hover:border-brand/40 transition-colors">
-                            <p className="text-xs text-foreground truncate">{n}</p>
-                          </div>
-                        ))
-                      )}
-                      {s.extra > 0 && <p className="text-[10px] text-muted pl-1">+{s.extra} more</p>}
-                    </div>
-                  </Link>
-                  {i < stageData.length - 1 && <div className="flex items-start pt-6 text-muted/50">›</div>}
+          </section>
+          <section className="today-panel">
+            <header>
+              <h2>Payments</h2>
+              <Link href="/admin/payments">Last 6 months <AdminIcon name="arrow" className="size-4" /></Link>
+            </header>
+            <div className="today-chart">
+              {revSeries.map((month, index) => (
+                <div key={month.key} data-current={index === revSeries.length - 1}
+                  title={`${month.label} · ${money(month.cents)}`} tabIndex={0}>
+                  <span><i style={{height: `${month.cents / revMax * 100}%`}} /></span>
+                  {month.label}
+                  <small>{money(month.cents)}</small>
                 </div>
               ))}
             </div>
-          </div>
-        </section>
-      )}
+          </section>
+        </aside>}
+      </div>
 
-      {/* Module grid */}
-      <section className="mt-8">
-        <h2 className="display text-sm text-foreground mb-4">Modules</h2>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {cards.map((c) => (
-            <Link key={c.href} href={c.href} className="group rounded-xl border border-line bg-steel p-5 hover:border-brand/50 transition-colors">
-              <div className="flex items-start justify-between mb-3">
-                <span className="w-9 h-9 rounded-lg bg-steel-2 flex items-center justify-center text-brand">
-                  <AdminIcon name={c.icon} className="w-[18px] h-[18px]" />
-                </span>
-                <AdminIcon name="arrowUpRight" className="w-[15px] h-[15px] text-muted group-hover:text-foreground transition-colors" />
-              </div>
-              <h3 className="display text-foreground text-sm">{c.title}</h3>
-              <p className="text-xs text-muted mt-1">{c.sub}</p>
-            </Link>
-          ))}
-        </div>
-      </section>
+      <details className="today-shortcuts today-panel">
+        <summary>Quick links</summary>
+        <div>{cards.map(c => (
+          <Link key={c.href} href={c.href} className="crm-task-link">
+            <AdminIcon name={c.icon} className="size-4" />
+            <span>{c.title}<small>{c.sub}</small></span>
+          </Link>
+        ))}</div>
+      </details>
+      <footer><Link href="/admin/stores">{stores.filter(s => s.storeActive).length} open team stores</Link><AdminLogout /></footer>
     </div>
   );
 }

@@ -22,13 +22,15 @@ const studio = load('src/lib/studio-image.ts', {
   for (const operation of ['design_lab_generation', 'design_lab_refinement', 'staff_design_generation', 'staff_design_refinement']) {
     await studio.generateStudioImage(input, 'jersey', operation);
     const [parts, aspect, opts] = calls.at(-1);
+    assert.equal(opts.model, 'gpt-image-2.6-sunburst');
     assert.equal(opts.quality, 'high'); assert.equal(opts.operation, operation);
     assert.equal(aspect, products.productAspect('jersey'));
     assert.equal(parts.at(-2).inline_data.data, Buffer.from('TAG').toString('base64'));
     assert.equal(parts.at(-1).inline_data.data, Buffer.from('SA').toString('base64'));
-    assert.match(parts.at(-3).text, /bottom-center FRONT/);
+    assert.match(parts.at(-3).text, /jock-tag.*wearer's left.*viewer's right on the FRONT jersey.*above the lower hem/);
+    assert.match(parts.at(-3).text, /82%.*front torso.*clear of buttons, placket, seams and trim/);
     assert.match(parts.at(-3).text, /TOP of the BACK/);
-    assert.doesNotMatch(parts.at(-3).text, /bottom-right/);
+    assert.doesNotMatch(parts.at(-3).text, /bottom-center FRONT/);
   }
   assert.equal(input.length, 1);
   const n = fetches.length;

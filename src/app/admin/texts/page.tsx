@@ -19,6 +19,7 @@ export default async function AdminTextsPage({
     email?: string;
     tab?: string;
     open?: string;
+    gmailError?: string;
   }>;
 }) {
   if (!adminEnabled()) redirect("/admin");
@@ -26,10 +27,11 @@ export default async function AdminTextsPage({
   if (!session) redirect("/admin/login");
   if (!canAccess(session.role, "/admin/texts")) redirect("/admin");
   const restricted = session.role === "designer";
-  const { to, name, email, tab, open } = await searchParams;
+  const { to, name, email, tab, open, gmailError } = await searchParams;
+  const showGmail = session.role === "owner";
   // ?open=<designId> deep-links an email thread (from an email alert) and
   // implies the Email tab.
-  const initialTab = tab === "email" || open ? "email" : "texts";
+  const initialTab = tab === "email" || open ? "email" : tab === "gmail" && showGmail ? "gmail" : "texts";
 
   return (
     <div className="crm-inbox-page mx-auto w-full max-w-[100rem] px-3 py-3 sm:px-5">
@@ -37,6 +39,8 @@ export default async function AdminTextsPage({
       <div>
         <AdminConversations
           initialTab={initialTab}
+          showGmail={showGmail}
+          gmailError={gmailError}
           initialPhone={to}
           initialName={name}
           initialEmail={email}

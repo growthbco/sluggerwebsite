@@ -4,7 +4,7 @@ import { orders, orderItems } from "@/db/schema";
 import type { RosterEntry } from "@/lib/print-file-verifier";
 
 const SIZES = [
-  "Youth Small", "Youth Medium", "Youth Large", "Youth X-Large",
+  "Youth XXS", "Youth XS", "Youth Small", "Youth Medium", "Youth Large", "Youth X-Large",
   "Small", "Medium", "Large", "X-Large", "2X-Large", "3X-Large", "4X-Large", "5X-Large",
   "XS", "S/M", "L/XL", "XXL", "One Size",
 ];

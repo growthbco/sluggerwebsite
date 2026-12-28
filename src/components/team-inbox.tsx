@@ -113,7 +113,7 @@ function Stream({thread,history,proofs,error,refresh,jump}:{jump:string;thread:T
   }}>
     {error || history?.notesFailed ? <button className="ti-error" onClick={refresh}>
       {error?"Messages unavailable or out of date":"Notes unavailable"}. Retry</button> :
-      !history && <p className="ti-hint">Loading messages…</p>}
+      !history && <p role="status" className="ti-hint">Loading messages…</p>}
     {history?.more && <Link className="ti-link" href={thread.url}>View earlier messages ↗</Link>}
     {proofs.length>0 && <><div className="ti-caption">Design proofs</div><Gallery photos={proofs}/></>}
     {history?.messages.map(m=><article className="ti-msg" key={m.id} data-kind={m.kind}>
@@ -125,7 +125,7 @@ function Stream({thread,history,proofs,error,refresh,jump}:{jump:string;thread:T
   </div>;
 }
 
-export function TeamInbox({sender}:{sender:string}) {
+export function TeamInbox({sender,showGmail=false}:{sender:string;showGmail?:boolean}) {
   const sms=useInboxList<Sms>("sms"), email=useInboxList<Mail>("email");
   const {reload:reloadSms}=sms, {reload:reloadMail}=email;
   const [state,setState]=useState<State>();
@@ -135,6 +135,7 @@ export function TeamInbox({sender}:{sender:string}) {
   const [filter,setFilter]=useState("all");
   const [query,setQuery]=useState("");
   const [selected,select]=useState("");
+  const [detailsOpen,setDetailsOpen]=useState(true);
   const [mobile,pane]=useState("list");
   const [messages,setMessages]=useState<History>();
   const [failed,setFailed]=useState("");
@@ -209,7 +210,7 @@ export function TeamInbox({sender}:{sender:string}) {
     finally{setSaving(false);refresh();}
   }
   const errors=[sms.state==="error"&&"Texts",email.state==="error"&&"Emails",syncError&&"Order links and Done"].filter(Boolean);
-  return <div className="team-inbox" data-pane={active?mobile:"list"}>
+  return <div className="team-inbox" data-details={detailsOpen} data-pane={active?mobile:"list"}>
     <aside className="ti-list" aria-label="Conversations">
       <div className="ti-find">
         <div className="ti-search">
@@ -221,23 +222,27 @@ export function TeamInbox({sender}:{sender:string}) {
           </select>
         </div>
         <div className="ti-tabs">{["Open","Unread","Done"].map(label=>
-          <button key={label} aria-pressed={tab===label} onClick={()=>setTab(label)}>{label}</button>)}</div>
+          <button key={label} aria-pressed={tab===label} onClick={()=>setTab(label)}>{label}</button>)}
+          {showGmail && <Link className="ti-link self-center px-2 text-xs" href="/admin/texts?tab=gmail" prefetch={false}>Gmail ↗</Link>}
+        </div>
         {errors.length>0 && <button className="ti-error" onClick={refresh}>{errors.join(", ")} could not refresh. Retry</button>}
         {warning && <p className="ti-error" role="alert">{warning}</p>}
       </div>
-      {visible.map(t=><button type="button" key={t.key} className="ti-thread" aria-pressed={key===t.key}
+      {visible.map(t=><button type="button" key={t.key} className="ti-thread crm-list-row" aria-pressed={key===t.key}
         onClick={()=>{select(t.key);setShowProofs("");pane("chat");setWarning("");}}>
-        <span className="ti-avatar" data-color={t.title.charCodeAt(0)%4}>{/^\+?\d/.test(t.title)?t.title.slice(-2):
-          t.title.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join("").toUpperCase()}</span>
         <span className="ti-summary">
-          <span className="ti-name"><b>{t.title}</b>{t.unread&&!done(t)&&<i aria-label="Unread"/>}</span>
-          <span className="ti-caption">{t.via} · {when(t.lastAt)}</span>
-          <span className="ti-preview">{t.preview}</span>
+          <span className="ti-name" data-unread={t.unread&&!done(t)}>
+            {t.unread&&!done(t)&&<span className="ti-unread"><span className="sr-only">Unread</span></span>}
+            <b>{t.title}</b><span className="ti-caption">{when(t.lastAt)}</span>
+          </span>
+          <span className="ti-preview"><span>{t.via} · </span>{t.preview}</span>
           <AssignmentLabel board={t.channel==="sms"?sms.assignments:email.assignments} id={t.id}/>
         </span>
       </button>)}
-      {!visible.length&&<p className="ti-hint">{loading?"Loading inbox…":"No matching conversations."}</p>}
-      <Link className="ti-tools" href="/admin/texts">Channel tools and archives ↗</Link>
+      {!visible.length && (loading
+        ? <div role="status" className="ti-loading"><span className="sr-only">Loading inbox…</span></div>
+        : !errors.length && <p role="status" className="ti-hint">No matching conversations.</p>)}
+      <Link className="ti-tools" href="/admin/texts">Text and email tools ↗</Link>
     </aside>
     <section className="ti-chat" aria-label="Conversation" style={!active?{display:"none"}:undefined}>
       {active&&<>
@@ -251,6 +256,12 @@ export function TeamInbox({sender}:{sender:string}) {
           </div>
           {proofs?.key===key && proofs.photos.length>0 && <button className="ti-link ti-jump"
             onClick={()=>setShowProofs(key+"-"+Date.now())}>Proofs</button>}
+          <button className="ti-context-toggle" type="button" aria-expanded={detailsOpen} aria-controls="inbox-contact"
+            onClick={()=>setDetailsOpen(value=>!value)} aria-label="Contact details" title={detailsOpen?"Hide details":"Show details"}>
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <rect x="2" y="3" width="16" height="14" rx="2"/><path d="M12 3v14"/>{detailsOpen&&<path d="M15 6v8" strokeWidth="3"/>}
+            </svg>
+          </button>
           <button className="ti-resolve" onClick={()=>resolve(active)} disabled={!state||syncError||saving||!history||failed===key}>
             {done(active)?"Reopen":"✓ Done"}</button>
         </div>
@@ -262,8 +273,8 @@ export function TeamInbox({sender}:{sender:string}) {
       <InboxComposer channel={active?.channel??"sms"} id={active?.id??""} contact={active?.contact??""} manageToken={history?.token??null}
         sender={sender} preferred={active?.via==="WhatsApp"?"whatsapp":"sms"} onSent={refresh}/>
     </section>
-    {active?<div className="ti-details"><div className="ti-switch"><button onClick={()=>pane("chat")}>‹ Conversation</button></div>
+    {active?<div id="inbox-contact" className="ti-details"><div className="ti-switch"><button onClick={()=>pane("chat")}>‹ Conversation</button></div>
       <InboxRecord key={key} channel={active.channel} threadId={active.id} owner={owner??null} onProofs={onProofs} onIdentity={onIdentity}/>
-    </div>:<div className="ti-empty">{loading?"Loading your workspace…":"Choose a conversation to see messages and order details."}</div>}
+    </div>:null}
   </div>;
 }

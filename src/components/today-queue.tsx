@@ -2,43 +2,55 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { AdminIcon } from "./admin-icons";
 
-const filters = {all:"All tasks", failure:"Alerts", deadline:"Deadlines", design:"Designs", order:"Orders", payment:"Payments"};
-type Kind = Exclude<keyof typeof filters, "all">;
+const filters = {all:"All", failure:"Alerts", deadline:"Deadlines", design:"Designs", order:"Orders", payment:"Payments"};
+type Filter = keyof typeof filters;
+type Kind = Exclude<Filter, "all">;
+const icons = {failure:"warn", deadline:"clock", design:"pen", order:"box", payment:"card"};
 export type QueueTask = {key:string;kind:Kind;title:string;detail:string;href:string;action:string;eventId?:string};
 
 export function TodayQueue({tasks, resolve}: {tasks:QueueTask[];resolve:(data:FormData)=>Promise<void>}) {
-  const [filter,setFilter] = useState<keyof typeof filters>("all");
+  const [filter,setFilter] = useState<Filter>("all");
   const [search,setSearch] = useState("");
   const [limit,setLimit] = useState(10);
-  const matches = tasks.filter(t => (filter === "all" || t.kind === filter) &&
-    [t.title,t.detail,t.action].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
-  return <section className="mt-6 border border-line bg-steel overflow-hidden">
-    <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-5">
-      <h2 className="display">Needs attention <span className="text-muted ml-1">{tasks.length}</span></h2>
-      <input type="search" aria-label="Search tasks" className="min-w-0 w-full sm:w-64 bg-ink border border-line px-3 py-2 text-sm"
-        placeholder="Search team or reference" value={search} onChange={e=>{setSearch(e.target.value);setLimit(10)}}/>
-    </div>
-    <div className="flex flex-wrap gap-1 p-4">
-      {(Object.keys(filters) as (keyof typeof filters)[]).map(key=>
-        <button type="button" key={key} aria-pressed={filter===key} onClick={()=>{setFilter(key);setLimit(10)}}
-          className={`rounded-lg px-3 py-2 text-sm font-medium ${filter===key?"bg-foreground text-background":"text-muted hover:bg-steel-2"}`}>
-          {filters[key]} · {key==="all"?tasks.length:tasks.filter(t=>t.kind===key).length}
-        </button>)}
+  const term = search.trim().toLowerCase();
+  const results = tasks.filter(t => !term || [t.title,t.detail,t.action].join(" ").toLowerCase().includes(term));
+  const matches = results.filter(t => filter === "all" || t.kind === filter);
+  return <section className="today-panel today-tasks">
+    <header>
+      <h2>Needs attention <span>{tasks.length}</span></h2>
+      <label>
+        <AdminIcon name="search" className="size-4" />
+        <input type="search" aria-label="Search tasks" placeholder="Search tasks" value={search}
+          onChange={e=>{setSearch(e.target.value);setLimit(10)}}/>
+      </label>
+    </header>
+    <div className="today-tabs" role="group" aria-label="Task type">
+      {(Object.keys(filters) as Filter[]).map(key=>{
+        const count = key === "all" ? results.length : results.filter(t=>t.kind===key).length;
+        if (!count && key !== filter && key !== "all") return null;
+        return <button type="button" key={key} aria-pressed={filter===key} onClick={()=>{setFilter(key);setLimit(10)}}>
+          {filters[key]} <span>{count}</span>
+        </button>;
+      })}
     </div>
     {matches.slice(0,limit).map(task=>
-      <div key={task.key} className="border-t border-line flex flex-wrap gap-3 items-center px-5 py-4 hover:bg-ink">
-        <span className={`text-xs font-semibold w-20 ${task.kind==="failure"?"text-red-300":task.kind==="deadline"?"text-amber-300":"text-muted"}`}>{filters[task.kind]}</span>
-        <Link href={task.href} className="flex flex-1 flex-wrap items-center gap-2 min-w-0">
-          <div className="flex-auto basis-60 break-words min-w-0">
-            <p className="font-semibold">{task.title}</p>
-            <p className="mt-1 text-sm text-muted">{task.detail}</p>
-          </div>
-          <span className="text-sm font-medium text-brand">{task.action} →</span>
+      <div key={task.key} className="today-task" data-kind={task.kind}>
+        <Link href={task.href} className="crm-task-link">
+          <span className="today-symbol"><AdminIcon name={icons[task.kind]} className="size-[18px]" /><span className="sr-only">{filters[task.kind]}</span></span>
+          <span><b>{task.title}</b><small>{task.detail}</small></span>
+          <span>{task.action}<AdminIcon name="arrow" className="size-4" /></span>
         </Link>
-        {task.eventId && <form action={resolve}><input type="hidden" name="id" value={task.eventId}/><button className="border border-line text-sm px-3 py-2">Resolve</button></form>}
+        {task.eventId && <form action={resolve}>
+          <input type="hidden" name="id" value={task.eventId}/>
+          <button aria-label={`Resolve ${task.title}`}>Resolve</button>
+        </form>}
       </div>)}
-    {!matches.length && <p role="status" className="border-t border-line p-6 text-muted">{tasks.length?"No tasks match these filters.":"You’re caught up."}</p>}
+    {!matches.length && <p role="status" className="p-6 text-muted">
+      {tasks.length ? "No matching tasks." : "You’re caught up."}
+      {tasks.length > 0 && <button className="ml-2 text-brand" onClick={()=>{setSearch("");setFilter("all");setLimit(10)}}>Clear filters</button>}
+    </p>}
     {matches.length>limit && <button className="w-full border-t border-line p-4 text-brand" onClick={()=>setLimit(limit+10)}>Show more · {matches.length-limit} remaining</button>}
   </section>;
 }

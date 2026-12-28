@@ -12,7 +12,8 @@ import { emailDesignRequestToDesigner, emailDesignRequestConfirmation } from "@/
 import { refCodeFromCookie } from "@/lib/referral-cookie";
 import { attributionFromCookie } from "@/lib/attribution";
 import { decryptCleanUrl } from "@/lib/design-lab";
-import { conceptDecision } from "@/lib/ai-concept-handoff";
+import { conceptDecision, type ConceptApproval } from "@/lib/ai-concept-handoff";
+import { isBrandingProject } from "@/lib/branding-choice";
 
 export const runtime = "nodejs";
 
@@ -41,7 +42,7 @@ export async function POST(req: Request) {
     neededBy?: string;
     estimatedPieces?: string;
     delaysAck?: boolean;
-    aiConcept?: { cleanToken?: string; decision?: string; consentVersion?: string; changeNotes?: string };
+    aiConcept?: ConceptApproval & { cleanToken?: string };
   };
   try {
     body = await req.json();
@@ -52,27 +53,34 @@ export async function POST(req: Request) {
   if (!body.teamName || !body.contactName || !body.contactEmail) {
     return NextResponse.json({ error: "Team name, your name, and email are required." }, { status: 400 });
   }
+  const productTypes = Array.isArray(body.productTypes)
+    ? body.productTypes.filter(p => typeof p === "string").map(p => p.trim()).filter(Boolean).slice(0, 12)
+    : [];
+  if (productTypes.length === 0) {
+    return NextResponse.json({ error: "Pick at least one product you'd like us to mock up." }, { status: 400 });
+  }
   let approvedConceptUrl: string | undefined;
+  let whiteLabel: boolean | undefined;
   let conceptChanges: string | undefined;
   if (body.aiConcept) {
     try {
-      const choice = conceptDecision(body.aiConcept);
+      const choice = conceptDecision(body.aiConcept, isBrandingProject(productTypes));
       if (choice.approved) {
         const verifiedUrl = body.aiConcept.cleanToken ? decryptCleanUrl(body.aiConcept.cleanToken) : null;
         if (!verifiedUrl || verifiedUrl !== body.inspirationImages?.[0]) throw new Error("The approved design reference could not be verified.");
         approvedConceptUrl = verifiedUrl;
+        whiteLabel = choice.whiteLabel;
       }
       conceptChanges = choice.changes || undefined;
     } catch (error) {
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
   }
-  const productTypes = (body.productTypes ?? []).map((p) => String(p).trim()).filter(Boolean).slice(0, 12);
-  if (productTypes.length === 0) {
-    return NextResponse.json({ error: "Pick at least one product you'd like us to mock up." }, { status: 400 });
+  if ((body.sport != null && typeof body.sport !== "string") || (body.jerseyStyle != null && typeof body.jerseyStyle !== "string")) {
+    return NextResponse.json({ error: "Choose a valid sport and jersey style." }, { status: 400 });
   }
   const jerseyStyle = body.jerseyStyle?.trim() || undefined;
-  const garmentIssue = garmentPriceIssue({ items: productTypes, jerseyStyle }, false);
+  const garmentIssue = garmentPriceIssue({ items: productTypes, jerseyStyle, sport: body.sport }, false);
   if (garmentIssue) return NextResponse.json({ error: garmentIssue, code: "GARMENT_REVIEW_REQUIRED" }, { status: 400 });
   // Human-readable "what to mock up" line for the designer (Discord + email).
   const products = formatProducts(productTypes, jerseyStyle);
@@ -118,6 +126,7 @@ export async function POST(req: Request) {
       feeWaivedReason,
       feeWaivedRef,
       approvedConceptUrl,
+      whiteLabel,
       conceptChanges,
     });
 
@@ -134,7 +143,10 @@ export async function POST(req: Request) {
     // First-touch attribution: where this requester originally came from.
     let source: string | null = null;
     try {
-      source = await attributionFromCookie();
+      const firstTouch = await attributionFromCookie();
+      source = body.aiConcept
+        ? (firstTouch ? `AI Design Lab · ${firstTouch}`.slice(0, 200) : "AI Design Lab")
+        : firstTouch;
       if (source) {
         const { getDb } = await import("@/db");
         const { designRequests } = await import("@/db/schema");
@@ -175,6 +187,7 @@ export async function POST(req: Request) {
         estimatedPieces: body.estimatedPieces,
         source,
         appearanceApproved: Boolean(approvedConceptUrl),
+        whiteLabel,
       });
       if (discordResult.threadId) {
         try { await setDiscordThreadId(requestId, discordResult.threadId); } catch (e) { console.error("setDiscordThreadId failed:", e); }
@@ -188,6 +201,7 @@ export async function POST(req: Request) {
       await Promise.allSettled([
         emailDesignRequestToDesigner({
           appearanceApproved: Boolean(approvedConceptUrl),
+          whiteLabel,
           reference,
           teamName: body.teamName,
           sport: body.sport,
@@ -208,6 +222,7 @@ export async function POST(req: Request) {
           reference,
           statusUrl,
           appearanceApproved: Boolean(approvedConceptUrl),
+          whiteLabel,
           changesRequested: Boolean(conceptChanges),
         }),
       ]);
@@ -219,6 +234,7 @@ export async function POST(req: Request) {
         waivedReason: feeWaivedReason,
         priorRef,
         appearanceApproved: Boolean(approvedConceptUrl),
+        whiteLabel,
       });
     }
   } catch (e) {

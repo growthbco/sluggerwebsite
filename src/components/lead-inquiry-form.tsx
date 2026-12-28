@@ -1,20 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { trackLead } from "@/lib/marketing-analytics";
 import { inquiryMessage, LEAD_INQUIRIES, type InquiryKind } from "@/lib/lead-inquiries";
 
 export function LeadInquiryForm({ kind }: { kind: InquiryKind }) {
   const config = LEAD_INQUIRIES[kind];
+  const sending = useRef(false);
   const [status, setStatus] = useState<"idle" | "sending" | "done" | "error">("idle");
   const [error, setError] = useState("");
   const input = "mt-2 min-h-12 w-full min-w-0 border border-line bg-ink px-3 py-3 text-base text-foreground focus:border-brand focus:outline-2 focus:outline-brand";
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (status === "sending") return;
+    if (sending.current) return;
     const data = new FormData(event.currentTarget);
     const value = (key: string) => String(data.get(key) ?? "").trim();
     const fields = Object.fromEntries(config.fields.map(field => [field.name, value(field.name)]));
+    sending.current = true;
     setStatus("sending");
     setError("");
     try {
@@ -23,9 +26,11 @@ export function LeadInquiryForm({ kind }: { kind: InquiryKind }) {
         body: JSON.stringify({ name: value("name"), email: value("email"), subject: config.subject, message: inquiryMessage(kind, fields, value("notes")) }),
       });
       const result = await response.json();
-      if (!response.ok || (!result.emailed && !result.notified)) throw new Error("We couldn’t confirm delivery of your request. Please try again or email apparel@sluggerathletics.com.");
+      if (!response.ok || result?.ok !== true || (result.emailed !== true && result.notified !== true)) throw new Error("We couldn’t confirm delivery of your request. Please try again or email apparel@sluggerathletics.com.");
+      trackLead("contact_quote");
       setStatus("done");
     } catch (cause) {
+      sending.current = false;
       setError(cause instanceof Error ? cause.message : "Could not send your request. Please try again.");
       setStatus("error");
     }

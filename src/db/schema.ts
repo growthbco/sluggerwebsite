@@ -709,6 +709,23 @@ export const teamOrderRoster = pgTable(
 /* Design Requests (intake → proof → approval)                         */
 /* ------------------------------------------------------------------ */
 
+// Stored in the existing JSON document. Older renders may have only a URL,
+// note and timestamp, so their proof fields fall back to the design brief.
+export type AiStudioVersion = {
+  fromMaker?: boolean;
+  url: string;
+  cleanUrl?: string;
+  product?: string;
+  note: string;
+  at: string;
+  sport?: string;
+  proofSport?: string;
+  style?: string;
+  colorHexes?: string[];
+  option?: number;
+  revision?: number;
+};
+
 export const designRequests = pgTable(
   "design_requests",
   {
@@ -812,7 +829,9 @@ export const designRequests = pgTable(
       primaryColor?: string;
       secondaryColor?: string;
       teamName?: string;
-      versions: { url: string; cleanUrl?: string; product?: string; note: string; at: string }[];
+      versions: AiStudioVersion[];
+      lastOption?: number;
+      sentProofs?: Record<string, import("@/lib/slugger-proof").StudioProof>;
     }>(),
     // The single approved proof URL (selected on approval) - attached to the team order.
     approvedDesignUrl: text("approved_design_url"),

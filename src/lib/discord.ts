@@ -6,12 +6,22 @@ import { itemLabel, notDesignerMade } from "@/lib/order-items";
 import { namePlacementInstructions, namePlacementLabel } from "@/lib/name-placement";
 import { buildTeamOrderDiscordShippingField, buildTeamOrderDiscordTimingFields, type TeamOrderDiscordDelivery, type TeamOrderDiscordTiming } from "@/lib/team-order-discord-shipping";
 import { designerRosterEmbeds, designerRosterSections, discordEmbedPages, rosterHandlingField, type DiscordEmbed, type DiscordRosterRow } from "@/lib/discord-roster-format";
+import { designerDiscordUserId } from "./designer-discord-user";
+import { designerThreadTitle } from "./discord-bot";
+import { SERVICE_PREFIXES, automaticPriority, designerBriefText, type DesignerBrief } from "./designer-schedule";
 
 const GOLD = 0xb8a36c;
 
-// Bonans (bonans_sports123) - our print vendor. Production-facing posts tag him
-// directly instead of pinging the whole server with @here. Override via env.
-const DESIGNER_USER_ID = process.env.DISCORD_DESIGNER_USER_ID || "1257751481700843531";
+/** Event messages record the handoff. The pin supersedes earlier instructions. */
+function designerField(schedule?: DesignerBrief | null) {
+  return {
+    name: "Designer schedule at handoff",
+    value: schedule
+      ? `${designerBriefText(schedule)}\nSee the pinned summary for changes.`
+      : "Schedule unavailable. Check the current summary before changing priority or relying on deadlines.",
+    inline: false,
+  };
+}
 
 type OrderLine = {
   name: string;
@@ -184,6 +194,7 @@ export async function postOrderToDiscord(order: OrderPayload): Promise<{ ok: boo
 }
 
 type TeamOrderPayload = TeamOrderDiscordTiming & {
+  designerSchedule?: DesignerBrief | null;
   reference: string;
   teamName: string;
   contactName: string;
@@ -273,6 +284,7 @@ function proofEmbeds(order: Pick<TeamOrderPayload, "designProofs" | "designImage
 
 /** Announce a custom-order payment in its Design Requests forum thread. */
 export async function postTeamOrderPaidToDiscord(args: TeamOrderDiscordTiming & {
+  designerSchedule?: DesignerBrief | null;
   reference: string;
   teamName: string;
   totalCents: number;
@@ -303,6 +315,7 @@ export async function postTeamOrderPaidToDiscord(args: TeamOrderDiscordTiming & 
     fields: [
       ...(delivery ? [buildTeamOrderDiscordShippingField(delivery)] : []),
       ...buildTeamOrderDiscordTimingFields(args),
+      designerField(args.designerSchedule),
       { name: "Team / order", value: `${args.teamName}\n${args.reference}` },
       { name: "Name placement", value: `${namePlacementLabel(args.finalRoster ?? args)}\n${namePlacementInstructions(args.finalRoster ?? args)}` },
       ...(args.finalRoster ? [
@@ -318,7 +331,7 @@ export async function postTeamOrderPaidToDiscord(args: TeamOrderDiscordTiming & 
   });
   return sendDesignSequence({
     threadId: args.designThreadId,
-    threadName: `${args.teamName} (${args.reference})`,
+    threadName: designerThreadTitle(`${args.teamName} (${args.reference})`, args.designerSchedule?.priority ?? "pending"),
     content: `@here 💰 ${label} recorded`,
     allowedMentions: { parse: ["everyone"] },
     embeds: [...summary, ...(args.finalRoster ? designerRosterEmbeds(args.finalRoster) : []), ...(args.finalRoster ? proofEmbeds(args.finalRoster) : [])],
@@ -330,6 +343,7 @@ export async function postTeamOrderPaidToDiscord(args: TeamOrderDiscordTiming & 
  *  one place); otherwise the #design-requests channel. Production-facing:
  *  names / numbers / sizes, no pricing. */
 export async function postAddonToDesignerDiscord(args: {
+  designerSchedule?: DesignerBrief | null;
   reference: string;
   teamName: string;
   rows: Array<{ key?: string; label: string; size: string; name?: string; number?: string; design?: string; notes?: string; quantity: number }>;
@@ -355,7 +369,7 @@ export async function postAddonToDesignerDiscord(args: {
   const handledField = rosterHandlingField(separatelyHandled);
   return sendDesignSequence({
     threadId: args.designThreadId,
-    threadName: `${args.teamName} (${args.reference})`,
+    threadName: designerThreadTitle(`${args.teamName} (${args.reference})`, args.designerSchedule?.priority ?? "pending"),
     ...(sections.length && args.notify !== false ? { content: "@here ➕ Paid add-on recorded — update the print file", allowedMentions: { parse: ["everyone"] } } : {}),
     embeds: [
       ...discordEmbedPages({
@@ -364,6 +378,7 @@ export async function postAddonToDesignerDiscord(args: {
           ? "⚠️ Print-file QA has been reset for this order. Add the pieces listed below, upload the updated print file, and re-run QA before printing. Verify the approved proof and service requirements before production."
           : "These items are handled separately; no designer print-file work is included in this add-on.",
         fields: [
+          designerField(args.designerSchedule),
           { name: "Team / order", value: `${args.teamName}\n${args.reference}` },
           { name: "Name placement", value: `${namePlacementLabel(args)}\n${namePlacementInstructions(args)}` },
           ...(handledField ? [handledField] : []),
@@ -387,6 +402,7 @@ export async function postTeamOrderToDiscord(
   const proofs = approvedProofs(order);
   // Customer contact details are intentionally omitted from designer posts.
   const fields = [
+    designerField(order.designerSchedule),
     { name: "Team", value: order.teamName, inline: false },
     { name: "Order", value: `\`${order.reference}\``, inline: true },
     { name: "Style", value: order.jerseyStyle || "-", inline: true },
@@ -403,10 +419,11 @@ export async function postTeamOrderToDiscord(
     fields.push({ name: "⚠️ WHITE-LABEL", value: "Remove every Slugger mark: SA back logo, branded neck label, and branded lower-front size/barcode tag. This order ships unbranded.", inline: false });
   }
   if (order.manageUrl) fields.push({ name: "🔗 Open order", value: order.manageUrl, inline: false });
+  const designerId = sections.length ? designerDiscordUserId() : null;
   return sendDesignSequence({
     threadId: opts.designThreadId,
-    threadName: `${order.teamName} (${order.reference})`,
-    ...(sections.length ? { content: `<@${DESIGNER_USER_ID}> 📋 New roster submitted`, allowedMentions: { parse: [], users: [DESIGNER_USER_ID] } } : {}),
+    threadName: designerThreadTitle(`${order.teamName} (${order.reference})`, order.designerSchedule?.priority ?? "pending"),
+    ...(designerId ? { content: `<@${designerId}> 📋 New roster submitted`, allowedMentions: { parse: [], users: [designerId] } } : {}),
     embeds: [
       ...discordEmbedPages({ title: "📋 Roster submitted", fields, timestamp: new Date().toISOString() }),
       ...designerRosterEmbeds(order),
@@ -417,6 +434,7 @@ export async function postTeamOrderToDiscord(
 
 type DesignRequestPayload = {
   appearanceApproved?: boolean;
+  whiteLabel?: boolean;
   reference: string;
   teamName: string;
   sport?: string;
@@ -443,11 +461,12 @@ function fmtNeededBy(v: string | Date | null | undefined): string | null {
   if (!v) return null;
   const d = typeof v === "string" ? new Date(v) : v;
   if (isNaN(d.getTime())) return null;
-  return d.toLocaleDateString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric" });
+  // The intake stores a date-only request at UTC midnight.
+  return d.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
 }
 
 /** Post a new design intake to the #design-requests channel.
- *  Includes contact + inspiration image links so the designer can start work.
+ *  Includes artwork instructions and inspiration links without contact details.
  *  Each request gets its own thread (when the channel is a Forum) for the
  *  mockup -> approval back-and-forth.
  *  Returns the Discord thread id (for forum posts) so callers can persist it
@@ -459,9 +478,13 @@ export async function postDesignRequestToDiscord(req: DesignRequestPayload): Pro
     return { ok: false };
   }
 
+  // A date inside three weeks only requests review. The customer has not
+  // secured expedited service by entering a date.
+  const priority = automaticPriority({ design: { rush: req.rush } });
   // Designer-facing channel: customer contact (name/email/phone) is intentionally
   // omitted. The business has the contact via the email notification + DB.
   const fields = [
+    designerField({ priority, mockupDue: null, printFilesDue: null }),
     { name: "Request", value: `\`${req.reference}\``, inline: true },
     { name: "Sport", value: req.sport || "-", inline: true },
   ];
@@ -475,12 +498,19 @@ export async function postDesignRequestToDiscord(req: DesignRequestPayload): Pro
   const needed = fmtNeededBy(req.neededBy ?? null);
   if (needed) {
     fields.push({
-      name: req.rush ? "Needed by 🚨 RUSH" : "Needed by",
-      value: req.rush ? `${needed} - inside standard 3-week window (confirm rush or priority before promising)` : needed,
+      name: "Customer requested in-hand",
+      value: `${needed} · No delivery date promised.`,
       inline: true,
     });
   }
-  if (req.appearanceApproved) fields.push({ name: "Design selected — production prep", value: "Customer approved this appearance. Verify official SA logo and jock-tag artwork where applicable and prepare print files; preserve the selected look. No duplicate mockup unless changes are requested or a material visual correction is needed. NOT cleared to print: final order details, payment and print-file checks are still required.", inline: false });
+  if (req.appearanceApproved) fields.push({
+    name: req.whiteLabel ? "⚠️ Branding removal selected" : "Design selected — production prep",
+    value: (req.whiteLabel
+      ? "Omit the SA logo, Slugger front size tag and neck label on every piece, even if visible on the proof."
+      : "Verify the official SA logo and jock-tag artwork where applicable.")
+      + " Preserve the team artwork and prepare print files. Reproof material changes. Printing requires final order details, payment and print-file checks.",
+    inline: false,
+  });
   if (req.products) fields.push({ name: req.appearanceApproved ? "Prepare print files" : "🎨 Mock up", value: req.products.slice(0, 1024), inline: false });
   if (req.colors) fields.push({ name: "Colors", value: req.colors.slice(0, 200), inline: false });
   if (req.vision) fields.push({ name: "Vision", value: req.vision.slice(0, 1024), inline: false });
@@ -493,21 +523,13 @@ export async function postDesignRequestToDiscord(req: DesignRequestPayload): Pro
   }
   if (req.manageUrl) fields.push({ name: "Manage", value: req.manageUrl, inline: false });
 
-  const RED = 0xe74c3c;
   const body: Record<string, unknown> = {
     username: "Slugger Design Requests",
-    // Rush requests get an unmissable @here banner above the embed: staff must
-    // confirm the timeline and final rush fee before design starts.
-    ...(req.rush
-      ? {
-          content: `@here # 🚨🚨 EXPEDITED DATE REVIEW 🚨🚨\n**Needed by ${fmtNeededBy(req.neededBy ?? null) ?? "ASAP"}. Two-week rush is $100 for 1–49 pieces or $150 for 50+ pieces; deadlines inside two weeks require a manual priority quote. DO NOT promise the date until the full timeline is approved.**`,
-          allowed_mentions: { parse: ["everyone"] },
-        }
-      : {}),
+    allowed_mentions: { parse: [] },
     embeds: [
       {
-        title: req.rush ? `🚨 RUSH - ${req.teamName}` : `🎨 ${req.teamName}`,
-        color: req.rush ? RED : GOLD,
+        title: `${SERVICE_PREFIXES[priority]} — ${req.teamName}`.slice(0, 256),
+        color: req.rush ? 0xf59e0b : 0x16a34a,
         fields,
         // First inspiration image as the embed image so it's visible at a glance.
         ...(req.inspirationImages?.[0] ? { image: { url: req.inspirationImages[0] } } : {}),
@@ -517,7 +539,7 @@ export async function postDesignRequestToDiscord(req: DesignRequestPayload): Pro
   };
 
   if (process.env.DISCORD_DESIGN_REQUESTS_FORUM === "true") {
-    body.thread_name = `${req.rush ? "🚨 RUSH - " : ""}${req.teamName} (${req.reference})`.slice(0, 100);
+    body.thread_name = designerThreadTitle(`${req.teamName} (${req.reference})`, priority);
   }
 
   // Use wait=true so Discord returns the created Message; for forum posts the
@@ -848,21 +870,28 @@ export async function postDesignThreadUpdate(opts: {
  *  the normal intake (e.g. converting a lab lead) so every later event
  *  (proof / changes / client reply) nests in one thread instead of spawning a
  *  new post each time. Quiet: no @here, no designer ping. */
-export async function createDesignThread(args: { title: string; description?: string }): Promise<string | null> {
+export async function createDesignThread(args: { title: string; description?: string; designerSchedule?: DesignerBrief | null }): Promise<string | null> {
   const baseUrl = process.env.DISCORD_DESIGN_REQUESTS_WEBHOOK_URL;
   if (!baseUrl) return null;
+  // A new design-lab lead has no prior schedule. An unavailable order
+  // schedule (null) must never be advertised as a confirmed tier.
+  const schedule: DesignerBrief | null = args.designerSchedule === undefined
+    ? { priority: "standard", mockupDue: null, printFilesDue: null } : args.designerSchedule;
+  const title = designerThreadTitle(args.title, schedule?.priority ?? "pending");
   const body: Record<string, unknown> = {
     username: "Slugger Design Requests",
+    allowed_mentions: { parse: [] },
     embeds: [
       {
-        title: args.title,
+        title,
+        fields: [designerField(schedule)],
         ...(args.description ? { description: args.description } : {}),
         color: GOLD,
         timestamp: new Date().toISOString(),
       },
     ],
   };
-  if (process.env.DISCORD_DESIGN_REQUESTS_FORUM === "true") body.thread_name = args.title.slice(0, 100);
+  if (process.env.DISCORD_DESIGN_REQUESTS_FORUM === "true") body.thread_name = title;
   const msg = await sendAndReturn(baseUrl, body);
   return msg?.channel_id ?? null;
 }

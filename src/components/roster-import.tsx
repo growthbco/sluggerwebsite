@@ -3,7 +3,7 @@
 import { createContext, useContext, useRef, useState, useEffect, type ReactNode } from "react";
 import type { RosterSheet } from "@/lib/roster-spreadsheet";
 import { DropZone } from "@/components/drop-zone";
-import { formatSize, sizeFieldsForItems } from "@/lib/order-items";
+import { formatOrderSize, formatSize, sizeFieldsForItems } from "@/lib/order-items";
 
 export type ImportedRow = {
   name: string;
@@ -294,7 +294,7 @@ export function RosterImport({
                       {val && !allowed.includes(val) && <option value={val}>⚠ {formatSize(val)}</option>}
                       {allowed.map((s) => (
                         <option key={s} value={s}>
-                          {formatSize(s)}
+                          {formatOrderSize(def.key, s)}
                         </option>
                       ))}
                     </select>

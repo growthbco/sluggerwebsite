@@ -28,6 +28,7 @@ class FakeDevice extends EventEmitter {
   async connect({params}) { connected.push(params.To); return call; }
 }
 const modules = {
+  "./admin-icons": require("../src/components/admin-icons"),
   react: hooks, "react/jsx-runtime":require("react/jsx-runtime"),
   "next/navigation": { usePathname: () => "/admin/calls", useRouter: () => ({}) },
   "next/link": {default: "a"}, "@twilio/voice-sdk": {Device: FakeDevice},

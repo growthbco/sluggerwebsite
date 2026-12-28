@@ -21,6 +21,7 @@ const ITEM_PRICES: Record<string, number> = {
   pullover: 4000, // 1/4-zip
   jacket: 5000, // custom warm-up jacket
   socks: 1500,
+  belt: 1500,
   cheer_uniform: 12000, // simple sublimated cheer set
   cheer_uniform_rhinestone: 17500, // rhinestone / all-star cheer set
   fitted_hat: 3000,
@@ -66,6 +67,7 @@ export const ITEM_WEIGHT_OZ: Record<string, number> = {
   pullover: 20,
   jacket: 20,
   socks: 3,
+  belt: 4, // Estimated packed baseball belt.
   cheer_uniform: 14, // shell + skirt
   cheer_uniform_rhinestone: 14,
   fitted_hat: 5,
@@ -111,10 +113,15 @@ export function estimateOrderWeightOz(
 // The jersey styles a team order can use, in the order shown in the form. The
 // price follows the style via jerseyPriceCents (bowling $42, zip $40, full
 // $35, two $32, V-neck $30, crew $28; crew/V-neck are $25 with local pricing).
-export const JERSEY_STYLES = ["Standard Crew Neck", "V-Neck", "Bowling Shirt (Camp Collar)", "Full Button", "Two Button", "Quarter-Zip"] as const;
+export const JERSEY_STYLES = [
+  "Standard Crew Neck", "V-Neck", "Bowling Shirt (Camp Collar)", "Full Button", "Two Button", "Quarter-Zip",
+  "Football (Regular Fit)", "Football (Over Pads)",
+] as const;
 
 export function jerseyPriceCents(jerseyStyle?: string | null, localPricing?: boolean | null, material?: string | null): number {
-  const s = (jerseyStyle ?? "").toLowerCase();
+  const s = (jerseyStyle ?? "").trim().toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
+  if (s === "football (regular fit)") return 3500;
+  if (s === "football (over pads)") return 4500;
   // A reversible basketball uniform is advertised at $85 with shorts. Roster
   // rows size each piece separately, so the jersey carries $60 and the shorts
   // line supplies the remaining $25.
@@ -133,8 +140,11 @@ export function jerseyPriceCents(jerseyStyle?: string | null, localPricing?: boo
 
 /** Retail price for one piece of an order item ("jersey" follows the order's
  *  jersey style + material). Returns 0 for unknown keys. */
-export function itemPriceCents(key: string, jerseyStyle?: string | null, localPricing?: boolean | null, material?: string | null): number {
+export function itemPriceCents(key: string, jerseyStyle?: string | null, localPricing?: boolean | null, material?: string | null, orderItems?: readonly string[] | null): number {
   if (key === "jersey") return jerseyPriceCents(jerseyStyle, localPricing, material);
+  // The flag football kit pairs a $28 stretch top with matching $28 shorts.
+  // Leave ordinary shorts at their standalone rate.
+  if (key === "shorts" && orderItems?.includes("flag_football_jersey")) return ITEM_PRICES.flag_football_jersey;
   return ITEM_PRICES[key] ?? 0;
 }
 
@@ -228,7 +238,7 @@ export function computeTeamOrderPricing(order: TeamPricingOrder, roster: RosterR
     const unit =
       key === "jersey"
         ? order.customJerseyCents || jerseyPriceCents(order.jerseyStyle, order.localPricing, order.jerseyMaterial)
-        : ITEM_PRICES[key];
+        : itemPriceCents(key, order.jerseyStyle, order.localPricing, order.jerseyMaterial, orderItems);
     if (!unit) {
       unmatched.add(key);
       continue;
@@ -253,15 +263,16 @@ export function computeTeamOrderPricing(order: TeamPricingOrder, roster: RosterR
     });
   }
 
-  // Paid white-label upgrade: per piece with a per-order floor, its own line.
+  // One line across all designs. Keep its identity for checkout explanations
+  // so the amount never needs to be added a second time at payment.
+  let brandingLine: QuoteLine | undefined;
   if (order.whiteLabel && pieces > 0) {
     const fee = whiteLabelFeeCents(pieces);
     const atFloor = fee === WHITE_LABEL_MIN_CENTS && pieces * WHITE_LABEL_PER_PIECE_CENTS < WHITE_LABEL_MIN_CENTS;
-    lines.push(
-      atFloor
-        ? { label: `White-label - remove all Slugger branding (${pieces} pc, minimum)`, quantity: 1, unitPriceCents: fee, totalCents: fee }
-        : { label: "White-label - remove all Slugger branding", quantity: pieces, unitPriceCents: WHITE_LABEL_PER_PIECE_CENTS, totalCents: fee },
-    );
+    brandingLine = atFloor
+      ? { label: `White-label - remove all Slugger branding (${pieces} pc, minimum)`, quantity: 1, unitPriceCents: fee, totalCents: fee }
+      : { label: "White-label - remove all Slugger branding", quantity: pieces, unitPriceCents: WHITE_LABEL_PER_PIECE_CENTS, totalCents: fee };
+    lines.push(brandingLine);
   }
 
   const override = order.rushFeeOverrideCents;
@@ -272,5 +283,5 @@ export function computeTeamOrderPricing(order: TeamPricingOrder, roster: RosterR
     : 0;
   const priorityFeeCents = pieces > 0 ? Math.max(0, order.priorityFeeCents ?? 0) : 0;
   const totalCents = lines.reduce((s, l) => s + l.totalCents, 0) + rushFeeCents + priorityFeeCents;
-  return { quote: { lines, pieces, rushFeeCents, priorityFeeCents, totalCents }, products, unmatched: [...unmatched].sort() };
+  return { quote: { lines, pieces, rushFeeCents, priorityFeeCents, totalCents }, products, brandingLine, unmatched: [...unmatched].sort() };
 }
