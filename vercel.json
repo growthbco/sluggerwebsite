@@ -8,5 +8,6 @@
       "path": "/api/cron/follow-ups",
       "schedule": "0 15 * * *"
     }
-  ]
+  ],
+  "buildCommand": "git apply --whitespace=nowarn slugger-production.patch && git apply --whitespace=nowarn slugger-marketing.patch && unzip -oq slugger-public-artwork.zip && npm run build && node scripts/migrate-marketing.mjs"
 }

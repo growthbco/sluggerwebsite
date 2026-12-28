@@ -1,0 +1,1868 @@
+diff --git a/scripts/migrate-marketing.mjs b/scripts/migrate-marketing.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8a1e822b36ed4c1023021ee2c2f490b06bf6e803
+--- /dev/null
++++ b/scripts/migrate-marketing.mjs
+@@ -0,0 +1,32 @@
++// Production-only release step. No secrets or order data emitted.
++import { readFileSync } from "node:fs";
++import { neon } from "@neondatabase/serverless";
++const { VERCEL_ENV, VERCEL_PROJECT_ID, DATABASE_URL } = process.env;
++async function migrate() {
++  if (VERCEL_ENV !== "production") {
++    console.log("Skipping the marketing migration outside production.");
++    return;
++  }
++  if (VERCEL_PROJECT_ID !== "prj_qedJAAdpdX4RZMkdSibv9sIqP8gw" || !DATABASE_URL) {
++    throw Error("Unexpected deployment target.");
++  }
++  const db = neon(DATABASE_URL);
++  const migration = readFileSync(new URL("./migrations/2026-12-27-marketing-posts.sql", import.meta.url), "utf8");
++  const [create, secure, end] = migration.split(";");
++  if (end?.trim() !== "" || !create.includes("CREATE TABLE IF NOT EXISTS marketing_posts") ||
++      secure.trim() !== "ALTER TABLE marketing_posts ENABLE ROW LEVEL SECURITY") throw Error("Check migration.");
++  const [existing] = await db.query("select to_regclass('public.marketing_posts') is not null as present");
++  const verify = "SELECT order_id, channel, caption, artwork, market, service, stage, revision, updated_by, updated_at, posted_at FROM public.marketing_posts LIMIT 0";
++  if (!existing.present) {
++    await db.transaction([db.query("SET LOCAL lock_timeout = '4s'"), db.query(create), db.query(secure), db.query(verify)]);
++  } else {
++    await db.query(verify);
++  }
++  const [access] = await db.query("SELECT relrowsecurity AND NOT row_security_active(oid) AND has_table_privilege(oid, 'SELECT') AND has_table_privilege(oid, 'INSERT') AND has_table_privilege(oid, 'UPDATE') AS ok FROM pg_class WHERE oid = 'public.marketing_posts'::regclass");
++  if (!access?.ok) throw Error("Review the table owner and permissions.");
++  console.log("Marketing posts table and CRM access verified.");
++}
++migrate().catch(() => {
++  console.error("Marketing table verification failed. Keep the previous deployment active.");
++  process.exitCode = 1;
++});
+diff --git a/scripts/migrations/2026-12-27-marketing-posts.sql b/scripts/migrations/2026-12-27-marketing-posts.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..a430c70b6cee50d4660ca8eb7a4124bbe3c5a493
+--- /dev/null
++++ b/scripts/migrations/2026-12-27-marketing-posts.sql
+@@ -0,0 +1,17 @@
++-- Apply before enabling the content queue. No order changes or publishing jobs.
++CREATE TABLE IF NOT EXISTS marketing_posts (
++  order_id uuid NOT NULL REFERENCES team_orders(id) ON DELETE CASCADE,
++  channel text NOT NULL CHECK (channel IN ('facebook','instagram','google')),
++  caption text NOT NULL,
++  artwork text,
++  market text NOT NULL,
++  service text NOT NULL,
++  stage text NOT NULL CHECK (stage IN ('draft','ready','posted','skipped')),
++  revision integer NOT NULL DEFAULT 1,
++  updated_by text NOT NULL,
++  updated_at timestamptz NOT NULL DEFAULT now(),
++  posted_at timestamptz,
++  PRIMARY KEY (order_id, channel),
++  CHECK ((stage = 'posted') = (posted_at IS NOT NULL))
++);
++ALTER TABLE marketing_posts ENABLE ROW LEVEL SECURITY;
+diff --git a/scripts/test-marketing.cjs b/scripts/test-marketing.cjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8cc8ac121558a0b6cac66ce3165aa918dbcceb5a
+--- /dev/null
++++ b/scripts/test-marketing.cjs
+@@ -0,0 +1,136 @@
++// Offline only. Run with node --require tsx/cjs scripts/test-marketing.cjs
++/* eslint-disable @typescript-eslint/no-require-imports */
++const assert = require("node:assert/strict");
++const fs = require("node:fs");
++const { PGlite } = require("@electric-sql/pglite");
++const { drizzle } = require("drizzle-orm/pglite");
++const { generateDrizzleJson, generateMigration } = require("drizzle-kit/api");
++const schema = require("../src/db/schema");
++const { coverage, jobFromOrder, allowedArt } = require("../src/lib/marketing");
++const { eq } = require("drizzle-orm");
++const pg = new PGlite();
++async function test() {
++  const db = drizzle(pg);
++  for (const ddl of await generateMigration(generateDrizzleJson({}), generateDrizzleJson(schema)))
++    await pg.exec(ddl);
++  const sql = fs.readFileSync("scripts/migrations/2026-12-27-marketing-posts.sql", "utf8");
++  await pg.exec(sql);
++  await pg.exec(sql);
++  require.cache[require.resolve("../src/db")] = { exports: { getDb: () => db } };
++  let role = "owner";
++  const security = await pg.query("SELECT relrowsecurity FROM pg_class WHERE oid='marketing_posts'::regclass");
++  assert.equal(security.rows[0].relrowsecurity, true);
++  const auth = require("../src/lib/admin-auth");
++  require.cache[require.resolve("../src/lib/admin-auth")].exports = {
++    ...auth,
++    requireApiRole: async (area) =>
++      auth.canAccessApi(role, area)
++        ? { ok: true, session: { name: "Test user", role } }
++        : { ok: false, status: 403 },
++  };
++  const { listMarketing } = require("../src/lib/marketing-store");
++  const { saveMarketingPost } = require("../src/app/admin/marketing/actions");
++  const team = {
++    teamName: "Private Team",
++    sport: "baseball",
++    contactName: "Private Name",
++    contactEmail: "private@example.invalid",
++  };
++  const url = "https://sample.public.blob.vercel-storage.com/";
++  const main = url + "jersey.png",
++    second = url + "hat.jpg",
++    old = url + "old.png";
++  const [design] = await db
++    .insert(schema.designRequests)
++    .values({
++      ...team,
++      reference: "DR-000",
++      vision: "Example",
++      status: "approved",
++      approvedDesignUrl: main,
++      approvedDesignUrls: [main, second, old],
++      supersededProofUrls: [old],
++    })
++    .returning();
++  const deliveredAt = new Date();
++  const rows = await db
++    .insert(schema.teamOrders)
++    .values(
++      [
++        { designRequestId: design.id, approvedDesignUrl: old },
++        { localPickup: true, shippingAddress: null },
++        { deliveredAt: null },
++        { whiteLabel: true },
++        { archivedAt: deliveredAt },
++        { status: "cancelled" },
++        { status: "in_production" },
++      ].map((delta, i) => ({
++        ...team,
++        reference: "TO-" + i,
++        manageToken: "token-" + i,
++        status: "shipped",
++        deliveredAt,
++        items: ["jersey", "fitted_hat"],
++        jerseyStyle: "Full Button",
++        quotedTotalCents: 54321,
++        shippingAddress: { line1: "Private Street", city: "Austin", state: "TX" },
++        ...delta,
++      })),
++    )
++    .returning();
++  const jobs = await listMarketing();
++  assert.equal(jobs.length, 2);
++  const orderId = rows[0].id;
++  const job = jobs.find((e) => e.id === orderId);
++  assert.equal(jobs.find((e) => e.pickup).market, "Ocala, FL");
++  assert.deepEqual(job.images, [main, second]);
++  assert.equal(job.market, "Austin, TX");
++  assert.equal(new Set(Object.values(job.posts).map((p) => p.caption)).size, 3);
++  for (const p of Object.values(job.posts)) {
++    assert.doesNotMatch(p.caption, /private|543|token-|TO-0|@/i);
++    assert.match(p.caption, /Austin, TX/);
++  }
++  assert.match(job.posts.facebook.caption, /\$35/);
++  assert.equal(allowedArt("https://example.org/proof.png"), false);
++  assert.equal(jobFromOrder({ ...job, deliveredAt, items: ["practice_jersey"] }).price.includes("$25"), true);
++  assert.equal((await pg.query("select * from marketing_posts")).rows.length, 0);
++  const save = (post, permission = false) => saveMarketingPost({ orderId, post, permission });
++  const fb = job.posts.facebook;
++  for (role of ["designer", "follow_up"]) {
++    assert.equal(auth.canAccess(role, "/admin/marketing"), false);
++    assert.ok((await save(fb)).error);
++  }
++  role = "staff";
++  assert.ok((await save({ ...fb, stage: "posted" })).error);
++  assert.ok((await save({ ...fb, stage: "ready" })).error);
++  assert.ok((await save({ ...fb, market: "Atlanta, GA", stage: "ready" }, true)).error);
++  assert.ok((await save({ ...fb, artwork: old }, true)).error);
++  assert.ok((await save({ ...job.posts.instagram, artwork: null, stage: "ready" })).error);
++  const results = await Promise.all([save(fb), save(fb)]);
++  assert.equal(results.filter((r) => r.post).length, 1);
++  const draft = results.find((r) => r.post).post;
++  const ready = (await save({ ...draft, artwork: second, stage: "ready" }, true)).post;
++  assert.equal(ready.revision, 2);
++  assert.ok((await save({ ...ready, caption: ready.caption + " changed", stage: "posted" })).error);
++  const posted = (await save({ ...ready, stage: "posted", postedAt: "fake" })).post;
++  assert.ok(Date.parse(posted.postedAt));
++  assert.ok((await save({ ...ready, stage: "posted" })).error);
++  const [latest] = await listMarketing(orderId);
++  assert.equal(latest.posts.facebook.artwork, second);
++  assert.deepEqual(latest.posts.instagram, job.posts.instagram);
++  assert.equal(coverage([latest])[0].posted, 1);
++  assert.equal(coverage([latest])[0].draft, 2);
++  assert.equal((await pg.query("select * from marketing_posts")).rows.length, 1);
++  assert.deepEqual(await db.select().from(schema.teamOrders).where(eq(schema.teamOrders.id, orderId)), [
++    rows[0],
++  ]);
++  console.log(
++    "PASS: eligible orders, price, privacy, roles, proof consent, concurrent saves, manual posting and coverage",
++  );
++}
++test()
++  .catch((e) => {
++    console.error(e);
++    process.exitCode = 1;
++  })
++  .finally(() => pg.close());
+diff --git a/src/app/admin/marketing/actions.ts b/src/app/admin/marketing/actions.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a053592c5259cbda84a338922328d8a2dcadfbce
+--- /dev/null
++++ b/src/app/admin/marketing/actions.ts
+@@ -0,0 +1,33 @@
++"use server";
++
++import { z } from "zod";
++import { requireApiRole } from "@/lib/admin-auth";
++import type { Change, Result } from "@/lib/marketing";
++import { storeMarketing } from "@/lib/marketing-store";
++
++const input = z.object({
++  orderId: z.string().uuid(),
++  permission: z.boolean(),
++  post: z.object({
++    channel: z.enum(["facebook", "instagram", "google"]),
++    stage: z.enum(["draft", "ready", "posted", "skipped"]),
++    caption: z.string().max(5000),
++    market: z.string().trim().max(70),
++    artwork: z.string().max(2048).nullable(),
++    revision: z.number().int().nonnegative(),
++    service: z.string().max(100),
++    postedAt: z.string().nullable(),
++  }),
++});
++
++export async function saveMarketingPost(change: Change): Promise<Result> {
++  const auth = await requireApiRole("customer");
++  if (!auth.ok) return { error: "Sign in as the owner or a staff member to save." };
++  const parsed = input.safeParse(change);
++  if (!parsed.success) return { error: "Check the draft fields and try again." };
++  try {
++    return await storeMarketing(parsed.data, auth.session.name);
++  } catch {
++    return { error: "Could not save. Your edits are still here. Try again." };
++  }
++}
+diff --git a/src/app/admin/marketing/page.tsx b/src/app/admin/marketing/page.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..cbb42225c1ae2a8b6dbab309cdac7934f5b5bc34
+--- /dev/null
++++ b/src/app/admin/marketing/page.tsx
+@@ -0,0 +1,25 @@
++import { redirect } from "next/navigation";
++import { adminEnabled, canAccess, getAdminSession } from "@/lib/admin-auth";
++import { dbEnabled } from "@/db";
++import { listMarketing } from "@/lib/marketing-store";
++import { MarketingQueue } from "@/components/marketing-queue";
++import { saveMarketingPost } from "./actions";
++
++export const metadata = { title: "Content queue", robots: { index: false } };
++export const dynamic = "force-dynamic";
++
++export default async function MarketingPage() {
++  if (!adminEnabled()) redirect("/admin");
++  const session = await getAdminSession();
++  if (!session) redirect("/admin/login");
++  if (!canAccess(session.role, "/admin/marketing")) redirect("/admin");
++  const entries = dbEnabled() ? await listMarketing().catch(() => null) : null;
++  if (!entries)
++    return (
++      <section className="p-8">
++        <h1 className="display">Content queue unavailable</h1>
++        <p>Check the database connection and marketing posts migration, then reload.</p>
++      </section>
++    );
++  return <MarketingQueue initial={entries} saveAction={saveMarketingPost} />;
++}
+diff --git a/src/components/admin-icons.tsx b/src/components/admin-icons.tsx
+index 3a2fad3e02650eb2a1f3a4c6770dfdf0835eba8a..61466950509c9df8fa6c46103ed3b6dc34ff16b5 100644
+--- a/src/components/admin-icons.tsx
++++ b/src/components/admin-icons.tsx
+@@ -3,6 +3,7 @@
+ import type { CSSProperties } from "react";
+ 
+ const PATHS: Record<string, React.ReactNode> = {
++  megaphone: <><path d="M3 9h5l12-5v16L8 15H3zM8 9v6m-3 0 2 5h3l-2-5M22 10v4"/></>,
+   search: <><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></>,
+   sidebar: <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></>,
+   moon: <path d="M20 14A9 9 0 0 1 10 4a8.3 8.3 0 1 0 10 10Z"/>,
+diff --git a/src/components/admin-sidebar.tsx b/src/components/admin-sidebar.tsx
+index 18861b01c79a24c3a131137564f2126a66953593..e70a0557d5665c23e71411ebef50f10c6c38638f 100644
+--- a/src/components/admin-sidebar.tsx
++++ b/src/components/admin-sidebar.tsx
+@@ -42,6 +42,10 @@ const GROUPS: { title: string; items: { href: string; label: string; icon: strin
+       { href: "/admin/pickup", label: "Schedule Pickup", icon: "truck" },
+     ],
+   },
++  {
++    title: "Marketing",
++    items: [{ href: "/admin/marketing", label: "Content queue", icon: "megaphone" }],
++  },
+   {
+     title: "Financials",
+     items: [
+@@ -131,6 +135,7 @@ export function AdminSidebar({ role = "staff", userName }: { role?: "owner" | "s
+   const pinned = staff ? [
+     { title: "Workspace", hrefs: ["/admin", "/admin/inbox", "/admin/calls", "/admin/customers"] },
+     { title: "Orders", hrefs: ["/admin/team-orders", "/admin/design-requests", "/admin/pipeline", "/admin/payments"] },
++    { title: "Marketing", hrefs: ["/admin/marketing"] },
+   ] : [{ title: "Workspace", hrefs: allItems.map(item => item.href) }];
+   const pinnedHrefs = new Set(pinned.flatMap(group => group.hrefs));
+   const more = groups.map(group => ({ ...group, items: group.items.filter(item => !pinnedHrefs.has(item.href)) }))
+diff --git a/src/components/marketing-queue.css b/src/components/marketing-queue.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..bb8fb4f8cd441bb08fd9e3b1ee9ccfc236441d60
+--- /dev/null
++++ b/src/components/marketing-queue.css
+@@ -0,0 +1,528 @@
++.mq {
++  --wash: color-mix(in srgb, var(--brand-gold) 14%, var(--steel));
++  padding: 26px clamp(16px, 2.2vw, 36px) 88px;
++  max-width: 1550px;
++  margin: auto;
++  font-size: 14px;
++  overflow-wrap: anywhere;
++}
++.mq fieldset,
++.mq :is(section, article, nav, aside, div) {
++  min-width: 0;
++}
++.mq button,
++.mq select,
++.mq input[type="checkbox"] {
++  cursor: pointer;
++}
++.mq button:disabled {
++  opacity: 0.58;
++  cursor: not-allowed;
++}
++.mq :is(small, p) {
++  color: var(--muted);
++  font-size: 13px;
++}
++.mq strong,
++.mq label {
++  font-weight: 610;
++}
++.mq-heading,
++.mq-row,
++.mq-demo,
++.mq-views,
++.mq-channels,
++.mq footer,
++.mq-arts,
++.mq-card header,
++.mq-tools label,
++.mq-order,
++.mq-consent {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++}
++.mq-heading,
++.mq-row {
++  justify-content: space-between;
++}
++.mq-heading p {
++  font-size: 14px;
++  margin-top: 3px;
++}
++.mq-demo {
++  color: var(--muted);
++  font-size: 13px;
++}
++.mq-demo button,
++.mq-link,
++.mq-title a,
++.mq-stats button {
++  color: var(--accent);
++  font-weight: 600;
++  font-size: 13px;
++}
++.mq button:not(:disabled):hover,
++.mq a:hover {
++  filter: brightness(0.92);
++  text-decoration: underline;
++  text-underline-offset: 3px;
++}
++.mq-views {
++  border-bottom: 1px solid var(--line);
++  gap: 26px;
++  margin: 12px 0 20px;
++}
++.mq-views button {
++  font-weight: 620;
++  padding: 12px 2px;
++  border-bottom: 3px solid transparent;
++  color: var(--muted);
++  margin-bottom: -1px;
++}
++.mq-views button[aria-pressed="true"] {
++  color: var(--foreground);
++  border-color: var(--brand-gold);
++}
++.mq-views span,
++.mq-preview > .mq-row span {
++  font-size: 12px;
++  padding: 3px 8px;
++  border-radius: 12px;
++  background: var(--wash);
++  color: var(--accent);
++  margin-left: 5px;
++  font-weight: 600;
++}
++.mq-layout {
++  display: grid;
++  grid-template-columns: clamp(256px, 21vw, 325px) minmax(0, 1fr);
++  gap: 18px;
++  align-items: start;
++}
++.mq-box {
++  background: var(--steel);
++  border: 1px solid var(--line);
++  border-radius: 14px;
++  box-shadow: var(--panel-shadow);
++  overflow: hidden;
++}
++.mq-tools {
++  padding: 16px;
++  display: grid;
++  gap: 14px;
++}
++.mq-tools select {
++  color: var(--muted);
++  font-size: 13px;
++  max-width: 55%;
++  background: var(--steel);
++}
++.mq-tools label,
++.mq-editor :is(input:not([type="checkbox"]), textarea),
++.mq-arts button,
++.mq footer button {
++  background: var(--steel);
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  padding: 9px 11px;
++}
++.mq-tools label {
++  color: var(--muted);
++  background: var(--ink);
++  font-weight: 400;
++}
++.mq-tools label input {
++  min-width: 0;
++  width: 100%;
++  font-size: 13px;
++  color: var(--foreground);
++}
++.mq-tools svg {
++  width: 17px;
++  flex-shrink: 0;
++}
++.mq-results {
++  max-height: max(470px, calc(100vh - 355px));
++  overflow: auto;
++}
++.mq-orders > p {
++  padding: 15px;
++}
++.mq-order {
++  padding: 15px 12px;
++  width: 100%;
++  text-align: left;
++  border-top: 1px solid var(--line);
++  border-left: 3px solid transparent;
++  gap: 12px;
++}
++.mq-order:hover {
++  background: var(--ink);
++}
++.mq-order[aria-pressed="true"] {
++  border-left-color: var(--brand-gold-dark);
++  background: var(--wash);
++}
++.mq-order img,
++.mq-blank {
++  width: 56px;
++  height: 60px;
++  border-radius: 8px;
++  background: var(--steel-2);
++  object-fit: cover;
++  flex-shrink: 0;
++  display: grid;
++  place-items: center;
++}
++.mq-order small {
++  display: block;
++  line-height: 1.45;
++  font-size: 12px;
++}
++.mq-order small:last-child {
++  font-weight: 560;
++  color: var(--accent);
++  margin-top: 3px;
++}
++.mq-title {
++  padding: 18px 22px 15px;
++}
++.mq-title h2.display {
++  font-size: 21px;
++  margin-bottom: 4px;
++}
++.mq-title :is(a, small) {
++  flex-shrink: 0;
++}
++.mq-channels {
++  gap: 0;
++  padding: 0 16px;
++  border-bottom: 1px solid var(--line);
++  justify-content: space-between;
++}
++.mq-channels button {
++  display: flex;
++  gap: 7px;
++  align-items: center;
++  padding: 12px 7px;
++  justify-content: center;
++  font-weight: 610;
++  font-size: 13px;
++  border-bottom: 3px solid transparent;
++  color: var(--muted);
++  margin-bottom: -1px;
++}
++.mq-channels button[aria-pressed="true"] {
++  border-color: var(--brand-gold);
++  color: var(--foreground);
++}
++.mq-channels small {
++  font-size: 11px;
++  background: var(--steel-2);
++  padding: 2px 7px;
++  border-radius: 12px;
++  font-weight: 500;
++}
++.mq-badge {
++  display: inline-grid;
++  vertical-align: middle;
++  place-items: center;
++  width: 20px;
++  height: 20px;
++  font: bold 17px/1 Arial;
++  color: white;
++  border-radius: 50%;
++  flex-shrink: 0;
++}
++.mq-badge.facebook {
++  background: #196edf;
++  align-items: end;
++}
++.mq-badge.instagram {
++  border-radius: 6px;
++  background: linear-gradient(35deg, #ff922c, #da2175, #8134af);
++}
++.mq-badge.google {
++  background: #fff;
++  color: #3875df;
++  border: 1px solid #ddd;
++  font-size: 15px;
++}
++.mq-compose {
++  display: grid;
++  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
++}
++.mq-editor,
++.mq-preview {
++  padding: 20px;
++}
++.mq-editor {
++  font-size: 13px;
++}
++.mq-editor input:not([type="checkbox"]),
++.mq-editor textarea {
++  display: block;
++  width: 100%;
++  margin: 6px 0 14px;
++  line-height: 1.5;
++  font-weight: 400;
++  font-size: 14px;
++}
++.mq-editor textarea {
++  resize: vertical;
++  min-height: 160px;
++  margin-bottom: 6px;
++}
++.mq-editor :read-only:is(input, textarea) {
++  background: var(--ink);
++}
++.mq-meta {
++  margin-bottom: 16px;
++}
++.mq-meta small {
++  font-size: 12px;
++}
++.mq-meta small + small {
++  white-space: nowrap;
++}
++.mq-arts {
++  margin: 8px 0 12px;
++  flex-wrap: wrap;
++}
++.mq-arts button {
++  padding: 3px;
++  height: 54px;
++  min-width: 54px;
++}
++.mq-arts button[aria-pressed="true"] {
++  box-shadow: 0 0 0 2px var(--brand-gold-dark);
++  border-color: var(--steel);
++  background: var(--wash);
++}
++.mq-arts button:last-child:not(:has(img)) {
++  padding: 5px 12px;
++  color: var(--muted);
++}
++.mq-arts img {
++  width: 48px;
++  height: 46px;
++  object-fit: cover;
++  border-radius: 6px;
++}
++.mq label.mq-consent {
++  align-items: flex-start;
++  font-weight: 450;
++  cursor: pointer;
++  line-height: 1.45;
++}
++.mq-consent input {
++  height: 17px;
++  width: 17px;
++  margin-top: 2px;
++  accent-color: var(--accent);
++  flex-shrink: 0;
++}
++.mq-preview {
++  background: var(--ink);
++  border-left: 1px solid var(--line);
++  font-size: 13px;
++}
++.mq-card {
++  background: white;
++  color: #191c23;
++  border-radius: 12px;
++  border: 1px solid #dfe0df;
++  overflow: hidden;
++  margin: 12px 0 10px;
++  box-shadow: 0 2px 4px #00000006;
++}
++.mq-card header {
++  padding: 12px 14px 10px;
++}
++.mq-card header img {
++  width: 38px;
++  height: 38px;
++  border-radius: 50%;
++  object-fit: contain;
++  background: #181818;
++  padding: 3px;
++}
++.mq-card header small {
++  display: block;
++  font-size: 12px;
++  color: #656971;
++}
++.mq-card header .mq-badge {
++  margin-left: auto;
++}
++.mq-card p {
++  white-space: pre-wrap;
++  color: inherit;
++  padding: 0 14px 14px;
++  line-height: 1.38;
++  max-height: 300px;
++  overflow: auto;
++}
++.mq-card > img {
++  width: 100%;
++  max-height: clamp(215px, 21vw, 330px);
++  object-fit: contain;
++  background: #f6efe8;
++}
++.mq-card > img + p {
++  padding-top: 12px;
++}
++.mq-preview > small {
++  font-size: 12px;
++}
++.mq footer {
++  justify-content: flex-end;
++  padding: 15px 20px;
++  border-top: 1px solid var(--line);
++  flex-wrap: wrap;
++}
++.mq footer span {
++  margin-right: auto;
++  font-size: 13px;
++  color: var(--muted);
++}
++.mq footer button {
++  font-size: 13px;
++  font-weight: 620;
++  min-height: 40px;
++  padding-inline: 16px;
++}
++.mq footer button.mq-primary {
++  background: var(--brand-gold);
++  color: var(--on-brand);
++  border-color: transparent;
++}
++.mq-stats {
++  padding: 24px;
++}
++.mq-stats p {
++  margin: 6px 0 20px;
++}
++.mq-stats > div {
++  overflow: auto;
++}
++.mq-stats table {
++  width: 100%;
++  text-align: left;
++  white-space: nowrap;
++}
++.mq-stats :is(td, th) {
++  padding: 15px 10px;
++  border-bottom: 1px solid var(--line);
++}
++.mq-stats th {
++  color: var(--muted);
++  font-size: 13px;
++  background: var(--ink);
++}
++.mq-stats .mq-badge {
++  margin-right: 5px;
++}
++.mq-mobile {
++  display: none;
++}
++@media (max-width: 1270px) {
++  .mq-channels button {
++    display: grid;
++    grid-template-columns: 20px auto;
++    justify-items: start;
++    gap: 3px 7px;
++  }
++  .mq-channels small {
++    grid-column: 2;
++  }
++  .mq-editor,
++  .mq-preview {
++    padding: 15px;
++  }
++}
++@media (min-width: 761px) and (max-width: 1150px) {
++  .mq-compose {
++    grid-template-columns: 1fr;
++  }
++  .mq-preview {
++    border-top: 1px solid var(--line);
++    border-left: none;
++  }
++  .mq-card {
++    max-width: 450px;
++    margin: 12px auto;
++  }
++  .mq-channels button {
++    display: flex;
++    flex-direction: column;
++    flex: 1;
++  }
++  .mq-views {
++    margin-bottom: 12px;
++  }
++}
++@media (max-width: 760px) {
++  .mq-layout,
++  .mq-compose {
++    grid-template-columns: minmax(0, 1fr);
++  }
++  .mq-layout[data-list="true"] .mq-detail,
++  .mq-layout[data-list="false"] .mq-orders {
++    display: none;
++  }
++  .mq-mobile {
++    display: block;
++    padding: 12px 15px 0;
++    color: var(--accent);
++    font-weight: 620;
++  }
++  .mq-heading,
++  .mq-title {
++    align-items: start;
++    flex-direction: column;
++    gap: 5px;
++  }
++  .mq {
++    padding: 16px 10px 94px;
++  }
++  .mq-channels {
++    padding: 0 4px;
++    align-items: stretch;
++  }
++  .mq-channels button {
++    flex: 1;
++    flex-direction: column;
++    display: flex;
++    font-size: 12px;
++    padding-inline: 3px;
++    justify-content: space-between;
++  }
++  .mq-preview {
++    border-left: none;
++    border-top: 1px solid var(--line);
++  }
++  .mq-card > img {
++    max-height: 330px;
++  }
++  .mq-title,
++  .mq-stats {
++    padding: 14px;
++  }
++  .mq footer {
++    gap: 6px;
++    padding: 12px 10px;
++    justify-content: center;
++  }
++  .mq footer button {
++    padding: 8px 10px;
++    min-height: 44px;
++  }
++  .mq footer span {
++    flex-basis: 100%;
++  }
++  .mq-results {
++    max-height: none;
++  }
++}
+diff --git a/src/components/marketing-queue.tsx b/src/components/marketing-queue.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..f538dd10719f7972e543219d649e6b4c4bbcda4c
+--- /dev/null
++++ b/src/components/marketing-queue.tsx
+@@ -0,0 +1,565 @@
++"use client";
++import { useMemo, useState } from "react";
++import Link from "next/link";
++import Image from "next/image";
++import { AdminIcon } from "./admin-icons";
++import {
++  channels,
++  platforms,
++  limits,
++  stages,
++  checkChange,
++  makePost,
++  coverage,
++  type Entry,
++  type Post,
++  type Stage,
++  type Change,
++  type Result,
++  type Channel,
++} from "@/lib/marketing";
++import "./marketing-queue.css";
++
++function date(iso: string) {
++  return new Date(iso).toLocaleDateString("en-US", {
++    timeZone: "America/New_York",
++    month: "short",
++    day: "numeric",
++    year: "numeric",
++  });
++}
++
++function Badge({ channel }: { channel: Channel }) {
++  return (
++    <span className={"mq-badge " + channel} aria-hidden="true">
++      {channel === "instagram" ? (
++        <svg viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2">
++          <rect x="4" y="4" width="16" height="16" rx="5" />
++          <circle cx="12" cy="12" r="4" />
++          <circle cx="17" cy="7.5" r=".45" />
++        </svg>
++      ) : channel === "facebook" ? (
++        "f"
++      ) : (
++        "G"
++      )}
++    </span>
++  );
++}
++
++function Artwork({ src, alt }: { src: string; alt: string }) {
++  // Staff-approved assets can vary in size and must not go through an image proxy.
++  // eslint-disable-next-line @next/next/no-img-element
++  return <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" />;
++}
++
++function SocialPreview({ post, art }: { post: Post; art: string | null }) {
++  const ig = post.channel === "instagram";
++  const picture = art && <Artwork src={art} alt="Selected proof for this post" />;
++  return (
++    <aside className="mq-preview">
++      <div className="mq-row">
++        <strong>Post preview</strong>
++        <span>{stages[post.stage]}</span>
++      </div>
++      <article className="mq-card">
++        <header>
++          <Image alt="" src="/slugger-logo.png" width={40} height={40} unoptimized />
++          <div>
++            <strong>{ig ? "sluggerathletics" : "Slugger Athletics"}</strong>
++            <small>{post.market || channels[post.channel]}</small>
++          </div>
++          <Badge channel={post.channel} />
++        </header>
++        {ig && picture}
++        <p>
++          {ig && <b>sluggerathletics </b>}
++          {post.caption || "Your caption will appear here."}
++        </p>
++        {!ig && picture}
++      </article>
++      <small>Preview only. Nothing publishes automatically.</small>
++    </aside>
++  );
++}
++
++type Filter = Stage | "all";
++type Changes = Record<string, { post: Post; permission: boolean }>;
++type QueueProps = { initial: Entry[]; saveAction?: (change: Change) => Promise<Result>; preview?: boolean };
++export function MarketingQueue({ initial, saveAction, preview = false }: QueueProps) {
++  const [entries, setEntries] = useState(initial);
++  const [drafts, setDrafts] = useState<Changes>({});
++  const [id, setId] = useState(initial[0]?.id);
++  const [channel, setChannel] = useState<Channel>("facebook");
++  const [query, setQuery] = useState("");
++  const [filter, setFilter] = useState<Filter>("all");
++  const [showStats, setStats] = useState(false);
++  const [busy, setBusy] = useState(false);
++  const [message, setMessage] = useState("");
++  const [record, setRecord] = useState(false);
++  const [mobileList, setList] = useState(false);
++  const visible = entries.filter(
++    (e) =>
++      [
++        e.team,
++        e.reference,
++        e.market,
++        e.sport,
++        e.service,
++        ...e.products,
++        ...Object.values(e.posts).map((p) => p.market),
++      ]
++        .join(" ")
++        .toLowerCase()
++        .includes(query.trim().toLowerCase()) &&
++      (filter === "all" || Object.values(e.posts).some((p) => p.stage === filter)),
++  );
++  const job = visible.find((e) => e.id === id) ?? visible[0];
++  const matching = (e: Entry) => platforms.find((c) => e.posts[c].stage === filter);
++  const active =
++    job && filter !== "all" && job.posts[channel].stage !== filter ? (matching(job) ?? channel) : channel;
++  const key = job?.id + "-" + active;
++  const saved = job?.posts[active];
++  const post = drafts[key]?.post ?? saved;
++  const permission = drafts[key]?.permission ?? false;
++  const editing = post?.stage === "draft";
++  const art = job?.images.includes(post?.artwork ?? "") ? post.artwork : null;
++  const issue = editing && checkChange(job, saved, { ...post, stage: "ready" }, true);
++  const groups = useMemo(() => (showStats ? coverage(entries) : []), [entries, showStats]);
++  const pending = entries.reduce(
++    (n, e) => n + Object.values(e.posts).filter((p) => p.stage === "draft").length,
++    0,
++  );
++  function clear() {
++    setRecord(false);
++    setMessage("");
++  }
++  function edit(values: Partial<Post>, ok = permission) {
++    clear();
++    setDrafts((old) => ({ ...old, [key]: { post: { ...post, ...values }, permission: ok } }));
++  }
++  function select(e: Entry, c: Channel) {
++    clear();
++    setId(e.id);
++    setChannel(c);
++    setList(false);
++  }
++  function reset() {
++    setEntries(initial);
++    setDrafts({});
++    setQuery("");
++    setFilter("all");
++    setStats(false);
++    setId(initial[0]?.id);
++    setChannel("facebook");
++    setList(false);
++    clear();
++  }
++  async function commit(stage: Stage) {
++    if (busy) return;
++    const next = { ...post, stage, market: post.market.trim() };
++    const why = checkChange(job, saved, next, permission);
++    if (why) {
++      setMessage(why);
++      return;
++    }
++    setBusy(true);
++    try {
++      const result: Result = preview
++        ? {
++            post: {
++              ...next,
++              revision: saved.revision + 1,
++              postedAt: stage === "posted" ? new Date().toISOString() : null,
++            },
++          }
++        : await saveAction!({ orderId: job.id, post: next, permission });
++      if ("error" in result) {
++        setMessage(result.error);
++        return;
++      }
++      setEntries((old) =>
++        old.map((e) => (e.id === job.id ? { ...e, posts: { ...e.posts, [active]: result.post } } : e)),
++      );
++      setDrafts((old) => {
++        const copy = { ...old };
++        delete copy[key];
++        return copy;
++      });
++      setId(job.id);
++      setChannel(active);
++      setFilter("all");
++      setQuery("");
++      setRecord(false);
++      setMessage(
++        {
++          draft: "Draft saved.",
++          ready: "Ready to post manually.",
++          posted: "Recorded as posted. Nothing was sent.",
++          skipped: "Skipped. You can reopen this draft.",
++        }[stage],
++      );
++    } catch {
++      setMessage("Could not save. Your edits are still here.");
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  return (
++    <div className="mq">
++      <div className="mq-heading">
++        <div>
++          <h1 className="display">Content queue</h1>
++          <p>Review posts from delivered orders and completed pickups.</p>
++        </div>
++        {preview && (
++          <div className="mq-demo">
++            Sample orders <button onClick={reset}>Reset preview</button>
++          </div>
++        )}
++      </div>
++      <fieldset disabled={busy}>
++        <nav className="mq-views" aria-label="Marketing views">
++          <button aria-pressed={!showStats} onClick={() => setStats(false)}>
++            Queue <span>{pending} drafts</span>
++          </button>
++          <button aria-pressed={showStats} onClick={() => setStats(true)}>
++            Coverage
++          </button>
++        </nav>
++        {showStats ? (
++          <div className="mq-box mq-stats">
++            <h2 className="display">Location &amp; service coverage</h2>
++            <p>
++              Saved posts and suggested drafts for eligible orders. Posted counts only include posts recorded
++              manually. Skipped posts and missing locations are excluded.
++            </p>
++            <div>
++              <table>
++                <thead>
++                  <tr>
++                    {["Market", "Service", "Drafts", "Ready", "Posted", "Channels posted", "Last posted"].map(
++                      (h) => (
++                        <th key={h}>{h}</th>
++                      ),
++                    )}
++                  </tr>
++                </thead>
++                <tbody>
++                  {groups.map((g) => (
++                    <tr key={g.market + g.service}>
++                      <td>
++                        <button
++                          onClick={() => {
++                            setFilter("all");
++                            setQuery(g.market);
++                            setStats(false);
++                            setList(true);
++                            clear();
++                          }}
++                        >
++                          {g.market}
++                        </button>
++                      </td>
++                      <td>{g.service}</td>
++                      <td>{g.draft}</td>
++                      <td>{g.ready}</td>
++                      <td>{g.posted}</td>
++                      <td>
++                        {[...g.channels].map((c) => (
++                          <span title={channels[c]} key={c} aria-label={channels[c]}>
++                            <Badge channel={c} />
++                          </span>
++                        ))}
++                        {!g.posted && "—"}
++                      </td>
++                      <td>{g.last ? date(g.last) : "—"}</td>
++                    </tr>
++                  ))}
++                </tbody>
++              </table>
++            </div>
++            {!groups.length && <p>No locations to show yet.</p>}
++          </div>
++        ) : (
++          <div className="mq-layout" data-list={mobileList || !job}>
++            <aside className="mq-box mq-orders">
++              <div className="mq-tools">
++                <div className="mq-row">
++                  <strong>Orders ({visible.length})</strong>
++                  <select
++                    aria-label="Filter by status"
++                    value={filter}
++                    onChange={(e) => {
++                      clear();
++                      setFilter(e.target.value as Filter);
++                    }}
++                  >
++                    <option value="all">All statuses</option>
++                    {Object.entries(stages).map(([k, v]) => (
++                      <option key={k} value={k}>
++                        {v}
++                      </option>
++                    ))}
++                  </select>
++                </div>
++                <label>
++                  <AdminIcon name="search" />
++                  <input
++                    type="search"
++                    value={query}
++                    placeholder="Search teams, cities, sports"
++                    aria-label="Search orders"
++                    onChange={(e) => {
++                      clear();
++                      setQuery(e.target.value);
++                    }}
++                  />
++                </label>
++              </div>
++              <div className="mq-results">
++                {visible.map((e) => {
++                  const posts = Object.values(e.posts);
++                  const count = (s: Stage) => posts.filter((p) => p.stage === s).length;
++                  return (
++                    <button
++                      className="mq-order"
++                      key={e.id}
++                      aria-pressed={e === job}
++                      onClick={() => select(e, matching(e) ?? "facebook")}
++                    >
++                      {e.images.length ? (
++                        <Artwork src={e.images[0]} alt="" />
++                      ) : (
++                        <span className="mq-blank">
++                          <AdminIcon name="box" />
++                        </span>
++                      )}
++                      <span>
++                        <strong>{e.team}</strong>
++                        <small>
++                          {e.market || "Add city"} · {e.sport}
++                        </small>
++                        <small>
++                          {[
++                            count("draft") && count("draft") + " drafts",
++                            count("ready") && count("ready") + " ready",
++                            count("posted") && count("posted") + " posted",
++                          ]
++                            .filter(Boolean)
++                            .join(" · ")
++                            .replace("1 drafts", "1 draft") || "Skipped"}
++                        </small>
++                      </span>
++                    </button>
++                  );
++                })}
++              </div>
++              {!visible.length && (
++                <p>{entries.length ? "No matching orders." : "No completed orders yet."}</p>
++              )}
++            </aside>
++            {job && (
++              <section className="mq-box mq-detail">
++                <button className="mq-mobile" onClick={() => setList(true)}>
++                  ← Browse orders ({visible.length})
++                </button>
++                <div className="mq-title mq-row">
++                  <div>
++                    <h2 className="display">{job.team}</h2>
++                    <p>
++                      {job.service} · {job.pickup ? "Picked up" : "Delivered"} {date(job.completed)}
++                    </p>
++                  </div>
++                  {preview ? (
++                    <small>{job.reference}</small>
++                  ) : (
++                    <Link target="_blank" rel="noopener" href={"/admin/team-order/" + job.id}>
++                      {job.reference} ↗
++                    </Link>
++                  )}
++                </div>
++                <nav className="mq-channels" aria-label="Post channel">
++                  {platforms.map((c) => (
++                    <button
++                      key={c}
++                      aria-pressed={c === active}
++                      onClick={() => {
++                        setFilter("all");
++                        select(job, c);
++                      }}
++                    >
++                      <Badge channel={c} />
++                      <span>{channels[c]}</span>
++                      <small>{drafts[job.id + "-" + c] ? "Unsaved" : stages[job.posts[c].stage]}</small>
++                    </button>
++                  ))}
++                </nav>
++                <div className="mq-compose">
++                  <div className="mq-editor">
++                    <label>
++                      Target location
++                      <input
++                        value={post.market}
++                        maxLength={70}
++                        readOnly={!editing}
++                        placeholder="City, ST"
++                        onChange={(e) => {
++                          const market = e.target.value;
++                          edit({
++                            market,
++                            ...(post.caption === makePost(job, active, post.market).caption
++                              ? { caption: makePost(job, active, market).caption }
++                              : {}),
++                          });
++                        }}
++                      />
++                    </label>
++                    <div className="mq-row">
++                      <label htmlFor="mq-text">Caption</label>
++                      {editing && (
++                        <button
++                          className="mq-link"
++                          onClick={() => edit({ caption: makePost(job, active, post.market).caption })}
++                        >
++                          Use suggestion
++                        </button>
++                      )}
++                    </div>
++                    <textarea
++                      id="mq-text"
++                      rows={9}
++                      value={post.caption}
++                      readOnly={!editing}
++                      maxLength={5000}
++                      onChange={(e) => edit({ caption: e.target.value })}
++                    />
++                    <div className="mq-row mq-meta">
++                      <small>{job.price ? "List price · " + job.price : "No public price matched"}</small>
++                      <small>
++                        {post.caption.length} / {limits[active]}
++                      </small>
++                    </div>
++                    {editing && (
++                      <>
++                        <strong>Approved artwork</strong>
++                        <div className="mq-arts">
++                          {job.images.map((url, i) => (
++                            <button
++                              key={url}
++                              aria-label={"Choose proof " + (i + 1)}
++                              aria-pressed={art === url}
++                              onClick={() => edit({ artwork: url }, false)}
++                            >
++                              <Artwork src={url} alt={"Proof " + (i + 1)} />
++                            </button>
++                          ))}
++                          {(active !== "instagram" || (post.artwork && !art)) && (
++                            <button
++                              aria-pressed={!post.artwork}
++                              onClick={() => edit({ artwork: null }, false)}
++                            >
++                              Text only
++                            </button>
++                          )}
++                        </div>
++                        {!job.images.length && <p>No approved image available. Instagram needs an image.</p>}
++                        {art && (
++                          <label className="mq-consent">
++                            <input
++                              type="checkbox"
++                              checked={permission}
++                              onChange={(e) => edit({}, e.target.checked)}
++                            />
++                            I have permission to share this artwork publicly, including any visible names.
++                          </label>
++                        )}
++                      </>
++                    )}
++                    {post.artwork && !art && (
++                      <p role="alert">
++                        This proof is no longer available. Reopen and choose another image or clear it.
++                      </p>
++                    )}
++                    {!editing && (
++                      <p>
++                        {post.stage === "posted" && post.postedAt
++                          ? "Recorded as posted on " + date(post.postedAt)
++                          : post.stage === "ready"
++                            ? "Reviewed and ready for manual posting."
++                            : "Skipped for this channel."}
++                      </p>
++                    )}
++                    {post.stage === "ready" && art && !preview && (
++                      <a className="mq-link" href={art} target="_blank" rel="noopener noreferrer">
++                        Open approved artwork ↗
++                      </a>
++                    )}
++                  </div>
++                  <SocialPreview post={post} art={art} />
++                </div>
++                <footer>
++                  <span role="status">{busy ? "Saving…" : message || issue || ""}</span>
++                  {editing ? (
++                    <>
++                      <button onClick={() => commit("skipped")}>Skip</button>
++                      <button onClick={() => commit("draft")}>Save draft</button>
++                      <button
++                        className="mq-primary"
++                        disabled={!!issue || (!!art && !permission)}
++                        onClick={() => commit("ready")}
++                      >
++                        Mark ready
++                      </button>
++                    </>
++                  ) : (
++                    <>
++                      <button onClick={() => commit("draft")}>
++                        {post.stage === "posted" ? "Undo posted status" : "Reopen draft"}
++                      </button>
++                      {post.stage === "ready" && (
++                        <>
++                          <button
++                            onClick={async () => {
++                              try {
++                                await navigator.clipboard.writeText(post.caption);
++                                setMessage("Caption copied.");
++                              } catch {
++                                const field = document.getElementById("mq-text") as HTMLTextAreaElement;
++                                field.select();
++                                setMessage("Caption selected. Use Copy.");
++                              }
++                            }}
++                          >
++                            Copy caption
++                          </button>
++                          {record ? (
++                            <>
++                              <button onClick={() => setRecord(false)}>Cancel</button>
++                              <button className="mq-primary" onClick={() => commit("posted")}>
++                                I posted this on {channels[active]}
++                              </button>
++                            </>
++                          ) : (
++                            <button
++                              className="mq-primary"
++                              disabled={!!post.artwork && !art}
++                              onClick={() => setRecord(true)}
++                            >
++                              Mark posted
++                            </button>
++                          )}
++                        </>
++                      )}
++                    </>
++                  )}
++                </footer>
++              </section>
++            )}
++          </div>
++        )}
++      </fieldset>
++    </div>
++  );
++}
+diff --git a/src/lib/marketing-store.ts b/src/lib/marketing-store.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0bcc85273e17f67d971faf156200101314bd3596
+--- /dev/null
++++ b/src/lib/marketing-store.ts
+@@ -0,0 +1,154 @@
++import { and, desc, eq, isNotNull, or, isNull, inArray, sql } from "drizzle-orm";
++import { pgTable, primaryKey, text, uuid, integer, timestamp } from "drizzle-orm/pg-core";
++import { getDb } from "@/db";
++import { designRequests as designs, teamOrders as orders } from "@/db/schema";
++import {
++  assemble,
++  checkChange,
++  jobFromOrder,
++  type Change,
++  type Entry,
++  type Post,
++  type Result,
++} from "./marketing";
++
++const posts = pgTable(
++  "marketing_posts",
++  {
++    orderId: uuid("order_id")
++      .notNull()
++      .references(() => orders.id, { onDelete: "cascade" }),
++    channel: text("channel").$type<Post["channel"]>().notNull(),
++    caption: text("caption").notNull(),
++    market: text("market").notNull(),
++    service: text("service").notNull(),
++    artwork: text("artwork"),
++    stage: text("stage").$type<Post["stage"]>().notNull(),
++    revision: integer("revision").notNull(),
++    updatedBy: text("updated_by").notNull(),
++    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
++    postedAt: timestamp("posted_at", { withTimezone: true }),
++  },
++  (t) => [primaryKey({ columns: [t.orderId, t.channel] })],
++).enableRLS();
++
++// Generate missing suggestions on read. Opening the queue never mutates orders
++// or writes drafts, even if multiple staff members have it open.
++export async function listMarketing(orderId?: string): Promise<Entry[]> {
++  const db = getDb();
++  const facts = await db
++    .select({
++      id: orders.id,
++      reference: orders.reference,
++      team: orders.teamName,
++      sport: orders.sport,
++      pickup: orders.localPickup,
++      deliveredAt: orders.deliveredAt,
++      items: orders.items,
++      style: orders.jerseyStyle,
++      city: sql<string | null>`${orders.shippingAddress} ->> 'city'`,
++      region: sql<string | null>`${orders.shippingAddress} ->> 'state'`,
++      image: orders.approvedDesignUrl,
++      main: designs.approvedDesignUrl,
++      options: designs.approvedDesignUrls,
++      superseded: designs.supersededProofUrls,
++    })
++    .from(orders)
++    .leftJoin(designs, eq(orders.designRequestId, designs.id))
++    .where(
++      and(
++        isNotNull(orders.deliveredAt),
++        eq(orders.status, "shipped"),
++        eq(orders.whiteLabel, false),
++        or(isNull(designs.id), eq(designs.whiteLabel, false)),
++        isNull(orders.archivedAt),
++        orderId ? eq(orders.id, orderId) : undefined,
++      ),
++    )
++    .orderBy(desc(orders.deliveredAt));
++  if (!facts.length) return [];
++  const saved = await db
++    .select()
++    .from(posts)
++    .where(
++      inArray(
++        posts.orderId,
++        facts.map((f) => f.id),
++      ),
++    );
++  const byOrder = new Map<string, Post[]>();
++  for (const r of saved) {
++    const group = byOrder.get(r.orderId) || [];
++    group.push({
++      channel: r.channel,
++      market: r.market,
++      caption: r.caption,
++      service: r.service,
++      artwork: r.artwork,
++      stage: r.stage,
++      postedAt: r.postedAt?.toISOString() ?? null,
++      revision: r.revision,
++    });
++    byOrder.set(r.orderId, group);
++  }
++  return facts.map((f) =>
++    assemble(
++      jobFromOrder({
++        ...f,
++        deliveredAt: f.deliveredAt!,
++        images: [f.image, f.main, ...(f.options ?? [])].filter((url) => !url || !f.superseded?.includes(url)),
++      }),
++      byOrder.get(f.id),
++    ),
++  );
++}
++
++export async function storeMarketing(change: Change, user: string): Promise<Result> {
++  const { orderId, post: next, permission } = change;
++  const [job] = await listMarketing(orderId);
++  if (!job) return { error: "This order is no longer eligible." };
++  const previous = job.posts[next.channel];
++  const error = checkChange(job, previous, next, permission);
++  if (error) return { error };
++  if (next.artwork && !job.images.includes(next.artwork))
++    return { error: "Choose a current approved proof or clear the image." };
++  const db = getDb();
++  const data = {
++    caption: next.caption,
++    market: next.market,
++    service: next.stage === "posted" ? previous.service : job.service,
++    artwork: next.artwork,
++    stage: next.stage,
++    revision: previous.revision + 1,
++    updatedBy: user,
++    updatedAt: new Date(),
++    postedAt: next.stage === "posted" ? new Date() : null,
++  };
++  const result =
++    previous.revision === 0
++      ? await db
++          .insert(posts)
++          .values({ ...data, orderId, channel: next.channel })
++          .onConflictDoNothing()
++          .returning({ revision: posts.revision })
++      : await db
++          .update(posts)
++          .set(data)
++          .where(
++            and(
++              eq(posts.orderId, orderId),
++              eq(posts.channel, next.channel),
++              eq(posts.revision, previous.revision),
++            ),
++          )
++          .returning({ revision: posts.revision });
++  if (!result.length) return { error: "Someone else saved this draft. Reload to see their changes." };
++  return {
++    post: {
++      ...next,
++      revision: data.revision,
++      service: data.service,
++      postedAt: data.postedAt?.toISOString() ?? null,
++    },
++  };
++}
+diff --git a/src/lib/marketing.ts b/src/lib/marketing.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..88f4444b28e2a6e3180c5ae52f570a3c3a8c1f69
+--- /dev/null
++++ b/src/lib/marketing.ts
+@@ -0,0 +1,289 @@
++import { PRICE_LIST, formatDollars } from "./pricing";
++import { ITEM_TYPES } from "./order-items";
++
++export const channels = {
++  facebook: "Facebook",
++  instagram: "Instagram",
++  google: "Google Business Profile",
++} as const;
++export type Channel = keyof typeof channels;
++export const platforms = Object.keys(channels) as Channel[];
++export const limits = { facebook: 4000, instagram: 2200, google: 1500 };
++export const stages = { draft: "Draft", ready: "Ready", posted: "Posted", skipped: "Skipped" };
++export type Stage = keyof typeof stages;
++export type Post = {
++  channel: Channel;
++  caption: string;
++  artwork: string | null;
++  market: string;
++  stage: Stage;
++  revision: number;
++  postedAt: string | null;
++  service: string;
++};
++export type Job = {
++  id: string;
++  reference: string;
++  team: string;
++  completed: string;
++  pickup: boolean;
++  sport: string;
++  service: string;
++  products: string[];
++  price: string;
++  market: string;
++  images: string[];
++};
++export type Entry = Job & { posts: Record<Channel, Post> };
++export type Change = { orderId: string; post: Post; permission: boolean };
++export type Result = { post: Post } | { error: string };
++export type OrderFacts = {
++  id: string;
++  reference: string;
++  team: string;
++  deliveredAt: Date;
++  pickup: boolean;
++  sport: string | null;
++  items: string[] | null;
++  style: string | null;
++  city: string | null;
++  region: string | null;
++  images: (string | null)[];
++};
++
++const rates = new Map(PRICE_LIST.flatMap((g) => g.rows).map((r) => [r.item, r.priceCents]));
++const shirtStyles: [RegExp, string, string][] = [
++  [/full[ -]?button/i, "Full-button", "Full-Button Jersey"],
++  [/two[ -]?button|2[ -]?button/i, "Two-button", "Two-Button Jersey"],
++  [/v[ -]?neck/i, "V-neck", "V-Neck Jersey"],
++  [/practice/i, "Practice", "Dry-Fit Practice Jersey"],
++  [/quarter[ -]?zip/i, "Quarter-zip", "Quarter-Zip Jersey"],
++  [/crew|round[ -]?neck/i, "Crew neck", "Round-Neck Jersey (any sport)"],
++];
++const priceNames: Record<string, string> = {
++  practice_jersey: "Dry-Fit Practice Jersey",
++  hockey_jersey: "Hockey Jersey",
++  polo: "Custom Polo",
++  polo_pin_dot: "Custom Polo",
++  fitted_hat: "Fitted Hat",
++  snapback_hat: "Snapback Hat",
++  performance_hat: "Performance Cap",
++  cheer_uniform: "Cheer Uniform (Set)",
++  hoodie: "Hoodie",
++  jacket: "Custom Jacket",
++  long_pants: "Baseball / Softball Pants",
++  shorts: "Shorts",
++};
++const sports = [
++  "Baseball",
++  "Softball",
++  "Kickball",
++  "Basketball",
++  "Football",
++  "Flag football",
++  "Soccer",
++  "Volleyball",
++  "Hockey",
++  "Bowling",
++  "Pickleball",
++  "Cheer",
++  "Lacrosse",
++  "Track",
++  "Tennis",
++  "Golf",
++];
++export function allowedArt(url: string | null): url is string {
++  if (!url) return false;
++  try {
++    const u = new URL(url);
++    return (
++      u.protocol === "https:" &&
++      u.hostname.endsWith(".public.blob.vercel-storage.com") &&
++      !u.username &&
++      !u.password &&
++      !u.search &&
++      !u.hash &&
++      /\.(jpe?g|webp|png|avif)$/i.test(u.pathname)
++    );
++  } catch {
++    return false;
++  }
++}
++
++export function jobFromOrder(o: OrderFacts): Job {
++  // Use only public retail pricing and catalog labels. No invoice, discount,
++  // customer identity, address line or roster data belongs in a caption.
++  const sport =
++    sports.find((x) => x.toLowerCase() === o.sport?.trim().replace(/[-_]/g, " ").toLowerCase()) || "Team";
++  const items = [...new Set(o.items || [])].filter((k) => ITEM_TYPES.some((t) => t.key === k));
++  const primary = items.includes("jersey") ? "jersey" : items[0];
++  const style = shirtStyles.find(([pattern]) => pattern.test(o.style?.replace(/_/g, " ") || ""));
++  const products = items.map((k) =>
++    k === "jersey" && style ? style[1] + " jersey" : ITEM_TYPES.find((t) => t.key === k)!.label,
++  );
++  const hats = ["fitted_hat", "snapback_hat", "performance_hat"].includes(primary);
++  const isShirt = primary === "jersey";
++  const product = isShirt
++    ? sport === "Bowling"
++      ? "shirts"
++      : "jerseys"
++    : primary === "practice_jersey"
++      ? "practice jerseys"
++      : hats
++        ? "hats"
++        : primary === "flag_football_jersey" || primary === "hockey_jersey"
++          ? "jerseys"
++          : primary?.startsWith("cheer_uniform")
++            ? "uniforms"
++            : primary?.startsWith("polo")
++              ? "polos"
++              : primary === "hoodie"
++                ? "hoodies"
++                : "gear";
++  const service = "Custom " + sport.toLowerCase() + " " + product;
++  let rate = isShirt ? style?.[2] : priceNames[primary];
++  if (isShirt && sport === "Bowling")
++    rate = style?.[1] === "Full-button" ? "Bowling Shirt (full-button)" : undefined;
++  if (isShirt && sport === "Basketball")
++    rate = /reversible/i.test(o.style || "") ? "Reversible Basketball Uniform" : undefined;
++  if (isShirt && ["Hockey", "Cheer", "Flag football"].includes(sport)) rate = undefined;
++  const price = rate && rates.get(rate);
++  const city = o.city?.trim(),
++    region = o.region?.trim().toUpperCase();
++  const market = o.pickup
++    ? "Ocala, FL"
++    : city && /^[\p{L} .’'-]{2,60}$/u.test(city) && region && /^[A-Z]{2}$/.test(region)
++      ? city + ", " + region
++      : "";
++  return {
++    id: o.id,
++    reference: o.reference,
++    team: o.team,
++    completed: o.deliveredAt.toISOString(),
++    sport,
++    service,
++    market,
++    products,
++    pickup: o.pickup,
++    images: [...new Set(o.images.filter(allowedArt))],
++    price: price && rate ? rate.replace(" (any sport)", "") + " · " + formatDollars(price) + " each" : "",
++  };
++}
++
++export function makePost(job: Job, channel: Channel, market = job.market): Post {
++  const where = market ? (job.pickup ? " in " : " for a team in ") + market : "";
++  const first = job.service + where;
++  const [item, amount] = job.price.split(" · ");
++  const retail = amount ? item + " · " + amount + " before tax and shipping." : "";
++  const tag = (v: string) => v.replace(/[^\p{L}0-9]/gu, "");
++  const products = job.products.join(" • ");
++  const caption = {
++    facebook: [
++      market
++        ? (job.pickup ? "Picked up in " : "Delivered to ") +
++          market +
++          "! This team went with " +
++          job.service.toLowerCase() +
++          "."
++        : first + " by Slugger Athletics.",
++      products,
++      retail,
++      "What colors does your team wear? Send us your logo for a free mockup.\nsluggerathletics.com/design",
++    ],
++    instagram: [
++      first + " 🏆",
++      products,
++      "Drop your team colors below or DM us for a free mockup.",
++      [market && "#" + tag(market.split(",")[0]), "#" + tag(job.sport) + "Gear", "#SluggerAthletics"]
++        .filter(Boolean)
++        .join(" "),
++    ],
++    google: [
++      first + ".",
++      products,
++      retail,
++      "Slugger Athletics offers a free design proof before production. Request a mockup for your team.",
++    ],
++  }[channel]
++    .filter(Boolean)
++    .join("\n\n");
++  return {
++    channel,
++    caption,
++    market,
++    service: job.service,
++    stage: "draft",
++    artwork: job.images[0] || null,
++    revision: 0,
++    postedAt: null,
++  };
++}
++
++export function assemble(job: Job, saved: Post[] = []): Entry {
++  const posts = {} as Entry["posts"];
++  for (const c of platforms) posts[c] = saved.find((p) => p.channel === c) ?? makePost(job, c);
++  return { ...job, posts };
++}
++
++export function checkChange(job: Job, previous: Post, next: Post, permission: boolean) {
++  if (previous.revision !== next.revision) return "This draft changed. Reload before saving.";
++  if (next.stage === "draft") return;
++  if (next.stage === "skipped") return previous.stage === "draft" ? undefined : "Reopen the draft first.";
++  if (next.stage === "posted") {
++    if (
++      previous.stage !== "ready" ||
++      previous.caption !== next.caption ||
++      previous.artwork !== next.artwork ||
++      previous.market !== next.market
++    )
++      return "Review this version before marking it posted.";
++  } else if (previous.stage !== "draft") return "Reopen the draft to review it again.";
++  if (!next.caption.trim() || next.caption.length > limits[next.channel]) return "Check the caption length.";
++  if (
++    !/^\p{L}[\p{L} .’'-]{1,59}, [A-Z]{2}$/u.test(next.market) ||
++    !next.caption.toLowerCase().includes(next.market.toLowerCase())
++  )
++    return "Use City, ST and include it in the caption.";
++  if (next.artwork && !job.images.includes(next.artwork)) return "Choose a current approved proof.";
++  if (next.channel === "instagram" && !next.artwork) return "Instagram needs an approved image.";
++  if (next.stage === "ready" && next.artwork && !permission)
++    return "Confirm permission to share this artwork.";
++}
++
++export function coverage(entries: Entry[]) {
++  const groups = new Map<
++    string,
++    {
++      market: string;
++      service: string;
++      posted: number;
++      ready: number;
++      draft: number;
++      last: string;
++      channels: Set<Channel>;
++    }
++  >();
++  for (const e of entries)
++    for (const p of Object.values(e.posts)) {
++      if (!p.market || p.stage === "skipped") continue;
++      const key = [p.market, p.service].join("|").toLowerCase().replace(/\s+/g, "");
++      const row = groups.get(key) ?? {
++        market: p.market,
++        service: p.service,
++        posted: 0,
++        ready: 0,
++        draft: 0,
++        last: "",
++        channels: new Set<Channel>(),
++      };
++      row[p.stage]++;
++      if (p.postedAt && p.stage === "posted") {
++        row.channels.add(p.channel);
++        if (p.postedAt > row.last) row.last = p.postedAt;
++      }
++      groups.set(key, row);
++    }
++  return [...groups.values()].sort(
++    (a, b) => b.last.localeCompare(a.last) || a.market.localeCompare(b.market),
++  );
++}
