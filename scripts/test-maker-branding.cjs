@@ -47,7 +47,7 @@ async function test(pg) {
   });
   mock("../src/db", { getDb: () => db, dbEnabled: () => true });
   mock("../src/lib/design-lab", { decryptCleanUrl: token => token === "verified" ? MASTER : null });
-  mock("../src/lib/attribution", { attributionFromCookie: async () => "Maker test" });
+  mock("../src/lib/attribution", { attributionFromCookie: async () => "Maker test", designAttributionFromCookie: async ai => ai ? "AI Design Lab · Maker test" : "Maker test" });
   mock("../src/lib/referral-cookie", { refCodeFromCookie: async () => null });
   mock("../src/lib/admin-auth", { isAdmin: async () => false });
   mock("../src/lib/discord-project-summary", { scheduleDiscordThreadSummaryRefresh: () => {} });

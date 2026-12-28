@@ -35,7 +35,7 @@ const route = compile('src/app/api/design-request/create/route.ts', {
   '@/lib/discord': { postDesignRequestToDiscord: async (input) => { events.push(['discord', input]); return { ok: true }; } },
   '@/lib/email': { emailDesignRequestToDesigner: async (input) => events.push(['designer', input]), emailDesignRequestConfirmation: async (input) => events.push(['customer', input]) },
   '@/lib/referral-cookie': { refCodeFromCookie: async () => null },
-  '@/lib/attribution': { attributionFromCookie: async () => null },
+  '@/lib/attribution': { attributionFromCookie: async () => null, designAttributionFromCookie: async ai => ai ? "AI Design Lab" : null },
   '@/lib/design-lab': { decryptCleanUrl: (token) => token === 'verified-token' ? 'https://assets.example/concept.png' : null },
   '@/lib/ai-concept-handoff': policy,
   '@/lib/garment-price-guard': garmentGuard,

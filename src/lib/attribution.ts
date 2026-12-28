@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { designSource, PROFILE_VISIT_COOKIE } from "./business-profile";
 
 // Pretty names for common referrer hosts / utm sources.
 const KNOWN: [RegExp, string][] = [
@@ -46,5 +47,15 @@ export async function attributionFromCookie(): Promise<string | null> {
     return `${src}${extras ? ` (${extras})` : ""}${landing}`.slice(0, 200);
   } catch {
     return null;
+  }
+}
+
+export async function designAttributionFromCookie(ai: boolean): Promise<string | null> {
+  const first = await attributionFromCookie();
+  try {
+    const recent = (await cookies()).get(PROFILE_VISIT_COOKIE)?.value === "1";
+    return designSource(first, recent, ai);
+  } catch {
+    return designSource(first, false, ai);
   }
 }

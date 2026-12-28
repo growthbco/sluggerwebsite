@@ -10,7 +10,7 @@ import {
 import { postDesignRequestToDiscord } from "@/lib/discord";
 import { emailDesignRequestToDesigner, emailDesignRequestConfirmation } from "@/lib/email";
 import { refCodeFromCookie } from "@/lib/referral-cookie";
-import { attributionFromCookie } from "@/lib/attribution";
+import { designAttributionFromCookie } from "@/lib/attribution";
 import { decryptCleanUrl } from "@/lib/design-lab";
 import { conceptDecision, type ConceptApproval } from "@/lib/ai-concept-handoff";
 import { isBrandingProject } from "@/lib/branding-choice";
@@ -107,7 +107,11 @@ export async function POST(req: Request) {
   const feeWaivedRef = priorRef ?? null;
 
   try {
+    // Save the attribution with the request. A later update can be lost if
+    // notification work fails or the submission is interrupted.
+    const source = await designAttributionFromCookie(Boolean(body.aiConcept));
     const { id: requestId, reference, statusToken, manageToken, rush, neededBy } = await createDesignRequest({
+      source,
       teamName: body.teamName,
       sport: body.sport,
       contactName: body.contactName,
@@ -139,21 +143,6 @@ export async function POST(req: Request) {
         await getDb().update(designRequests).set({ smsOptInAt: new Date() }).where(eq(designRequests.id, requestId));
       } catch (e) { console.error("sms opt-in stamp failed:", e); }
     }
-
-    // First-touch attribution: where this requester originally came from.
-    let source: string | null = null;
-    try {
-      const firstTouch = await attributionFromCookie();
-      source = body.aiConcept
-        ? (firstTouch ? `AI Design Lab · ${firstTouch}`.slice(0, 200) : "AI Design Lab")
-        : firstTouch;
-      if (source) {
-        const { getDb } = await import("@/db");
-        const { designRequests } = await import("@/db/schema");
-        const { eq } = await import("drizzle-orm");
-        await getDb().update(designRequests).set({ source }).where(eq(designRequests.id, requestId));
-      }
-    } catch (e) { console.error("attribution stamp failed:", e); }
 
     // If this coach arrived via a referral link, record the attribution now
     // (independent of any fee payment). The reward settles when their team

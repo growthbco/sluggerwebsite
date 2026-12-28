@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PROFILE_CAMPAIGN } from "@/lib/business-profile";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -215,6 +216,7 @@ function History({ item, detail }: { item: Item; detail: Detail }) {
 type WorkspaceProps = {
   items: Item[];
   now: string;
+  profileLast28?: number;
   restricted?: boolean;
   assignments?: AssignmentResult;
 };
@@ -369,7 +371,7 @@ function RequestDetail({ item, restricted, assignments }: Pick<WorkspaceProps, "
   );
 }
 
-export function AdminDesignRequestWorkspace({ items, now, restricted = false, assignments }: WorkspaceProps) {
+export function AdminDesignRequestWorkspace({ items, now, profileLast28, restricted = false, assignments }: WorkspaceProps) {
   const [gallery, setGallery] = useState(false);
   const [queue, setQueue] = useState<QueueKey>("all");
   const [search, setSearch] = useState("");
@@ -455,6 +457,19 @@ export function AdminDesignRequestWorkspace({ items, now, restricted = false, as
         </label>
         {!restricted && <Link className="sq-primary" href="/design"><span aria-hidden="true">+</span> New request</Link>}
       </div>
+      {!restricted && profileLast28 !== undefined && (
+        <section aria-label="Google Business Profile requests" className="sq-panel mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 text-sm">
+          <div className="grow">
+            <h2 className="font-semibold">Google Business Profile</h2>
+            <p className="text-xs text-muted">Submitted requests from Google Maps and Search, including archived requests.</p>
+          </div>
+          <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted">
+            <p><strong className="block text-xl text-foreground tabular-nums">{profileLast28}</strong>Last 28 days</p>
+            <p><strong className="block text-xl text-foreground tabular-nums">{items.length}</strong>Since tracking began</p>
+          </div>
+          <Link className="sq-button" href="/admin/design-requests">Show all sources</Link>
+        </section>
+      )}
       <div className={`sq-split ${picked ? css.focused : ""}`} data-picked={!!picked} data-results={filtered.length} data-visible={visible.length}>
         <section data-gallery={gallery && filtered.length > 1} ref={list} className={`sq-panel ${css.list}`} aria-label="Design request queues">
           <QueueControls label="Filter design requests" filtersClass={css.filters} toolsClass={css.tools}
@@ -463,6 +478,12 @@ export function AdminDesignRequestWorkspace({ items, now, restricted = false, as
             {filterButton("overdue")}
             {filterButton("soon")}
             {filterButton("archived")}
+            {!restricted && profileLast28 === undefined && (
+              <Link href={`/admin/design-requests?source=${PROFILE_CAMPAIGN}`} prefetch={false}
+                className="inline-flex min-h-8 items-center font-semibold hover:underline">
+                Google Business Profile
+              </Link>
+            )}
             <select value={sort} aria-label="Sort queue" onChange={event => { setSort(event.target.value as Sort); reset(); }}>
               <option value="priority">Action first</option>
               <option value="designer">Designer priority</option>
@@ -507,8 +528,20 @@ export function AdminDesignRequestWorkspace({ items, now, restricted = false, as
           </div>
           {!visible.length && (
             <div className="px-5 py-12 text-center text-sm">
-              <p>{search ? "No matching requests." : `No requests in ${QUEUES[queue].toLowerCase()}.`}</p>
-              <button className="mt-2 text-brand" type="button" onClick={() => { reset(); setQueue("all"); setSearch(""); }}>Show all active requests</button>
+              {profileLast28 !== undefined && !items.length ? (
+                <p>No design requests from your Google Business Profile yet.</p>
+              ) : queue === "all" && !search ? (
+                <>
+                  <p>No active requests.</p>
+                  {counts.archived > 0 && <button className="mt-2 text-brand" type="button"
+                    onClick={() => { reset(); setQueue("archived"); }}>View archived requests</button>}
+                </>
+              ) : (
+                <>
+                  <p>{search ? "No matching requests." : `No requests in ${QUEUES[queue].toLowerCase()}.`}</p>
+                  <button className="mt-2 text-brand" type="button" onClick={() => { reset(); setQueue("all"); setSearch(""); }}>Show all active requests</button>
+                </>
+              )}
             </div>
           )}
           <footer className={css.footer}>

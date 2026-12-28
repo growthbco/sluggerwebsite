@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadModule } from "./load-module";
+import * as businessProfile from "../src/lib/business-profile";
 import sitemap from "../src/app/sitemap";
-import { analyticsPath, sportCategory } from "../src/lib/marketing-analytics";
+import { analyticsPath, campaignContext, sportCategory } from "../src/lib/marketing-analytics";
 
 test("all public landing pages are measurable and private tokens are excluded", () => {
   for (const {url} of sitemap()) {
@@ -12,6 +13,25 @@ test("all public landing pages are measurable and private tokens are excluded", 
   for (const path of ["/designer", "/store/nonpublic", "/portal", "/admin", "/admin/customers", "/invoice/token", "/team-order/manage/id", "/design/status/id", "/new/unknown"]) {
     assert.equal(analyticsPath(path),null);
   }
+});
+
+test("Google Business Profile attribution requires exact, unambiguous campaign labels", () => {
+  const profile = "?utm_source=google&utm_medium=organic&utm_campaign=google_business_profile";
+  const expected = { campaign_source: "google", campaign_medium: "organic", campaign_name: "google_business_profile" };
+  assert.deepEqual(campaignContext(profile), expected);
+  assert.deepEqual(campaignContext(profile + "&utm_content=private-marker&token=private-marker"), expected);
+  for (const search of [
+    "?utm_source=google&utm_medium=organic",
+    profile.replace("utm_source=google", "utm_source=Google"),
+    profile.replace("organic", "cpc"),
+    profile.replace("google_business_profile", "google_business_profile-extra"),
+    profile + "&utm_source=other",
+    profile + "&utm_medium=private-marker",
+    profile + "&utm_campaign=private-marker",
+  ]) assert.deepEqual(campaignContext(search), {}, search);
+  assert.deepEqual(campaignContext("?utm_source=ChatGPT&utm_campaign=private-marker"), {
+    campaign_source: "chatgpt.com", campaign_medium: "referral",
+  });
 });
 
 test("requested sport is a controlled label", () => {
@@ -37,6 +57,7 @@ test("one public view per navigation, one success per reference, and no raw data
   try {
     for (const [key,value] of Object.entries(fake)) Object.defineProperty(globalThis,key,{configurable:true,value});
     const mod = loadModule<typeof import("../src/lib/marketing-analytics")>("src/lib/marketing-analytics.ts",{
+      "./business-profile": businessProfile,
       "@vercel/analytics":{track:(...a:unknown[])=>tracked.push(a)},
     });
     const events = (name:string) => w.dataLayer.filter(a=>a[0]==="event" && a[1]===name);

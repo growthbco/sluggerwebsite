@@ -10,6 +10,7 @@ import { dbEnabled, getDb } from "@/db";
 import { designRequests, teamOrders } from "@/db/schema";
 import { adminEnabled, canAccess, getAdminSession } from "@/lib/admin-auth";
 import { loadDesignerSchedules } from "@/lib/designer-schedule-store";
+import { profileSubmissions, PROFILE_CAMPAIGN } from "@/lib/business-profile";
 import { designNeedsAction } from "@/lib/design-requests";
 import { getDesignRevisionLimit } from "@/lib/design-revision-limits";
 import { forThreads, loadAssignments } from "@/lib/inbox-assignments";
@@ -17,7 +18,9 @@ import { forThreads, loadAssignments } from "@/lib/inbox-assignments";
 export const metadata: Metadata = { title: "Design Requests", robots: { index: false } };
 export const dynamic = "force-dynamic";
 
-export default async function AdminDesignRequestsPage() {
+export default async function AdminDesignRequestsPage({ searchParams }: {
+  searchParams: Promise<{ source?: string | string[] }>;
+}) {
   if (!adminEnabled()) {
     return <div className="mx-auto max-w-lg px-4 py-24 text-center text-muted">Set ADMIN_PASSWORD to enable the dashboard.</div>;
   }
@@ -53,6 +56,8 @@ export default async function AdminDesignRequestsPage() {
         lastMessage: sql<{ from?: string; name?: string; at?: string; text?: string } | null>`${designRequests.messages} -> -1`,
         lastChange: sql<{ at?: string; generalNote?: string; annotations?: { note?: string }[] } | null>`${designRequests.changeRequests} -> -1`,
         source: designRequests.source,
+        createdAt: designRequests.createdAt,
+        designFeeWaivedReason: designRequests.designFeeWaivedReason,
         archivedAt: designRequests.archivedAt,
         archivedNote: designRequests.archivedNote,
         approvedDesignUrl: designRequests.approvedDesignUrl,
@@ -75,7 +80,12 @@ export default async function AdminDesignRequestsPage() {
     loadAssignments("email", session),
   ]);
 
-  const schedules = await loadDesignerSchedules({ designRequestIds: designs.map(design => design.id) }).catch(() => null);
+  const restricted = session.role === "designer";
+  const now = new Date();
+  const profileOnly = !restricted && (await searchParams)?.source === PROFILE_CAMPAIGN;
+  const report = profileOnly ? profileSubmissions(designs, now) : null;
+  const visibleDesigns = report?.matches ?? designs;
+  const schedules = await loadDesignerSchedules({ designRequestIds: visibleDesigns.map(design => design.id) }).catch(() => null);
   const orderByDesign = new Map<string, (typeof linkedOrders)[number]>();
   for (const order of linkedOrders) {
     if (order.designRequestId && !orderByDesign.has(order.designRequestId)) {
@@ -83,8 +93,7 @@ export default async function AdminDesignRequestsPage() {
     }
   }
 
-  const restricted = session.role === "designer";
-  const items: AdminDesignRequestListItem[] = designs.map((design) => {
+  const items: AdminDesignRequestListItem[] = visibleDesigns.map((design) => {
     const linkedOrder = orderByDesign.get(design.id);
     const message = design.lastMessage;
     const change = design.lastChange;
@@ -126,7 +135,9 @@ export default async function AdminDesignRequestsPage() {
     <QueueShell page="designs">
       <AdminDesignRequestWorkspace
         items={items}
-        now={new Date().toISOString()}
+        key={profileOnly ? "google" : "all"}
+        now={now.toISOString()}
+        profileLast28={report?.last28}
         restricted={restricted}
         assignments={forThreads(assignments, items.map(item => item.id))}
       />

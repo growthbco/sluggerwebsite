@@ -19,6 +19,7 @@ export function formatProducts(productTypes?: string[] | null, jerseyStyle?: str
 }
 
 export type NewDesignRequest = {
+  source?: string | null;
   /** Server-verified AI appearance approval, never inferred from intake text. */
   approvedConceptUrl?: string;
   /** Only set by the verified maker intake after checking the consent version. */
@@ -211,6 +212,7 @@ export async function createDesignRequest(input: NewDesignRequest) {
           text: `[${AI_CONCEPT_CONSENT_VERSION}]${input.whiteLabel === undefined ? "" : " [" + BRANDING_CONSENT_VERSION + "]"} ${conceptConsent(input.whiteLabel)}\nApproved reference: ${input.approvedConceptUrl}` }],
       } : {}),
       teamName: input.teamName,
+      source: input.source,
       sport: input.sport,
       contactName: input.contactName,
       contactEmail: input.contactEmail,

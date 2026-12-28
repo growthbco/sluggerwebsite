@@ -120,7 +120,8 @@ async function run(pg) {
 
   // Compare intake and both approval paths to the customer design link.
   mock("../src/lib/email", { emailDesignRequestToDesigner: async () => {}, emailDesignRequestConfirmation: async () => {} });
-  mock("../src/lib/attribution", { attributionFromCookie: async () => null });
+  const profileSource = "Google (organic / google_business_profile) → homepage";
+  mock("../src/lib/attribution", { attributionFromCookie: async () => null, designAttributionFromCookie: async () => profileSource });
   mock("../src/lib/referral-cookie", { refCodeFromCookie: async () => null });
   mock("../src/lib/design-lab", {});
   mock("../src/lib/team-order-invoicing", { autoInvoiceOnSubmit: async () => {} });
@@ -149,6 +150,7 @@ async function run(pg) {
       assert.equal(mismatch.code, "GARMENT_REVIEW_REQUIRED");
     }
     await post(intake, brief);
+    assert.deepEqual(await db.select({ source: d.source }).from(d), [{ source: profileSource }]);
     await db.update(d).set({ status: "proof_sent", statusToken: "client", manageToken: "staff", proofImages: ["a"], proofReviewUrls: ["a"] });
     await post(route, route === approve ? { approvedUrl: "a" } : { url: "a", approved: true, label: "Home" });
     const current = await readOrder();

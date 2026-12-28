@@ -1,6 +1,7 @@
 "use client";
 
 import { track } from "@vercel/analytics";
+import { isProfileVisit, PROFILE_CAMPAIGN } from "./business-profile";
 
 export const GA_MEASUREMENT_ID = "G-Y5SN43G2WN";
 const PUBLIC_PATHS = new Set([
@@ -53,7 +54,11 @@ export function safePageContext(path: string, referrer: string) {
 
 // Only known campaign labels. Arbitrary query strings and customer input stay local.
 export function campaignContext(search: string) {
-  const source = new URLSearchParams(search).get("utm_source")?.toLowerCase();
+  const params = new URLSearchParams(search);
+  if (isProfileVisit(params)) {
+    return { campaign_source: "google", campaign_medium: "organic", campaign_name: PROFILE_CAMPAIGN };
+  }
+  const source = params.get("utm_source")?.toLowerCase();
   return source === "chatgpt.com" || source === "chatgpt"
     ? { campaign_source: "chatgpt.com", campaign_medium: "referral" } : {};
 }

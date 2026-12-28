@@ -37,5 +37,8 @@
   "write-time guards reject an invoice or submission arriving after the draft was read",
   "Rush invoice charges the correct fee, requires full payment, and adds no shipping",
   "submission rejects a Rush or total changed in another tab before any write",
-  "team stores reject Rush and retain normal weight-based shipping at every quantity"
+  "team stores reject Rush and retain normal weight-based shipping at every quantity",
+  "the profile link survives navigation and a later campaign clears only the return flag",
+  "profile counts use submitted designs once each, including AI and archived requests but excluding staff leads",
+  "Google Business Profile attribution requires exact, unambiguous campaign labels"
 ]

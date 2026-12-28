@@ -59,7 +59,7 @@ const deps = {
     },
   },
   '@/lib/referral-cookie': { refCodeFromCookie: async () => null },
-  '@/lib/attribution': { attributionFromCookie: async () => null },
+  '@/lib/attribution': { attributionFromCookie: async () => null, designAttributionFromCookie: async ai => ai ? "AI Design Lab" : null },
   '@/lib/discord': { postDesignRequestToDiscord: async () => ({}) },
   '@/lib/email': {
     emailDesignRequestToDesigner: async () => {},

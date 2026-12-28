@@ -50,7 +50,9 @@ export default function PrivacyPage() {
             public pages, referral sources, successful inquiries, orders and
             payments. Google Analytics uses cookies to associate visits and events.
             A first-visit cookie helps us identify where inquiries came from
-            for up to 90 days. We report the type of inquiry and a general sport
+            for up to 90 days. A separate 30-minute cookie helps us recognize
+            returning visits from our Google Business Profile.
+            We report the type of inquiry and a general sport
             category for design requests. Payment events can include the amount,
             payment type and a pseudonymous transaction identifier. We exclude
             private order links, customer contact details, form contents, rosters
