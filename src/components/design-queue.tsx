@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { QueueControls, useQueuePanels } from "./queue-controls";
 import { DesignerPriorityBadge, DesignerSchedulePanel, designerRank } from "./designer-schedule-panel";
 import type { DesignerSchedule } from "@/lib/designer-schedule";
+import type { Review } from "@/lib/design-queue-state";
 import { AssignmentEditor } from "@/components/inbox-assignment";
 import { ProofLightbox } from "@/components/proof-lightbox";
 import type { AssignmentResult } from "@/lib/inbox-assignments";
@@ -17,7 +18,7 @@ import { AdminArchiveButton } from "@/components/admin-archive-button";
 import { AdminGalleryToggle } from "@/components/admin-gallery-toggle";
 import { FollowedUpButton } from "@/components/admin-followed-up-button";
 
-type QueueKey = "archived" | "overdue" | "soon" | "action" | "design" | "waiting" | "ready" | "completed" | "all";
+type QueueKey = "archived" | "overdue" | "soon" | "action" | "design" | "waiting" | "ready" | "completed" | "all" | "email";
 
 export type AdminDesignRequestListItem = {
   id: string;
@@ -43,6 +44,7 @@ export type AdminDesignRequestListItem = {
   followedUpAt: string | null;
   updatedAt: string;
   needsAction: boolean;
+  review: Review | null;
   linkedOrder: { id: string; reference: string; status: string } | null;
 };
 
@@ -55,7 +57,7 @@ const PAGE_SIZE = 7;
 const QUEUES = {
   all: "All", action: "Needs action", design: "In design", waiting: "Waiting",
   ready: "Approved", completed: "Closed", archived: "Archived",
-  overdue: "Past in-hand date", soon: "Due within 7 days",
+  overdue: "Past in-hand date", soon: "Due within 7 days", email: "Email review",
 } satisfies Record<QueueKey, string>;
 
 const STATUS_LABEL: Record<string, string> = {
@@ -69,9 +71,26 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
-function queueFor(item: Item): Exclude<QueueKey, "all" | "soon" | "overdue"> {
+const REVIEW_LABEL = {
+  empty_roster: "Roster needed",
+  missing_order: "No linked order",
+  reply_hold: "Reminders on hold",
+  check_replies: "Check replies",
+  check_email: "Check email before archiving",
+} satisfies Record<Review, string>;
+
+const REVIEW_NOTE = {
+  empty_roster: "Artwork approved. The roster is empty. Open the existing order for the roster link.",
+  missing_order: "Artwork approved. Check with the customer about their roster and look for an existing order before starting another.",
+  reply_hold: "Automatic proof reminders are on hold. Review the customer’s texts and email before following up.",
+  check_replies: "Couldn’t check recent replies. Review texts and email before following up.",
+  check_email: "Three reminders sent. Open the request and check the inbox for replies before deciding whether to archive.",
+} satisfies Record<Review, string>;
+
+function queueFor(item: Item): Exclude<QueueKey, "all" | "soon" | "overdue" | "email"> {
   if (item.archivedAt) return "archived";
   if (item.needsAction) return "action";
+  if (item.review) return "waiting";
   if (item.status === "in_design") return "design";
   if (item.status === "proof_sent") return "waiting";
   if (item.status === "approved") return "ready";
@@ -115,7 +134,7 @@ function waitingOn(item: Item) {
 function Stage({ item }: { item: Item }) {
   return (
     <span className="sq-stage" data-action={queueFor(item) === "action"}>
-      {STATUS_LABEL[item.status] ?? item.status.replace(/_/g, " ")}
+      {item.review ? REVIEW_LABEL[item.review] : STATUS_LABEL[item.status] ?? item.status.replace(/_/g, " ")}
     </span>
   );
 }
@@ -233,7 +252,11 @@ function RequestDetail({ item, restricted, assignments }: Pick<WorkspaceProps, "
   const last = item.lastMessage;
   const lastActor = last?.from === "client" ? "Customer message" : last ? `${last.name || "Slugger"} replied` : "Updated";
   const hero = detail?.current.at(-1) ?? detail?.approved[0];
-  const primary = item.needsAction && last?.from === "client" && item.status !== "changes_requested"
+  const primary = item.review === "check_email"
+    ? { label: "Review before archiving", tab: null }
+    : item.review
+    ? { label: item.review === "missing_order" ? "Follow up on roster" : "Review messages", tab: "messages" }
+    : item.needsAction && last?.from === "client" && item.status !== "changes_requested"
     ? { label: "Reply to customer", tab: "messages" }
     : item.status === "submitted"
       ? { label: "Review brief", tab: "overview" }
@@ -281,9 +304,12 @@ function RequestDetail({ item, restricted, assignments }: Pick<WorkspaceProps, "
               {!restricted && item.archivedNote && <p>{item.archivedNote}</p>}
             </div>
           )}
+          {item.review && <p className={css.quote}>{REVIEW_NOTE[item.review]}</p>}
           {tab === "Proofs" && (
             <div className={css.summary}>
-              <div><Stage item={item} />{waitingOn(item) !== "—" && <p>Waiting on {waitingOn(item)}</p>}</div>
+              <div><Stage item={item} />{item.review
+                ? <p>{STATUS_LABEL[item.status]}</p>
+                : waitingOn(item) !== "—" && <p>Waiting on {waitingOn(item)}</p>}</div>
               <div>
                 <strong>{inHand(item.neededBy)}</strong>
                 <p>Requested in hand</p>
@@ -335,8 +361,8 @@ function RequestDetail({ item, restricted, assignments }: Pick<WorkspaceProps, "
               {!item.archivedAt && item.status !== "cancelled" && (
                 <div className={css.actions}>
                   {openOrder && order
-                    ? <Link className="sq-primary" href={`/admin/team-order/${order.id}`}>Open order</Link>
-                    : <Link className="sq-primary" href={`${requestHref}?tab=${primary.tab}`}>{primary.label}</Link>}
+                    ? <Link className="sq-primary" href={`/admin/team-order/${order.id}`}>{item.review === "empty_roster" ? "Open order & roster" : "Open order"}</Link>
+                    : <Link className="sq-primary" href={primary.tab ? `${requestHref}?tab=${primary.tab}` : requestHref}>{primary.label}</Link>}
                   {openOrder || primary.tab !== "messages"
                     ? <Link className="sq-button" href={`${requestHref}?tab=messages`}>Message</Link>
                     : <Link className="sq-button" href={`${requestHref}?tab=proofs`}>Manage proofs</Link>}
@@ -351,7 +377,7 @@ function RequestDetail({ item, restricted, assignments }: Pick<WorkspaceProps, "
           <div className={css.links}>
             <Link href={requestHref}>Open request →</Link>
             {!restricted && item.archivedAt && <AdminArchiveButton kind="design_request" id={item.id} archived />}
-            {!restricted && !item.archivedAt && (item.needsAction || item.followedUpAt) && <FollowedUpButton id={item.id} followedUp={Boolean(item.followedUpAt)} />}
+            {!restricted && !item.archivedAt && item.review !== "check_email" && (item.needsAction || item.followedUpAt) && <FollowedUpButton id={item.id} followedUp={Boolean(item.followedUpAt)} />}
           </div>
           {!restricted && (
             <details className={css.more}>
@@ -388,6 +414,7 @@ export function AdminDesignRequestWorkspace({ items, now, profileLast28, restric
       const deadline = deadlineState(item, today);
       const rank = deadline === "overdue" ? 0 : deadline === "soon" ? 1 : item.neededBy ? 2 : 3;
       const terms = [item.teamName, item.reference, item.sport, item.linkedOrder?.reference, assignee,
+        item.review && REVIEW_LABEL[item.review],
         ...(!restricted ? [item.contactName, item.contactEmail] : [])].join(" ").toLowerCase();
       return { item, terms, assignee, deadline, rank, stage: queueFor(item), qty: parseInt(item.estimatedPieces ?? "", 10) || 0 };
     });
@@ -395,13 +422,18 @@ export function AdminDesignRequestWorkspace({ items, now, profileLast28, restric
 
   const { filtered, counts } = useMemo(() => {
     const query = search.trim().toLowerCase();
-    const counts: Record<QueueKey, number> = { all: 0, action: 0, design: 0, waiting: 0, ready: 0, completed: 0, archived: 0, overdue: 0, soon: 0 };
+    const counts: Record<QueueKey, number> = { all: 0, action: 0, design: 0, waiting: 0, ready: 0, completed: 0, archived: 0, overdue: 0, soon: 0, email: 0 };
     const filtered = rows.filter(row => {
       if (query && !row.terms.includes(query)) return false;
       counts[row.stage]++;
+      // Approval and outstanding roster work can overlap.
+      const approved = row.item.review === "empty_roster" || row.item.review === "missing_order";
+      if (approved) counts.ready++;
+      if (row.item.review === "check_email") counts.email++;
       if (!row.item.archivedAt) counts.all++;
       if (row.deadline !== "normal") counts[row.deadline]++;
-      return queue === "all" ? !row.item.archivedAt : queue === row.stage || queue === row.deadline;
+      if (queue === "email") return row.item.review === "check_email";
+      return queue === "all" ? !row.item.archivedAt : queue === row.stage || queue === row.deadline || (queue === "ready" && approved);
     });
     filtered.sort((a, b) => {
       if (sort === "date") return (a.item.neededBy || "z").localeCompare(b.item.neededBy || "z");
@@ -473,10 +505,11 @@ export function AdminDesignRequestWorkspace({ items, now, profileLast28, restric
       <div className={`sq-split ${picked ? css.focused : ""}`} data-picked={!!picked} data-results={filtered.length} data-visible={visible.length}>
         <section data-gallery={gallery && filtered.length > 1} ref={list} className={`sq-panel ${css.list}`} aria-label="Design request queues">
           <QueueControls label="Filter design requests" filtersClass={css.filters} toolsClass={css.tools}
-            active={sort !== "priority" || ["overdue", "soon", "archived"].includes(queue)}
+            active={sort !== "priority" || ["overdue", "soon", "archived", "email"].includes(queue)}
             filters={ (["all", "action", "design", "waiting", "ready", "completed"] as const).map(filterButton) }>
             {filterButton("overdue")}
             {filterButton("soon")}
+            {!restricted && (counts.email > 0 || queue === "email") && filterButton("email")}
             {filterButton("archived")}
             {!restricted && profileLast28 === undefined && (
               <Link href={`/admin/design-requests?source=${PROFILE_CAMPAIGN}`} prefetch={false}
@@ -503,7 +536,7 @@ export function AdminDesignRequestWorkspace({ items, now, profileLast28, restric
           </div>
           <div className={css.entries}>
             {visible.map(({ item, assignee, deadline }) => (
-              <button type="button" key={item.id} data-request={item.id} aria-label={`View ${item.teamName} · ${item.reference}`}
+              <button type="button" key={item.id} data-request={item.id} aria-label={`View ${item.teamName} · ${item.reference}${item.review ? " · " + REVIEW_LABEL[item.review] : ""}`}
                 title={[item.reference, !restricted && item.contactName, item.preview].filter(Boolean).join(" · ")}
                 className={`${css.row} ${css.entry} crm-list-row`} aria-pressed={item.id === current?.id} onClick={() => select(item.id)}>
                 <span className={css.who}>

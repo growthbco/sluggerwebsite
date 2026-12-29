@@ -666,7 +666,7 @@ export async function emailProofFollowUp(args: {
       heading: isFinal ? `Don't leave your design hanging!` : `Just checking in, ${esc(args.teamName)}`,
       intro: `Reference: <strong>${esc(args.reference)}</strong>`,
       bodyHtml: `
-        <p style="margin:0 0 12px;">Your custom design proof is ready and waiting for your review. Approve it and we move straight into production, or drop a pin on anything you'd like changed.</p>
+        <p style="margin:0 0 12px;">Your custom design proof is ready and waiting for your review. Select every design you want, then approve your selection or mark what you’d like changed. After artwork approval, you can add names and sizes on the same page.</p>
         ${deadline ? `<p style="margin:0 0 12px;">Heads up: you requested your gear in hand by <strong>${deadline}</strong>. Standard production is three weeks after final approval, final roster, and deposit, with shipping time additional. A quick review helps keep the order moving.</p>` : ""}
         <p style="margin:0;">Questions first? Just reply to this email or use the message box on your design page.</p>
       `,

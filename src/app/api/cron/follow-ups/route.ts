@@ -1,9 +1,10 @@
 import { paused } from "@/lib/customer-crm";
-import type { InvoiceReminderCandidate, FollowUpCandidate } from "@/lib/follow-ups";
+import type { InvoiceReminderCandidate, FollowUpCandidate, AutomatedProofCandidate } from "@/lib/follow-ups";
 import { NextResponse } from "next/server";
 import { healMissingSheets } from "@/lib/design-lab-assets";
 import { dbEnabled } from "@/db";
 import {
+  automaticProofGuard,
   findProofFollowUpCandidates,
   findProofCloseoutCandidates,
   findInvoiceReminderCandidates,
@@ -28,7 +29,6 @@ import { getOrCreateCustomer } from "@/lib/customers";
 import { emailInvoiceReminder } from "@/lib/email";
 import { sendFollowUpSms, smsIfConsented } from "@/lib/sms";
 import { sendProofFollowUp } from "@/lib/proof-follow-up";
-import { markDesignUnresponsive } from "@/lib/design-requests";
 import { sendTeamOrderInvoice } from "@/lib/team-order-invoicing";
 import { postDesignThreadUpdate } from "@/lib/discord";
 import { getDb } from "@/db";
@@ -42,27 +42,20 @@ export const runtime = "nodejs";
 
 // A unique claim per proof batch or payment link and round makes overlapping
 // cron runs safe. On ambiguous provider failures a human reviews before retry.
-async function claim(c:InvoiceReminderCandidate|FollowUpCandidate, round:number, dry:boolean) {
+async function claim(c:InvoiceReminderCandidate|AutomatedProofCandidate, round:number, dry:boolean) {
   const email=c.contactEmail.trim().toLowerCase();
   const pending="stage" in c
-    ? sql`SELECT id FROM team_orders WHERE id=${c.id} AND archived_at IS NULL
+    ? sql`SELECT id FROM team_orders WHERE id=${c.id} AND archived_at IS NULL AND NOT ${paused(email)}
         AND invoice_paid_at IS NULL AND status NOT IN ('cancelled','shipped')
         AND invoice_reminders_sent=${round-1} AND contact_email=${c.contactEmail}
         AND contact_phone IS NOT DISTINCT FROM ${c.contactPhone}
         AND date_trunc('milliseconds',sms_opt_in_at) IS NOT DISTINCT FROM ${c.smsOptInAt?.toISOString()??null}::timestamptz
         AND ${c.stage==="balance" ? sql`deposit_paid_at IS NOT NULL AND balance_invoice_url=${c.payUrl}` :
           sql`deposit_paid_at IS NULL AND invoice_url=${c.payUrl}`}`
-    : sql`SELECT id FROM design_requests WHERE id=${c.id} AND status='proof_sent' AND archived_at IS NULL
-        AND follow_ups_sent=${round-1} AND contact_email=${c.contactEmail}
-        AND contact_phone IS NOT DISTINCT FROM ${c.contactPhone}
-        AND date_trunc('milliseconds',sms_opt_in_at) IS NOT DISTINCT FROM ${c.smsOptInAt?.toISOString()??null}::timestamptz
-        AND date_trunc('milliseconds',proof_sent_at)=${c.proofSentAt.toISOString()}::timestamptz
-        AND (follow_up_snoozed_until IS NULL OR follow_up_snoozed_until<=now())
-        AND NOT EXISTS(SELECT 1 FROM team_orders WHERE design_request_id=${c.id} AND
-          (deposit_paid_at IS NOT NULL OR invoice_paid_at IS NOT NULL OR status IN ('paid','in_production','shipped')))`;
+    : sql`SELECT id FROM design_requests WHERE ${await automaticProofGuard(c)}`;
   const identity="stage" in c?c.stage+c.payUrl:c.proofSentAt.toISOString();
   const key=sql`${c.id+"-"+round+"-"} || hashtextextended(${identity},0)::text`;
-  const guard=sql`SELECT ${key} AS key WHERE NOT ${paused(email)} AND EXISTS (${pending})`;
+  const guard=sql`SELECT ${key} AS key WHERE EXISTS (${pending})`;
   const result=await getDb().execute<{key:string}>(dry
     ?sql`SELECT * FROM (${guard}) probe WHERE NOT EXISTS(SELECT 1 FROM crm_reminder_claims WHERE key=probe.key)`
     :sql`INSERT INTO crm_reminder_claims(key) ${guard} ON CONFLICT DO NOTHING RETURNING key`);
@@ -77,7 +70,7 @@ async function finished(c:InvoiceReminderCandidate|FollowUpCandidate,round:numbe
 export const dynamic = "force-dynamic";
 
 // Daily Vercel Cron (see vercel.json). Sends proof reminders on days 2, 5,
-// and 10; day 14 moves still-quiet requests to Unresponsive. ?dryRun=1 lists
+// and 10. Day 14 flags the request for an inbox check. ?dryRun=1 lists
 // what would happen without sending or archiving anything.
 export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
@@ -114,27 +107,11 @@ export async function GET(req: Request) {
     }
   }
 
-  const closeoutCandidates = await findProofCloseoutCandidates();
-  const closeoutResults: { reference: string; team: string; archived?: boolean; reason?: string }[] = [];
-  for (const candidate of closeoutCandidates) {
-    if ((await getDb().execute(sql`SELECT 1 WHERE ${paused(candidate.contactEmail.trim().toLowerCase())}`)).rows.length) continue;
-    if (dryRun) {
-      closeoutResults.push({ reference: candidate.reference, team: candidate.teamName });
-      continue;
-    }
-    try {
-      const closed = await markDesignUnresponsive(candidate.id);
-      closeoutResults.push({
-        reference: candidate.reference,
-        team: candidate.teamName,
-        archived: closed.ok,
-        reason: closed.reason,
-      });
-    } catch (error) {
-      console.error(`Unresponsive closeout failed for ${candidate.reference}:`, error);
-      closeoutResults.push({ reference: candidate.reference, team: candidate.teamName, archived: false, reason: "error" });
-    }
-  }
+  // The worker cannot observe email in an owner's separate Gmail session.
+  // Keep the lead active and let staff check that inbox before closing it.
+  const closeoutResults = (await findProofCloseoutCandidates()).map(c => ({
+    reference: c.reference, team: c.teamName, archived: false, reason: "needs_inbox_review",
+  }));
 
   // Unpaid invoice reminders (deposit or balance on team orders).
   const invoiceCandidates = await findInvoiceReminderCandidates();

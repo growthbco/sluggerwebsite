@@ -214,7 +214,19 @@ async function api<T>(access: string, path: string, body?: object) {
     );
   return (await response.json()) as T;
 }
-export async function inbox(access: string, query: string, page?: string) {
+// Look through the thread, including replies that predate our latest outbound
+// message. Only the From address can match a lead, never an arbitrary Reply-To.
+export function proofReplies(thread: GmailThread) {
+  return visible(thread).flatMap(message => {
+    const entry = summary({ id: thread.id, messages: [message] });
+    const email = singleAddress(header(message, "from"));
+    if (!entry?.needsReply || !email || !Number.isFinite(entry.at)) return [];
+    const reference = entry.subject.match(/\bDR-[A-Z0-9]{5,12}\b/i)?.[0].toUpperCase();
+    return [{ email, at: entry.at, reference }];
+  });
+}
+
+export async function inbox(access: string, query: string, page?: string, observe?: (thread: GmailThread) => void) {
   const params = new URLSearchParams({
     maxResults: "15",
     ...(query ? { q: query } : { labelIds: "INBOX" }),
@@ -236,9 +248,9 @@ export async function inbox(access: string, query: string, page?: string) {
     const group = await Promise.all(
       refs.slice(i, i + 5).map(async (ref) => {
         try {
-          const row = summary(
-            await api<GmailThread>(access, "threads/" + encodeURIComponent(ref.id) + "?" + metadata),
-          );
+          const thread = await api<GmailThread>(access, "threads/" + encodeURIComponent(ref.id) + "?" + metadata);
+          observe?.(thread);
+          const row = summary(thread);
           if (row && !row.preview && ref.snippet) row.preview = entities(ref.snippet);
           return row;
         } catch (error) {

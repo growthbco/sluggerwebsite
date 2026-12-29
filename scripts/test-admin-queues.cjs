@@ -59,7 +59,8 @@ async function fixtures(pg) {
   const designs = await db.insert(schema.designRequests).values(examples.map((item, i) => ({
     ...item, reference: "DR-" + (1000 + i),
     discordThreadId: i === 0 ? "111111111111111111" : null, rush: i === 0,
-    status: ["changes_requested", "proof_sent", "approved", "in_design", "ordered"][i] ?? "submitted",
+    status: ["changes_requested", "proof_sent", "approved", "in_design", "ordered", "submitted", "ordered"][i]
+      ?? (i <= 10 ? "proof_sent" : "submitted"),
     estimatedPieces: "18", statusToken: "test-" + i, vision: "Gold and navy with silver trim.",
     proofLabels: { [origin + "/proof.png"]: "Navy and gold", [origin + "/previous.png"]: "Old artwork" },
     supersededProofUrls: i === 0 ? [origin + "/previous.png"] : [],
@@ -67,16 +68,20 @@ async function fixtures(pg) {
     messages: i === 0 ? [{ at: day(-1).toISOString(), from: "client", name: item.contactName, text: "Please change the trim to gold." }] : [],
     proofImages: i < 3 ? [origin + "/proof.png"] : [],
     proofReviewUrls: i < 3 ? [origin + "/proof.png"] : [],
-    proofSentAt: i < 3 ? day(-2) : null,
+    proofSentAt: i >= 7 && i <= 10 ? day(-16) : i < 3 ? day(-2) : null,
+    followUpsSent: i >= 7 && i <= 10 ? 3 : 0,
+    lastFollowUpAt: i >= 7 && i <= 10 ? day(-5) : null,
+    followUpSnoozedUntil: i === 10 ? day(1) : null,
+    followedUpAt: i === 7 || i === 8 ? day(-1) : null,
     approvedDesignUrl: i === 2 ? origin + "/proof.png" : null,
   }))).returning();
   const orders = await db.insert(schema.teamOrders).values(examples.map((item, i) => ({
     ...item, reference: "TO-" + (2000 + i), manageToken: "test-order-" + i,
     discordThreadId: i === 0 ? "222222222222222222" : null,
-    status: ["in_production", "paid", "shipped", "paid", "collecting", "quoted"][i] ?? "submitted",
+    status: ["in_production", "paid", "shipped", "paid", "collecting", "quoted", "draft"][i] ?? "submitted",
     items: ["jersey"], jerseyStyle: "Standard Crew Neck", jerseyMaterial: "mesh",
-    designRequestId: i === 4 ? designs[4].id : null, requestedInHandAt: day(14 + i),
-    submittedAt: i !== 4 ? day(-5) : null, localPickup: i === 3,
+    designRequestId: i === 4 || i === 6 ? designs[i].id : null, requestedInHandAt: day(14 + i),
+    submittedAt: i !== 4 && i !== 6 ? day(-5) : null, localPickup: i === 3,
     shippingAddress: i === 3 ? null : {
       name: to.name, line1: to.street1, city: to.city, state: to.state, postalCode: to.zip, country: "US",
       confirmationSource: "stripe_checkout_shipping", checkoutSessionId: "cs_test_123",
@@ -93,10 +98,15 @@ async function fixtures(pg) {
     projectKey: "design:" + designs[4].id, priority: "rush", updatedBy: "Test User",
     mockupDue: "2027-02-05", printFilesDue: "2027-02-08",
   });
-  await db.insert(schema.teamOrderRoster).values(orders.map(o => ({
+  await db.insert(schema.teamOrderRoster).values(orders.filter((_, i) => i !== 6).map(o => ({
     teamOrderId: o.id, sizes: {jersey: "M"}, size: "M", quantity: 18,
   })));
   await db.insert(schema.smsMessages).values({ phone: examples[0].contactPhone, direction: "in", body: "Is my order ready?" });
+  await db.insert(schema.smsMessages).values({ phone: examples[7].contactPhone, direction: "in", body: "I have feedback." });
+  await db.insert(schema.crmActivity).values({
+    email: examples[8].contactEmail, actor: "Gmail", action: "Outside proof reply",
+    detail: { designRequestId: designs[8].id }, createdAt: day(-1.5),
+  });
   await db.insert(schema.crmActivity).values({
     email: orders[0].contactEmail, actor: "Test User", action: "Invoice email accepted",
     detail: { teamOrderId: orders[0].id, stage: "balance" },
@@ -514,7 +524,7 @@ async function checkSingleMatch(page, kind) {
   await button(page, "Next page").waitFor();
 }
 
-async function checkDesigns(page) {
+async function checkDesigns(page, rosterOrderId) {
   await selectDesign(page, names[0]);
   await button(page, "Navy and gold").waitFor();
   await layout(page, "design-requests");
@@ -537,8 +547,31 @@ async function checkDesigns(page) {
   await click(page, "Archive");
   await click(page, "Cancel");
   await page.locator('a[href="/design/status/test-0#design"]').waitFor();
+  await click(page, /^Needs action/);
+  await selectDesign(page, "Riverside 6");
+  assert.equal(await page.getByRole("link", {name: "Open order & roster"}).getAttribute("href"), "/admin/team-order/" + rosterOrderId);
+  await selectDesign(page, "Riverside 7");
+  await page.getByText(/Automatic proof reminders are on hold/).waitFor();
+  assert.equal(await page.getByRole("link", {name:"Follow up", exact:true}).count(), 0);
+  await selectDesign(page, names[2]);
+  await page.getByRole("link", {name:"Follow up on roster"}).waitFor();
+  const quiet = designRow(page, "Riverside 9");
+  assert.match(await quiet.innerText(), /Check email before archiving/);
+  const quietId = await quiet.getAttribute("data-request");
+  await click(page, /^Email review/);
+  assert.equal(await page.locator("button[data-request]").count(), 1);
+  assert.equal(await page.getByRole("link", {name:"Review before archiving"}).getAttribute("href"), "/admin/design-requests/" + quietId);
+  await click(page, /^Approved/);
+  assert.equal(await designRow(page, "Riverside 6").count(), 1);
+  assert.equal(await designRow(page, names[2]).count(), 1);
+  await click(page, /^Closed/);
+  assert.equal(await designRow(page, "Riverside 6").count(), 0);
+  assert.equal(await designRow(page, names[4]).count(), 1);
   await click(page, /^Waiting/);
   await page.getByRole("heading", {name:names[1]}).waitFor();
+  assert.equal(await designRow(page, "Riverside 7").count(), 0);
+  assert.match(await designRow(page, "Riverside 8").innerText(), /Reminders on hold/);
+  assert.equal(await designRow(page, "Riverside 10").count(), 1);
   await click(page, /^All/);
   await click(page, "Next page");
   assert.equal(await designRow(page, names[0]).count(), 0);
@@ -558,6 +591,16 @@ async function checkDesigns(page) {
   await click(page, /^All/);
   await page.setViewportSize({width: 390, height: 844});
   await layout(page, "design-mobile");
+  await search.fill("DR-1009");
+  await selectDesign(page, "Riverside 9");
+  await page.getByRole("link", {name:"Review before archiving"}).waitFor();
+  await layout(page, "design-mobile-email");
+  await click(page, /Back to requests/);
+  await search.fill("DR-1006");
+  await selectDesign(page, "Riverside 6");
+  await page.getByRole("link", {name:"Open order & roster"}).waitFor();
+  await layout(page, "design-mobile-roster");
+  await click(page, /Back to requests/);
   await search.fill("DR-1000");
   assert.equal(await page.locator("button[data-request]").count(), 1);
   await selectDesign(page, names[0]);
@@ -676,7 +719,7 @@ async function run(pg) {
   console.log("Verified synthetic invoice, roster, address, reply and proof data.");
   const browser = await (useWebKit ? webkit : chromium).launch();
   try {
-    await preview(browser, css, "design-requests", details, checkDesigns);
+    await preview(browser, css, "design-requests", details, page => checkDesigns(page, orders[6].id));
     await preview(browser, css, "team-orders", {}, checkOrders);
     await preview(browser, css, "design-requests", details, page => checkDuo(page, "design"), true);
     await preview(browser, css, "team-orders", {}, page => checkDuo(page, "orders"), true);

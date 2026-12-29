@@ -28,7 +28,7 @@ export default function GmailPrivacyPage() {
         <h2 className="display text-xl text-foreground">Processing and storage</h2>
         <p>
           Our website host, Vercel, processes requests for the dashboard. The inbox does not store a
-          copy of the mailbox in the order database. Unsent drafts stay in the open page until sent,
+          copy of the mailbox in the order database. When the owner loads messages, we may record the date of a matching customer reply on an active design request so staff can pause reminders. This record contains no email content or attachments. Unsent drafts stay in the open page until sent,
           disconnected or reloaded. Sent messages remain in Gmail and downloaded files remain on the
           device until removed. The connection uses an encrypted browser cookie tied to the owner’s
           login for up to 30 days.

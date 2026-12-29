@@ -1,17 +1,19 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { and, desc, isNotNull, isNull, sql } from "drizzle-orm";
+import { desc, eq, exists, isNotNull, sql } from "drizzle-orm";
 import { QueueShell } from "@/components/queue-shell";
 import {
   AdminDesignRequestWorkspace,
   type AdminDesignRequestListItem,
 } from "@/components/design-queue";
 import { dbEnabled, getDb } from "@/db";
-import { designRequests, teamOrders } from "@/db/schema";
+import { designRequests, teamOrderRoster, teamOrders } from "@/db/schema";
 import { adminEnabled, canAccess, getAdminSession } from "@/lib/admin-auth";
 import { loadDesignerSchedules } from "@/lib/designer-schedule-store";
 import { profileSubmissions, PROFILE_CAMPAIGN } from "@/lib/business-profile";
 import { designNeedsAction } from "@/lib/design-requests";
+import { queueOrders, queueReview, reviewPending } from "@/lib/design-queue-state";
+import { protectedProofIds } from "@/lib/proof-contact";
 import { getDesignRevisionLimit } from "@/lib/design-revision-limits";
 import { forThreads, loadAssignments } from "@/lib/inbox-assignments";
 
@@ -43,6 +45,12 @@ export default async function AdminDesignRequestsPage({ searchParams }: {
         status: designRequests.status,
         contactName: designRequests.contactName,
         contactEmail: designRequests.contactEmail,
+        contactPhone: designRequests.contactPhone,
+        approvedAt: designRequests.approvedAt,
+        proofSentAt: designRequests.proofSentAt,
+        followUpsSent: designRequests.followUpsSent,
+        lastFollowUpAt: designRequests.lastFollowUpAt,
+        followUpSnoozedUntil: designRequests.followUpSnoozedUntil,
         revisionsUsed: designRequests.revisionsUsed,
         maxRevisions: designRequests.maxRevisions,
         neededBy: designRequests.neededBy,
@@ -73,9 +81,13 @@ export default async function AdminDesignRequestsPage({ searchParams }: {
         reference: teamOrders.reference,
         status: teamOrders.status,
         designRequestId: teamOrders.designRequestId,
+        archivedAt: teamOrders.archivedAt,
+        funded: sql<boolean>`${teamOrders.depositPaidAt} is not null or ${teamOrders.invoicePaidAt} is not null`,
+        hasRoster: sql<boolean>`${exists(db.select({ id: teamOrderRoster.id }).from(teamOrderRoster)
+          .where(eq(teamOrderRoster.teamOrderId, teamOrders.id)))}`,
       })
       .from(teamOrders)
-      .where(and(isNotNull(teamOrders.designRequestId), isNull(teamOrders.archivedAt)))
+      .where(isNotNull(teamOrders.designRequestId))
       .orderBy(desc(teamOrders.updatedAt)),
     loadAssignments("email", session),
   ]);
@@ -85,16 +97,21 @@ export default async function AdminDesignRequestsPage({ searchParams }: {
   const profileOnly = !restricted && (await searchParams)?.source === PROFILE_CAMPAIGN;
   const report = profileOnly ? profileSubmissions(designs, now) : null;
   const visibleDesigns = report?.matches ?? designs;
-  const schedules = await loadDesignerSchedules({ designRequestIds: visibleDesigns.map(design => design.id) }).catch(() => null);
-  const orderByDesign = new Map<string, (typeof linkedOrders)[number]>();
-  for (const order of linkedOrders) {
-    if (order.designRequestId && !orderByDesign.has(order.designRequestId)) {
-      orderByDesign.set(order.designRequestId, order);
-    }
-  }
+  const proofs = restricted ? [] : visibleDesigns.filter(design => !design.archivedAt && design.status === "proof_sent");
+  // A staff mark clears the task, not the hold. Check only marked proofs for
+  // a newer reply so the next inbound text or email reopens the task.
+  const marked = proofs.flatMap(row => row.followedUpAt && row.proofSentAt && row.followedUpAt >= row.proofSentAt
+    ? [{ ...row, proofSentAt: row.followedUpAt }] : []);
+  const [schedules, protectedIds, newReplies] = await Promise.all([
+    loadDesignerSchedules({ designRequestIds: visibleDesigns.map(design => design.id) }).catch(() => null),
+    protectedProofIds(proofs).catch(() => null),
+    protectedProofIds(marked).catch(() => null),
+  ]);
+  const orderByDesign = queueOrders(linkedOrders);
 
   const items: AdminDesignRequestListItem[] = visibleDesigns.map((design) => {
     const linkedOrder = orderByDesign.get(design.id);
+    const review = restricted ? null : queueReview(design, linkedOrder, protectedIds, now);
     const message = design.lastMessage;
     const change = design.lastChange;
     const changeNote = change?.generalNote?.trim() || change?.annotations?.[0]?.note;
@@ -124,8 +141,9 @@ export default async function AdminDesignRequestsPage({ searchParams }: {
       galleryHidden: design.galleryHidden,
       followedUpAt: design.followedUpAt?.toISOString() ?? null,
       updatedAt: design.updatedAt.toISOString(),
-      needsAction: designNeedsAction(design),
-      linkedOrder: linkedOrder
+      review,
+      needsAction: designNeedsAction(design) || reviewPending(design, review) || (review === "reply_hold" && !!newReplies?.has(design.id)),
+      linkedOrder: linkedOrder && !linkedOrder.archivedAt
         ? { id: linkedOrder.id, reference: linkedOrder.reference, status: linkedOrder.status }
         : null,
     };

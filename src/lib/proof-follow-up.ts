@@ -8,7 +8,7 @@ function proofText(first: string, team: string, url: string, round: number): str
   const messages = [
     `Hi ${first}, this is Slugger Athletics. Your ${team} design proof is ready to review. Approve it or request changes here: ${url}. Happy to answer questions.`,
     `Hi ${first}, just checking in on your ${team} proof. When you have a minute, please approve it or tell us what to adjust: ${url}`,
-    `Hi ${first}, this is our final reminder about the ${team} proof. We will move the request out of our active queue in four days if we do not hear back, but your design will stay saved: ${url}`,
+    `Hi ${first}, this is our final reminder about the ${team} proof. Your design stays saved. Select all the options you want or request changes here: ${url}`,
   ];
   return `${messages[Math.min(MAX_FOLLOW_UPS, Math.max(1, round)) - 1]}\nReply STOP to opt out.`;
 }

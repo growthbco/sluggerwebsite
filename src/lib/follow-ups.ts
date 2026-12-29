@@ -2,18 +2,20 @@
 // client has gone quiet (no approval, no change request, no message since the
 // proof), and we haven't exhausted the reminder cap.
 
-import { eq, ne, and, isNull, isNotNull, lt, gt, notInArray } from "drizzle-orm";
+import { eq, ne, and, isNull, isNotNull, lt, gt, notInArray, sql } from "drizzle-orm";
 import { teamInvoiceDestination } from "@/lib/team-invoice-destination";
 import { getDb } from "@/db";
 import { designRequests, teamOrders, designLabVisitors, smsMessages, orders } from "@/db/schema";
 import { toE164 } from "@/lib/sms";
+import { protectedProofIds } from "@/lib/proof-contact";
+import { paused } from "@/lib/customer-crm";
 import {
   MAX_PROOF_FOLLOW_UPS,
   proofFollowUpState,
 } from "@/lib/proof-follow-up-policy";
 
 // Three deliberate proof follow-ups: day 2, day 5, and day 10. Four quiet days
-// after the final nudge, the request moves to Unresponsive (day 14 overall).
+// after the final nudge, the request needs an inbox check (day 14 overall).
 export const MAX_FOLLOW_UPS = MAX_PROOF_FOLLOW_UPS;
 const STALE_AFTER_DAYS = 60; // too old to auto-nudge; needs a human
 
@@ -53,77 +55,39 @@ async function fundedDesignRequestIds(): Promise<Set<string>> {
   );
 }
 
-export async function findProofFollowUpCandidates(now = new Date()): Promise<FollowUpCandidate[]> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(designRequests)
-    .where(eq(designRequests.status, "proof_sent"));
-  const funded = await fundedDesignRequestIds();
+// Keep the exact proof and conversation that passed policy. A newer staff
+// message also restarts the quiet period, even if the round hasn't changed.
+export type AutomatedProofCandidate = FollowUpCandidate & {
+  lastMessage: NonNullable<typeof designRequests.$inferSelect.messages>[number] | null;
+  lastFollowUpAt: Date | null;
+};
 
-  const due: FollowUpCandidate[] = [];
-  for (const r of rows) {
-    if (r.archivedAt) continue; // archived = deliberately parked, no robots
-    if (funded.has(r.id)) continue; // paid/production work never gets auto-parked
-    if (!r.proofSentAt || !r.contactEmail || !r.statusToken) continue;
-    const sent = r.followUpsSent ?? 0;
-
-    const ageDays = (now.getTime() - r.proofSentAt.getTime()) / DAY_MS;
-    if (ageDays > STALE_AFTER_DAYS) continue;
-
-    const msgs = r.messages ?? [];
-    const lastMsg = msgs[msgs.length - 1];
-    const state = proofFollowUpState({
-      status: r.status,
-      archivedAt: r.archivedAt,
-      archivedNote: r.archivedNote,
-      proofSentAt: r.proofSentAt,
-      followUpsSent: sent,
-      lastFollowUpAt: r.lastFollowUpAt,
-      followUpSnoozedUntil: r.followUpSnoozedUntil,
-      lastMessageAt: lastMsg?.at,
-      lastMessageFrom: lastMsg?.from,
-    }, now);
-    if (state !== "due" && state !== "final_due") continue;
-
-    due.push({
-      id: r.id,
-      reference: r.reference,
-      teamName: r.teamName,
-      contactName: r.contactName,
-      contactEmail: r.contactEmail,
-      contactPhone: r.contactPhone,
-      smsOptInAt: r.smsOptInAt,
-      statusToken: r.statusToken,
-      discordThreadId: r.discordThreadId,
-      followUpsSent: sent,
-      proofSentAt: r.proofSentAt,
-      neededBy: r.neededBy,
-    });
+async function withoutOutsideReplies(rows: AutomatedProofCandidate[]) {
+  if (!rows.length) return [];
+  try {
+    const protectedIds = await protectedProofIds(rows);
+    return rows.filter(row => !protectedIds.has(row.id));
+  } catch {
+    // Skip proof automation on uncertainty, without blocking the invoice job.
+    console.error("Proof contact lookup failed. Skipping automatic proof actions.");
+    return [];
   }
-  return due;
 }
 
-/** Proofs that received all three reminders and then stayed quiet for four
- *  more days. The cron archives these through markDesignUnresponsive. */
-export async function findProofCloseoutCandidates(now = new Date()): Promise<FollowUpCandidate[]> {
+async function findAutomaticProofCandidates(kind: "reminder" | "closeout", now: Date) {
   const rows = await getDb().select().from(designRequests).where(eq(designRequests.status, "proof_sent"));
   const funded = await fundedDesignRequestIds();
-  const due: FollowUpCandidate[] = [];
+  const due: AutomatedProofCandidate[] = [];
   for (const r of rows) {
-    if (funded.has(r.id) || !r.proofSentAt || !r.contactEmail || !r.statusToken) continue;
-    const lastMsg = (r.messages ?? []).at(-1);
-    if (proofFollowUpState({
-      status: r.status,
-      archivedAt: r.archivedAt,
-      archivedNote: r.archivedNote,
-      proofSentAt: r.proofSentAt,
-      followUpsSent: r.followUpsSent,
-      lastFollowUpAt: r.lastFollowUpAt,
-      followUpSnoozedUntil: r.followUpSnoozedUntil,
-      lastMessageAt: lastMsg?.at,
-      lastMessageFrom: lastMsg?.from,
-    }, now) !== "closeout_due") continue;
+    if (r.archivedAt || funded.has(r.id) || !r.proofSentAt || !r.contactEmail || !r.statusToken) continue;
+    if (kind === "reminder" && now.getTime() - r.proofSentAt.getTime() > STALE_AFTER_DAYS * DAY_MS) continue;
+    const lastMessage = r.messages?.at(-1) ?? null;
+    const state = proofFollowUpState({
+      ...r,
+      lastMessageAt: lastMessage?.at,
+      lastMessageFrom: lastMessage?.from,
+    }, now);
+    if (kind === "closeout" ? state !== "closeout_due" : state !== "due" && state !== "final_due") continue;
     due.push({
       id: r.id,
       reference: r.reference,
@@ -137,9 +101,37 @@ export async function findProofCloseoutCandidates(now = new Date()): Promise<Fol
       followUpsSent: r.followUpsSent ?? 0,
       proofSentAt: r.proofSentAt,
       neededBy: r.neededBy,
+      lastMessage,
+      lastFollowUpAt: r.lastFollowUpAt,
     });
   }
-  return due;
+  return withoutOutsideReplies(due);
+}
+
+export function findProofFollowUpCandidates(now = new Date()) {
+  return findAutomaticProofCandidates("reminder", now);
+}
+
+export function findProofCloseoutCandidates(now = new Date()) {
+  return findAutomaticProofCandidates("closeout", now);
+}
+
+// Other customers may have taken time to process. Re-read outside contacts
+// immediately before the claim or archive, and compare the proof snapshot
+// inside the actual write. A stale candidate cannot claim a round or close.
+export async function automaticProofGuard(c: AutomatedProofCandidate) {
+  if (!(await withoutOutsideReplies([c])).length) return sql`false`;
+  return sql`id=${c.id} AND status='proof_sent' AND archived_at IS NULL
+    AND follow_ups_sent=${c.followUpsSent} AND status_token=${c.statusToken}
+    AND contact_email=${c.contactEmail} AND contact_phone IS NOT DISTINCT FROM ${c.contactPhone}
+    AND date_trunc('milliseconds',sms_opt_in_at) IS NOT DISTINCT FROM ${c.smsOptInAt?.toISOString() ?? null}::timestamptz
+    AND date_trunc('milliseconds',proof_sent_at)=${c.proofSentAt.toISOString()}::timestamptz
+    AND date_trunc('milliseconds',last_follow_up_at) IS NOT DISTINCT FROM ${c.lastFollowUpAt?.toISOString() ?? null}::timestamptz
+    AND (messages -> -1) IS NOT DISTINCT FROM ${c.lastMessage ? JSON.stringify(c.lastMessage) : null}::jsonb
+    AND (follow_up_snoozed_until IS NULL OR follow_up_snoozed_until<=now())
+    AND NOT ${paused(c.contactEmail.trim().toLowerCase())}
+    AND NOT EXISTS(SELECT 1 FROM team_orders WHERE design_request_id=${c.id} AND
+      (deposit_paid_at IS NOT NULL OR invoice_paid_at IS NOT NULL OR status IN ('paid','in_production','shipped')))`;
 }
 
 /* ------------------------------------------------------------------ */

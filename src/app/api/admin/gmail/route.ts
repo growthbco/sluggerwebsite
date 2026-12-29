@@ -12,7 +12,8 @@ import {
   MAILBOX,
   start,
 } from "@/lib/gmail/session";
-import { detail, download, inbox, send, threadFor, type LinkMatch } from "@/lib/gmail/messages";
+import { recordGmailReplies, type ReplySignal } from "@/lib/proof-contact";
+import { detail, download, inbox, proofReplies, send, threadFor, type LinkMatch } from "@/lib/gmail/messages";
 import { polishText } from "@/lib/polish-text";
 import { DESIGN_REPLY_LIMIT } from "@/lib/customer-text-review";
 
@@ -125,10 +126,13 @@ export async function POST(req: NextRequest) {
     }
     const auth = await credentials(req, session);
     let res: NextResponse;
+    const replies: ReplySignal[] = [];
     if (input.action === "list") {
-      res = json(await inbox(auth.access, input.query, input.page));
+      res = json(await inbox(auth.access, input.query, input.page, thread => replies.push(...proofReplies(thread))));
     } else if (input.action === "open") {
-      const data = detail(await threadFor(auth.access, input.id));
+      const thread = await threadFor(auth.access, input.id);
+      const data = detail(thread);
+      replies.push(...proofReplies(thread));
       res = json({ ...data, matches: await matches(data.matchEmail).catch(() => null) });
     } else if (input.action === "download") {
       const file = await download(auth.access, input.id, input.path);
@@ -155,6 +159,9 @@ export async function POST(req: NextRequest) {
       res = suggestion
         ? json({ suggestion })
         : json({ error: "Couldn’t verify a rewrite. Your draft is unchanged." }, 503);
+    }
+    if (replies.length && dbEnabled()) {
+      await recordGmailReplies(replies).catch(() => console.error("Could not record proof reply dates."));
     }
     auth.update(res);
     return res;

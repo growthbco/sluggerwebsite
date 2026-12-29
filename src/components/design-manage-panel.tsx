@@ -103,6 +103,12 @@ export function DesignManagePanel({
   const [pending, setPending] = useState<string[]>([]);
   const [pendingLabels, setPendingLabels] = useState<string[]>([]);
   const [replaceCurrentReview, setReplaceCurrentReview] = useState(false);
+  const selectable = activeProofs.filter(url => !approved.includes(url));
+  const remaining = replaceCurrentReview ? [] : selectable;
+  const nextChoices = [
+    ...remaining.map((url, i) => labels[url]?.trim() || `Design ${i + 1}`),
+    ...pending.map((_, i) => pendingLabels[i]?.trim() || `Design ${remaining.length + i + 1}`),
+  ];
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState(false);
   const [rushOk, setRushOk] = useState<{ by: string } | null>(rushApprovedAt ? { by: rushApprovedBy ?? "staff" } : null);
@@ -201,6 +207,9 @@ export function DesignManagePanel({
 
   async function sendToClient() {
     if (pending.length === 0) return;
+    if (replaceCurrentReview && selectable.length && !window.confirm(
+      `Move the current proof set to history? Only the new uploads will be selectable.`
+    )) return;
     setPosting(true);
     setMessage("");
     try {
@@ -541,13 +550,16 @@ export function DesignManagePanel({
         <section>
           <h2 className="display text-xl text-foreground">Sent proofs</h2>
           <p className="text-sm text-muted mt-1">
-            Mark each final mockup the client approved - it moves up into the Approved designs
-            section and pings the Discord thread with that exact image.
+            {selectable.length} available for customer approval · {proofs.filter(u => !approved.includes(u) && !selectable.includes(u)).length} in history.
+            Restore any missing options before sharing the review link.
           </p>
           <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
             {proofs.filter((u) => !approved.includes(u)).map((u, i) => (
               <div key={u} className="border border-line">
                 <a href={u} target="_blank" rel="noopener noreferrer" className="relative aspect-square bg-white overflow-hidden block">
+                  <span className={`absolute left-1 top-1 z-10 rounded px-2 py-1 text-xs font-semibold ${activeProofs.includes(u) ? "bg-emerald-950 text-emerald-200" : "bg-zinc-800 text-zinc-200"}`}>
+                    {activeProofs.includes(u) ? "Selectable" : "History"}
+                  </span>
                   <Image src={u} alt={labels[u] || `Proof ${i + 1}`} fill sizes="25vw" className="object-contain p-1" unoptimized />
                 </a>
                 <input
@@ -628,6 +640,15 @@ export function DesignManagePanel({
                 </div>
               ))}
             </div>
+            {!finalOnly && (
+              <div className="mt-3 border border-line p-3 text-sm">
+                <strong>Customer can select {nextChoices.length} {nextChoices.length === 1 ? "option" : "options"} after sending</strong>
+                <p className="mt-1 break-words text-muted">{nextChoices.join(" · ")}</p>
+                {replaceCurrentReview && selectable.length > 0 && (
+                  <p className="mt-1 text-amber-300">Replacing this set moves all current choices into history.</p>
+                )}
+              </div>
+            )}
             {!finalOnly && proofs.length > 0 && (
               <fieldset className="mt-4 border border-line bg-foreground/[0.02] p-3">
                 <legend className="px-1 text-xs display text-foreground">Review behavior</legend>

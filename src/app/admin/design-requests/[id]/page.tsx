@@ -10,6 +10,9 @@ import { JERSEY_MATERIALS, itemLabel, notDesignerMade } from "@/lib/order-items"
 import { getStoreByDesignRequestId } from "@/lib/team-stores";
 import { adminEnabled, getAdminSession, canAccess, canAccessApi } from "@/lib/admin-auth";
 import { toE164 } from "@/lib/sms";
+import { protectedProofIds } from "@/lib/proof-contact";
+import { proofFollowUpState } from "@/lib/proof-follow-up-policy";
+import { ProofInboxReview } from "@/components/proof-inbox-review";
 import { AdminPageHeader } from "@/components/admin-page-header";
 import { ManageTabs, type ManageTab } from "@/components/manage-tabs";
 import { loadDesignerSchedules } from "@/lib/designer-schedule-store";
@@ -124,7 +127,14 @@ export default async function AdminDesignRequestPage({ params, searchParams }: {
   const store = !restricted && storeEligible ? await getStoreByDesignRequestId(request.id) : null;
   const statusUrl = restricted ? "" : `${SITE}/design/status/${request.statusToken}`;
   const lastMessage = request.messages?.[request.messages.length - 1] ?? null;
-  const needsAction = designNeedsAction(request);
+  const reviewAt = canAccessApi(session.role, "customer") && !request.archivedAt &&
+    request.status === "proof_sent" && (!linkedOrder || (!linkedOrder.depositPaidAt && !linkedOrder.invoicePaidAt &&
+      ["draft", "collecting"].includes(linkedOrder.status))) ? request.proofSentAt : null;
+  const held = reviewAt ? await protectedProofIds([request]).then(ids => ids.has(request.id)).catch(() => null) : false;
+  const due = !!reviewAt && proofFollowUpState({
+    ...request, lastMessageAt: lastMessage?.at, lastMessageFrom: lastMessage?.from,
+  }) === "closeout_due";
+  const needsAction = designNeedsAction(request) || !!held || due;
   const printFileVerified = Boolean(linkedOrder?.printFileVerifiedAt) || (Boolean(linkedOrder) && printRoster.length > 0 && !personalized);
   const canOpenLinkedOrder = Boolean(linkedOrder && canAccess(session.role, `/admin/team-order/${linkedOrder.id}`));
   const estimatedWhiteLabelPieces = /^\d+$/.test((request.estimatedPieces ?? "").trim())
@@ -154,6 +164,12 @@ export default async function AdminDesignRequestPage({ params, searchParams }: {
     nextTab = "messages";
   } else if (needsAction && request.status === "submitted") {
     nextAction = "Review the brief and begin the first design.";
+  } else if (held === true) {
+    nextAction = "A reply was recorded outside the proof page. Automatic reminders are on hold for this proof.";
+  } else if (held === null || due) {
+    nextAction = "Check email and texts before closing this request. Record any outside reply to stop reminders.";
+  } else if (reviewAt) {
+    nextAction = "Waiting for feedback. If the customer replies elsewhere, record it here to stop automatic reminders.";
   } else if (linkedOrder && printRoster.length > 0 && !printFileVerified) {
     nextAction = "Run print-file QA before production continues.";
     nextTab = "production";
@@ -480,6 +496,8 @@ export default async function AdminDesignRequestPage({ params, searchParams }: {
       <section className={`border p-4 ${needsAction ? "border-amber-500/40 bg-amber-500/10" : "border-line bg-steel/60"}`}>
         <p className="text-[10px] uppercase tracking-[0.16em] text-muted">Next action</p>
         <p className={`mt-1 text-base ${needsAction ? "font-medium text-amber-200" : "text-foreground"}`}>{nextAction}</p>
+        {reviewAt && <ProofInboxReview key={reviewAt.toISOString()+String(held)} id={request.id}
+          email={request.contactEmail} proofAt={reviewAt.toISOString()} held={held} due={due} />}
       </section>
 
       <div className="mt-4">

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AutomatedProofCandidate } from "@/lib/follow-ups";
 import { approvedDesignOptions } from "@/lib/approved-design-options";
 import { BRANDING_CONSENT_VERSION, brandingConsent } from "@/lib/branding-choice";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
@@ -360,7 +361,10 @@ export async function getById(id: string) {
  *  funded/production order is a hard stop: money on an order always keeps it
  *  visible for staff. Discord is tagged before it is archived because Discord
  *  rejects tag edits on already archived threads. */
-export async function markDesignUnresponsive(id: string): Promise<{ ok: boolean; reason?: "not_found" | "funded" }> {
+export async function markDesignUnresponsive(
+  id: string,
+  automatic?: AutomatedProofCandidate,
+): Promise<{ ok: boolean; reason?: "not_found" | "funded" | "no_longer_due" }> {
   const db = getDb();
   const [request] = await db.select().from(designRequests).where(eq(designRequests.id, id)).limit(1);
   if (!request) return { ok: false, reason: "not_found" };
@@ -374,11 +378,18 @@ export async function markDesignUnresponsive(id: string): Promise<{ ok: boolean;
   );
   if (funded) return { ok: false, reason: "funded" };
 
+  // Staff can still park a request explicitly. An inbox review must
+  // still match the proof and conversation shown in the review queue.
+  const guard = automatic
+    ? await (await import("@/lib/follow-ups")).automaticProofGuard(automatic)
+    : undefined;
   const now = new Date();
-  await db
+  const [closed] = await db
     .update(designRequests)
     .set({ archivedAt: now, archivedNote: UNRESPONSIVE_ARCHIVE_NOTE, followUpSnoozedUntil: null, updatedAt: now })
-    .where(eq(designRequests.id, id));
+    .where(and(eq(designRequests.id, id), guard))
+    .returning({ id: designRequests.id });
+  if (!closed) return { ok: false, reason: "no_longer_due" };
 
   const [{ postDesignThreadUpdate }, { setThreadStageTag, archiveDiscordThread }] = await Promise.all([
     import("@/lib/discord"),
