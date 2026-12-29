@@ -70,7 +70,7 @@ function SportDirectory() {
   return (
     <section id="sports" aria-labelledby="all-team-sports" className={css.paper}>
       <div className={css.inner}>
-        <h2 id="all-team-sports" className="display">Every Sport, One Shop</h2>
+        <h2 id="all-team-sports" className="display">Team Uniforms by Sport</h2>
         <p className="mt-3 max-w-2xl text-muted">One consistent ordering process, whether you need a single jersey style or a complete program across multiple teams.</p>
         <div className={css.directory}>
           {items.map(item => {
@@ -162,10 +162,31 @@ export default function TeamUniformsPage() {
           </>
         }
         faq={[
-          { q: "Can we order the same design in different team colors?", a: `Yes. Send a count for each version, including any separate coach shirts. We’ll confirm which pieces count toward each minimum. Custom jerseys start at ${minPiecesForItems(["jersey"])} pieces per design. Cheer uniforms require ${minPiecesForItems(["cheer_uniform"])} sets.` },
-          { q: "Will every jersey have the name and number in the mockup?", a: "The proof shows how names and numbers will look. The roster tells us what to print for each player. Enter each size, spelling and number, including instructions for blank backs and coaches, before you pay." },
-          { q: "Can I see a proof before paying the deposit?", a: "Yes. The design proof is free. Review it and confirm the shirt style, quantities and roster before paying. Standard team orders can start with a 50% deposit. Confirmed Rush orders require full payment." },
-          { q: "If the first game is in three weeks, will the uniforms arrive in time?", a: "Standard production takes about three weeks after final proof approval, roster submission and deposit. Shipping takes additional time. Send the in-hand date and destination before ordering so we can check Rush availability. Carrier delivery dates are estimates." },
+          {
+            q: "Can we order the same design in different team colors?",
+            a: `Yes. Send a count for each version, including any separate coach shirts. We’ll confirm which pieces count toward each minimum. Custom jerseys start at ${minPiecesForItems(["jersey"])} pieces per design. Cheer uniforms require ${minPiecesForItems(["cheer_uniform"])} sets.`,
+            links: { "Cheer uniforms": "/custom-cheer-uniforms" },
+          },
+          {
+            q: "Will every jersey have the name and number in the mockup?",
+            a: "The proof shows the lettering and placement. The roster on your approval page tells us what to print. Check each name, number and size before paying. If you need a change after submitting the roster, contact us right away.",
+            links: { "contact us": "/contact" },
+          },
+          {
+            q: "How do parents choose a size?",
+            a: "Lay a jersey that fits flat and compare its chest width and length with the size guide for your sport. You can share the roster link with parents so they can enter each player’s size.",
+            links: { "size guide": "/size-guide" },
+          },
+          {
+            q: "Can I see a proof before paying the deposit?",
+            a: "Yes. Request a free design proof and check the shirt style, quantities and roster before paying. Standard team orders can start with a 50% deposit. Confirmed Rush orders require full payment.",
+            links: { "free design proof": "/design" },
+          },
+          {
+            q: "If the first game is in three weeks, will the uniforms arrive in time?",
+            a: "Standard production takes about three weeks after final proof approval, roster submission and deposit. Allow extra time for shipping. Send your deadline and destination before ordering so we can check Rush availability. Carrier delivery dates are estimates.",
+            links: { shipping: "/shipping", "Send your deadline and destination": "/contact" },
+          },
         ]}
         exampleCategory="uniforms"
         exampleTitle="Recent Custom Uniforms"
@@ -181,10 +202,11 @@ export default function TeamUniformsPage() {
                 {i < SERVICE_AREAS.length - 1 ? ", " : ""}
               </span>
             ))}
-            . Searching for <strong className="text-foreground">custom team uniforms in Ocala</strong>? We make
-            full team ordering simple with player self-entry rosters. Top off the look with{" "}
-            <a href="/custom-hats" className="text-brand hover:underline">custom embroidered hats</a> -
-            hats starting at just 6 per design, with matching player numbers.
+            . For <strong className="text-foreground">custom team uniforms in Ocala</strong>, you can{" "}
+            <Link href="/contact" className="text-brand hover:underline">ask about local pickup</Link>.
+            If you want matching{" "}
+            <Link href="/custom-hats" className="text-brand hover:underline">embroidered hats</Link>,
+            send the logo and hat count with your jersey request so we can confirm the minimum and price.
           </>
         }
         jsonLd={{

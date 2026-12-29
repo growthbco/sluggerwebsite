@@ -29,10 +29,26 @@ export const BADMINTON_PAGE: SportPage = {
   ],
   localBody: "Slugger Athletics is based in Ocala, Florida. Badminton clubs and school teams can review designs online and have their jerseys shipped nationwide.",
   faqs: [
-    { q: "How much are custom badminton jerseys?", a: "Crew-neck jerseys are $28 each and V-necks are $30. Matching shorts are $25. Sublimated artwork, player names and sponsor logos are included. Tax and shipping are additional." },
-    { q: "Can doubles partners order two shirts?", a: "The minimum is six pieces per design. You can include teammates or coaches in the same design and use different names and sizes." },
-    { q: "Can we mix youth and adult sizes?", a: "Yes. Check the youth and adult jersey measurements separately and list each player’s size on the roster." },
-    { q: "When should we order for a tournament?", a: `${STANDARD_PRODUCTION_COPY} Allow additional time for shipping. Include your tournament date with your request so we can review the schedule.` },
+    {
+      q: "How much are custom badminton jerseys?",
+      a: "Crew-neck jerseys are $28 each and V-necks are $30. Add $25 for matching shorts. Sublimated artwork, player names and sponsor logos are included. Tax and shipping are additional.",
+      links: { "Crew-neck jerseys": "/pricing#jersey-styles" },
+    },
+    {
+      q: "Can doubles partners order two shirts?",
+      a: "The minimum is six shirts per design. You can include teammates or coaches in the same design with different names and sizes. Give us the count for each color when you request a free badminton mockup.",
+      links: { "request a free badminton mockup": "/design?sport=Badminton" },
+    },
+    {
+      q: "Can we mix youth and adult sizes?",
+      a: "Yes. Compare the youth and adult jersey measurements with a shirt that leaves enough room for an overhead swing. List the jersey and shorts sizes separately for each player.",
+      links: { "youth and adult jersey measurements": "/size-guide#jerseys" },
+    },
+    {
+      q: "When should we order for a tournament?",
+      a: `${STANDARD_PRODUCTION_COPY} Allow additional time for shipping. Include your tournament date with your request so we can review the schedule.`,
+      links: { "shipping": "/shipping" },
+    },
   ],
   pricing: [
     { label: "Crew-neck jersey", cents: 2800 },

@@ -66,7 +66,10 @@ export default async function TeamJersey({ params }: Props) {
           <h1 className={css.title}>{item.name.slice(0, item.name.lastIndexOf(" "))}<span>{item.name.slice(item.name.lastIndexOf(" "))}</span></h1>
           <p className="mt-5 text-lg"><strong>{formatDollars(item.unitCents)} per shirt</strong> · {item.minimum} minimum per design</p>
           <p className="mt-3 leading-relaxed text-muted">{item.detail}</p>
-          <p className="mt-3 leading-relaxed">Mix sizes on one roster. Sublimated artwork, player names and numbers are included.</p>
+          <p className="mt-3 leading-relaxed">
+            Mix sizes on one roster. Sublimated artwork, player names and numbers are included. See our{" "}
+            <Link href={item.sportPath + "#sport-faq"} className="text-brand hover:underline">{item.sport.toLowerCase()} ordering FAQs</Link>.
+          </p>
           {item.sport === "Baseball" || item.sport === "Flag Football" ? (
             <TeamEstimate sport={item.sport} cuts={[{ slug: item.slug, style: item.style, unitCents: item.unitCents, minimum: item.minimum }]}
               defaultSlug={item.slug} defaultCount={item.minimum} />
@@ -75,7 +78,8 @@ export default async function TeamJersey({ params }: Props) {
           )}
           <h2 className="display mt-6 text-xl">After you approve the design</h2>
           <p className="mt-2 text-sm leading-relaxed text-muted">
-            Submit the roster and pay by invoice. {STANDARD_PRODUCTION_COPY} Allow additional time for shipping.
+            Use your approval link to submit the roster. Find your invoice in the{" "}
+            <Link href="/portal" className="text-brand hover:underline">order portal</Link>. {STANDARD_PRODUCTION_COPY} Allow additional time for shipping.
           </p>
           <div className={css.more}>
             <Link href="/size-guide" className="hover:underline">Size guide</Link>

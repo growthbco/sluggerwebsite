@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { LinkedAnswer } from "@/components/linked-answer";
 import { InfoPage } from "@/components/info-page";
 import { SERVICE_AREAS, getServiceArea } from "@/lib/service-areas";
 import { SPORT_PAGES } from "@/lib/sport-pages";
@@ -16,10 +17,8 @@ export async function generateMetadata({ params }: { params: Promise<{ city: str
   const { city } = await params;
   const area = getServiceArea(city);
   if (!area) return {};
-  const title = area.metaTitle ?? `Custom Team Uniforms for ${area.city}, FL - Jerseys, Hats & More | Slugger Athletics`;
-  const description =
-    area.metaDescription ??
-    `Custom team uniforms, jerseys, and embroidered hats for ${area.city} teams - free design, transparent 2026 pricing, made ${area.proximity}. Travel ball, league, school, and business orders welcome.`;
+  const title = area.metaTitle ?? `Custom Team Uniforms for ${area.city}, FL | Slugger Athletics`;
+  const description = area.metaDescription;
   const url = `/custom-uniforms/${area.slug}`;
   const photo = area.realPhotos?.[0];
   const images = [{ url: photo?.src ?? "/slugger-logo.png", alt: photo?.alt ?? "Slugger Athletics - custom team uniforms" }];
@@ -76,24 +75,13 @@ export default async function ServiceAreaPage({ params }: { params: Promise<{ ci
     <InfoPage
       photo={area.heroPhoto}
       eyebrow={`Serving ${area.city}, Florida`}
-      h1={area.h1 ?? `Custom Team Uniforms for ${area.city}`}
-      intro={
-        area.intro ? (
-          <>{area.intro}</>
-        ) : (
-          <>
-            Slugger Athletics designs and produces{" "}
-            <strong className="text-foreground">custom team uniforms for {area.city}</strong> teams -
-            fully sublimated jerseys, in-house embroidered hats, and complete uniform sets, made{" "}
-            {area.proximity}. Free design mockups, per-player roster entry, and honest 2026 pricing.
-          </>
-        )
-      }
+      h1={area.h1 ?? `Custom Team Uniforms for ${area.city}, FL`}
+      intro={area.intro}
       offeringsTitle={`What ${area.city} Teams Order`}
       offeringsBlurb="Travel ball, rec leagues, schools, businesses - if it needs a uniform, we make it."
       offerings={[
         { t: "Custom Jerseys", d: "Fully sublimated crew, two-button, full-button, and quarter-zip styles from $28 - names, numbers, and unlimited colors included." },
-        { t: "Embroidered Hats", d: "Fitted and snapback caps embroidered in our Ocala shop - 6-hat minimum per design, often ready in days." },
+        { t: "Embroidered Hats", d: "Fitted and snapback caps embroidered in our Ocala shop. Order at least six hats per design." },
         { t: "Baseball Uniforms", d: "We price jerseys, pants and caps separately. Contact us with your player count and the pieces you need for a team quote." },
         { t: "Free Team Stores", d: "We set up a free online store for your team so every player and parent orders their own gear - no collecting money or sizes." },
       ]}
@@ -138,8 +126,7 @@ export default async function ServiceAreaPage({ params }: { params: Promise<{ ci
       ]}
     />
 
-    {/* Metro pages (Orlando etc.) get deep-dive copy, an ordering-process
-        block, a delivery note, and an FAQ. Nearby-town pages skip all of this. */}
+    {/* Metro areas include additional ordering and delivery details. */}
     {area.deepDive && area.deepDive.length > 0 && (
       <section className="mx-auto max-w-3xl px-4 sm:px-6 pb-12 space-y-5">
         {area.deepDive.map((p, i) => (
@@ -179,8 +166,9 @@ export default async function ServiceAreaPage({ params }: { params: Promise<{ ci
             {p.h1}
           </Link>
         ))}
+        <Link href="/custom-kickball-jerseys" className="text-brand hover:underline">Custom Kickball Jerseys</Link>
         <Link href="/custom-hats" className="text-brand hover:underline">Custom Embroidered Hats</Link>
-        <Link href="/pricing" className="text-brand hover:underline">2026 Team Pricing</Link>
+        <Link href="/pricing" className="text-brand hover:underline">Team Pricing</Link>
       </div>
     </section>
 
@@ -194,7 +182,7 @@ export default async function ServiceAreaPage({ params }: { params: Promise<{ ci
                 {f.q}
                 <span className="text-brand transition-transform group-open:rotate-45">+</span>
               </summary>
-              <p className="mt-3 text-muted leading-relaxed">{f.a}</p>
+              <p className="mt-3 text-muted leading-relaxed"><LinkedAnswer faq={f} /></p>
             </details>
           ))}
         </div>

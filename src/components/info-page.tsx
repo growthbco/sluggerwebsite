@@ -1,11 +1,12 @@
 import { ShopIntro, type TeamPhoto } from "@/components/shop-intro";
 import Link from "next/link";
+import { LinkedAnswer, type LinkedFaq } from "@/components/linked-answer";
 import Image from "next/image";
 import { byCategory, primaryImage, type Category } from "@/lib/catalog";
 
 export type Offering = { t: string; d: string };
 export type Step = { n: number; t: string; d: string };
-export type Faq = { q: string; a: string };
+export type Faq = LinkedFaq;
 
 export type InfoPageProps = {
   eyebrow: string;
@@ -183,7 +184,7 @@ export function InfoPage(props: InfoPageProps) {
               {props.faq.map((f) => (
                 <details key={f.q} className="shop-question">
                   <summary>{f.q}</summary>
-                  <p>{f.a}</p>
+                  <p><LinkedAnswer faq={f} /></p>
                 </details>
               ))}
             </div>

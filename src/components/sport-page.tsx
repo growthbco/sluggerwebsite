@@ -1,3 +1,4 @@
+import { LinkedAnswer } from "@/components/linked-answer";
 import { TeamEstimate } from "@/components/team-estimate";
 import { SportContact } from "@/components/sport-contact";
 import Link from "next/link";
@@ -392,12 +393,12 @@ export function SportPageTemplate({ page }: { page: SportPage }) {
 
         {/* FAQs */}
         <section id="sport-faq" className="mt-12 scroll-mt-28">
-          <h2 className="display text-3xl text-foreground">{page.sport} Uniform FAQs</h2>
+          <h2 className="display text-3xl text-foreground">{page.sport} Ordering FAQs</h2>
           <div className={css.questions}>
             {page.faqs.map((f) => (
               <details key={f.q}>
                 <summary>{f.q}</summary>
-                <p>{f.a}</p>
+                <p><LinkedAnswer faq={f} /></p>
               </details>
             ))}
           </div>
@@ -421,6 +422,7 @@ export function SportPageTemplate({ page }: { page: SportPage }) {
                 {p.h1}
               </Link>
             ))}
+            <Link href="/custom-kickball-jerseys" className="text-brand hover:underline">Custom Kickball Jerseys</Link>
             <Link href="/custom-sublimated-jerseys" className="text-brand hover:underline">Custom Sublimated Jerseys</Link>
             <Link href="/custom-practice-jerseys" className="text-brand hover:underline">Custom Practice Jerseys ({PRACTICE_JERSEY_PRICE})</Link>
             <Link href="/custom-hats" className="text-brand hover:underline">Custom Embroidered Hats</Link>
@@ -444,7 +446,7 @@ export function SportPageTemplate({ page }: { page: SportPage }) {
         <section className="mt-14 max-w-3xl">
           <h2 className="display text-3xl text-foreground">{page.sport} Teams, Local and Nationwide</h2>
           <p className="mt-3 text-muted">{page.localBody}</p>
-          <p className="mt-2 text-muted">Custom {page.sport} · Ocala, FL · Ships Nationwide</p>
+          <p className="mt-2 text-muted"><Link href="/team-uniforms" className="text-brand hover:underline">Team uniforms for all sports</Link> · Ocala, FL · Ships Nationwide</p>
           <div className={css.actions}>
             <Link href={designHref}>
               Get Your Free {page.sport} Design
