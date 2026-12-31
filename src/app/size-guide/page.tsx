@@ -15,7 +15,7 @@ import {
   VOLLEYBALL_GIRLS_YOUTH,
   CHEER_SET,
   CHEER_SET_HEADERS,
-  HOODIES,
+  HoodieCharts,
   PantsCharts,
   FLAG_FOOTBALL,
   FITTED_HATS,
@@ -140,9 +140,7 @@ export default function SizeGuidePage() {
 
             <section id="hoodies" className="scroll-mt-32">
               <h2 className="display text-2xl text-foreground">Hoodies</h2>
-              <div className="mt-4 max-w-md">
-                <ChartTable headers={["Size", "Width", "Length"]} rows={HOODIES} />
-              </div>
+              <HoodieCharts />
             </section>
 
             <section id="jackets" className="scroll-mt-32">

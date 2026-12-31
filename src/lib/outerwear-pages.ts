@@ -85,7 +85,7 @@ export const HOODIES_PAGE: OuterwearPage = {
     { src: "/outerwear/elite-green-hoodies.png", alt: "Two green Elite team hoodies with black hoods and cuffs" },
   ],
   recommendation: "Check where the hood falls on the back of the garment. If players want a name visible when the hood is down, tell us before the first proof so the designer can leave enough room.",
-  fit: { text: "Compare the width and length with a hoodie that already fits over your team shirt. Ask us to confirm the measurements for your chosen weight and youth sizes before finalizing the roster.", href: "/size-guide#hoodies", label: "View the hoodie size guide" },
+  fit: { text: "Compare the adult and youth size charts with a hoodie that fits over your team shirt. For youth sizes, ask us to confirm the fit for your chosen weight before finalizing the roster.", href: "/size-guide#hoodies", label: "View the hoodie size guide" },
   faqs: [
     { question: "How much are custom team hoodies?", answer: `Lightweight hoodies are ${outerwearPrice("lightweight_hoodie")} each. Heavyweight hoodies are ${outerwearPrice("hoodie")} each. Tax and shipping are additional.` },
     { question: "Can supporters use the same design as the players?", answer: "Yes. Include supporters in your quantity and tell us who needs a name or number and who wants the team artwork alone." },
