@@ -31,6 +31,10 @@ export const HOODIES = [
   ["S", "23", "29"], ["M", "24.5", "30"], ["L", "26", "32"], ["XL", "27.5", "33"],
   ["2XL", "29", "35"], ["3XL", "31.5", "36"], ["4XL", "33", "37"], ["5XL", "34", "38"],
 ];
+// Keep the interim youth hoodie guide independent of jersey sizing pending supplier confirmation.
+const HOODIES_YOUTH = [
+  ["YS", "18.5", "24"], ["YM", "19", "24.5"], ["YL", "19.5", "25"], ["YXL", "20", "25.5"],
+];
 // Slugger's published adult Zip-Up & Rain Jackets chart (November 2026).
 // The factory confirmed HOODIES for hoodies only. Do not present it as confirmed quarter-zip sizing.
 const FULL_ZIP_JACKETS = [
@@ -191,13 +195,33 @@ function VolleyballSection() {
     </section>
   );
 }
+export function HoodieCharts() {
+  return (
+    <>
+      <p className="mt-2 max-w-2xl text-sm text-muted">
+        Width and length are in inches. Use the youth measurements as a guide and{" "}
+        <a className="text-brand underline underline-offset-2" href="/contact">confirm the fit for your chosen hoodie weight</a>{" "}
+        before ordering.
+      </p>
+      <div className="mt-4 grid gap-6 md:grid-cols-2">
+        <div className="min-w-0">
+          <h3 className="display text-sm text-brand mb-2">Adult</h3>
+          <ChartTable headers={["Size", "Width", "Length"]} rows={HOODIES} />
+        </div>
+        <div className="min-w-0">
+          <h3 className="display text-sm text-brand mb-2">Youth</h3>
+          <ChartTable headers={["Size", "Width", "Length"]} rows={HOODIES_YOUTH} />
+        </div>
+      </div>
+    </>
+  );
+}
+
 function HoodieSection() {
   return (
     <section>
       <h3 className="display text-lg text-foreground">Hoodies & Pullovers</h3>
-      <div className="mt-3 max-w-md">
-        <ChartTable headers={["Size", "Width", "Length"]} rows={HOODIES} />
-      </div>
+      <HoodieCharts />
     </section>
   );
 }
