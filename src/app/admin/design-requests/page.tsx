@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { desc, eq, exists, isNotNull, sql } from "drizzle-orm";
+import { DesignCleanupStatus } from "@/components/design-cleanup-status";
 import { QueueShell } from "@/components/queue-shell";
 import {
   AdminDesignRequestWorkspace,
@@ -9,6 +10,7 @@ import {
 import { dbEnabled, getDb } from "@/db";
 import { designRequests, teamOrderRoster, teamOrders } from "@/db/schema";
 import { adminEnabled, canAccess, getAdminSession } from "@/lib/admin-auth";
+import { loadDesignGroups } from "@/lib/design-cleanup";
 import { loadDesignerSchedules } from "@/lib/designer-schedule-store";
 import { profileSubmissions, PROFILE_CAMPAIGN } from "@/lib/business-profile";
 import { designNeedsAction } from "@/lib/design-requests";
@@ -34,7 +36,7 @@ export default async function AdminDesignRequestsPage({ searchParams }: {
   }
 
   const db = getDb();
-  const [designs, linkedOrders, assignments] = await Promise.all([
+  const [designs, linkedOrders, assignments, groups] = await Promise.all([
     db
       .select({
         id: designRequests.id,
@@ -90,6 +92,10 @@ export default async function AdminDesignRequestsPage({ searchParams }: {
       .where(isNotNull(teamOrders.designRequestId))
       .orderBy(desc(teamOrders.updatedAt)),
     loadAssignments("email", session),
+    loadDesignGroups().catch(() => {
+      console.error("Design cleanup checks unavailable. Keeping all requests visible.");
+      return null;
+    }),
   ]);
 
   const restricted = session.role === "designer";
@@ -118,6 +124,7 @@ export default async function AdminDesignRequestsPage({ searchParams }: {
     return {
       id: design.id,
       reference: design.reference,
+      queueGroup: groups?.get(design.id)?.group ?? "active",
       teamName: design.teamName,
       sport: design.sport,
       estimatedPieces: design.estimatedPieces,
@@ -151,6 +158,9 @@ export default async function AdminDesignRequestsPage({ searchParams }: {
 
   return (
     <QueueShell page="designs">
+      {!groups && <p role="status" className="mb-3 text-sm text-muted">Activity checks are unavailable. All open requests are in Active.</p>}
+      {session.role === "owner" && !profileOnly && groups &&
+        [...groups.values()].some(entry => entry.ready) && <DesignCleanupStatus />}
       <AdminDesignRequestWorkspace
         items={items}
         key={profileOnly ? "google" : "all"}

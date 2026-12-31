@@ -10,8 +10,6 @@ import {
   findInvoiceReminderCandidates,
   recordInvoiceReminder,
   MAX_INVOICE_REMINDERS,
-  findStaleDesigns,
-  recordDesignerReminder,
   findAiLeadFollowUpCandidates,
   recordAiLeadFollowUp,
   findSeasonalReengagementCandidates,
@@ -242,36 +240,6 @@ export async function GET(req: Request) {
     }
   }
 
-  // Designer SLA: designs sitting >24h with no first proof sent get an @here
-  // ping in their Discord thread so the designer picks them up.
-  const stale = await findStaleDesigns();
-  const staleResults: { reference: string; team: string; hours: number; pinged?: boolean }[] = [];
-  for (const d of stale) {
-    if (dryRun) {
-      staleResults.push({ reference: d.reference, team: d.teamName, hours: d.waitingHours });
-      continue;
-    }
-    const deadline =
-      d.neededBy && !isNaN(d.neededBy.getTime())
-        ? d.neededBy.toLocaleDateString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" })
-        : null;
-    const pinged = await postDesignThreadUpdate({
-      threadId: d.discordThreadId ?? undefined,
-      title: `⏰ Needs a first proof - ${d.teamName} (${d.reference})`,
-      description: [
-        `This design has been waiting **${d.waitingHours}h** with no proof sent to the client yet.`,
-        deadline ? `Needed by **${deadline}**.` : "",
-        "Send a first draft, or reply here if it's blocked.",
-      ]
-        .filter(Boolean)
-        .join("\n"),
-      mention: true,
-      username: "Slugger Design SLA",
-    });
-    if (pinged) await recordDesignerReminder(d.id);
-    staleResults.push({ reference: d.reference, team: d.teamName, hours: d.waitingHours, pinged });
-  }
-
   // Stalled inbound shipments (factory -> shop): the designer created a
   // label that the carrier never received (48h+), or the package hasn't
   // scanned in 4+ days. Nudges the design thread, at most every 48h.
@@ -461,14 +429,14 @@ export async function GET(req: Request) {
 
   return NextResponse.json({
     dryRun,
-    count: results.length + closeoutResults.length + invoiceResults.length + addonResults.length + stuckInvoiceResults.length + staleResults.length + inboundResults.length + aiLeadResults.length + referralResults.length + reorderResults.length + reviewResults.length + healedSheets.length + deliveryResults.length,
+    count: results.length + closeoutResults.length + invoiceResults.length + addonResults.length + stuckInvoiceResults.length + inboundResults.length + aiLeadResults.length + referralResults.length + reorderResults.length + reviewResults.length + healedSheets.length + deliveryResults.length,
     deliveries: deliveryResults,
     results,
     unresponsiveCloseouts: closeoutResults,
     addonNudges: addonResults,
     stuckInvoices: stuckInvoiceResults,
     invoiceReminders: invoiceResults,
-    designerReminders: staleResults,
+    designerReminders: [], // Retired first-proof pings. Keep the response shape for existing clients.
     inboundStalls: inboundResults,
     aiLeadFollowUps: aiLeadResults,
     seasonalReengagement: seasonalResults,

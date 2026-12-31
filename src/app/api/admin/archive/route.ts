@@ -59,7 +59,10 @@ export async function POST(req: Request) {
 
   const values = body.archive
     ? { archivedAt: new Date(), archivedNote: note || null }
-    : { archivedAt: null, archivedNote: null };
+    : { archivedAt: null, archivedNote: null,
+        // A manual restore is fresh activity. Do not immediately file it again.
+        ...(body.kind === "design_request" ? { updatedAt: new Date() } : {}),
+      };
 
   const db = getDb();
   const table = body.kind === "team_order" ? teamOrders : body.kind === "order" ? orders : designRequests;

@@ -176,8 +176,8 @@ async function main() {
     assert.deepEqual(scheduled.events, ["refresh", "archive"]);
 
     const fulfillment = readFileSync(new URL("../src/lib/fulfillment.ts", import.meta.url), "utf8");
-    assert.equal((fulfillment.match(/scheduleCompletedTeamOrderDiscordArchive\(/g) ?? []).length, 2, "Shipment and pickup both use the guarded completion path");
-    assert.doesNotMatch(fulfillment, /archiveDiscordThread\(|ensureTeamOrderDiscordThread\(/);
+    assert.equal((fulfillment.match(/scheduleDiscordOrderSummaryRefresh\(/g) ?? []).length, 2, "Shipment and pickup refresh project summaries without closing the thread");
+    assert.doesNotMatch(fulfillment, /discord-project-archive|archiveDiscordThread\(|ensureTeamOrderDiscordThread\(/);
     assert.doesNotMatch(rawSource, /unarchiveDiscordThread|createDesignThread|ensureTeamOrderDiscordThread|manageToken|shippingAddress|contactEmail/);
     console.log("PASS: safe shared-project archive checks, fresh summaries before archive, active sibling/design protection, missing/changed links, refresh races/failures, and unchanged business data.");
   } finally {

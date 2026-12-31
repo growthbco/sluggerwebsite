@@ -10,7 +10,7 @@ import { getDb } from "@/db";
 import { teamOrders, orders } from "@/db/schema";
 import { emailOrderShipped, emailAdditionalShipment, emailOrderDelivered } from "@/lib/email";
 import { sendFollowUpSms, smsIfConsented } from "@/lib/sms";
-import { scheduleCompletedTeamOrderDiscordArchive } from "@/lib/discord-project-archive";
+import { scheduleDiscordOrderSummaryRefresh } from "@/lib/discord-project-summary";
 import { trackingUrlFor, inboundTrackingUrlFor, carrierFor } from "@/lib/tracking";
 import { registerTrackingWebhook } from "@/lib/shippo";
 import { claimDeadlineFromDelivery, formatCustomerDate } from "@/lib/customer-policy";
@@ -176,9 +176,8 @@ export async function markShipped(
       trackingUrl,
       directFromProduction: options?.directFromProduction,
     });
-    // Refresh the current project first; a completed order may still share
-    // its Discord home with active orders or unfinished design work.
-    scheduleCompletedTeamOrderDiscordArchive(row.id);
+    // Keep the thread open for delivery issues and any other work on the project.
+    scheduleDiscordOrderSummaryRefresh(row.id);
     return { reference: row.reference, emailed };
   }
 
@@ -258,6 +257,6 @@ export async function markCustomerPickedUp(id: string): Promise<{ ok: true; refe
   if (emailed || texted) {
     await db.update(teamOrders).set({ deliveryNoticeSentAt: new Date(), updatedAt: new Date() }).where(eq(teamOrders.id, id));
   }
-  scheduleCompletedTeamOrderDiscordArchive(order.id);
+  scheduleDiscordOrderSummaryRefresh(order.id);
   return { ok: true, reference: order.reference, notified: emailed || texted };
 }

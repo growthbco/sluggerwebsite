@@ -17,8 +17,10 @@ import css from "./design-queue.module.css";
 import { AdminArchiveButton } from "@/components/admin-archive-button";
 import { AdminGalleryToggle } from "@/components/admin-gallery-toggle";
 import { FollowedUpButton } from "@/components/admin-followed-up-button";
+import { QUEUES, queueFilters, queueFor, type DesignQueueGroup, type QueueKey } from "./design-queue-filters";
 
-type QueueKey = "archived" | "overdue" | "soon" | "action" | "design" | "waiting" | "ready" | "completed" | "all" | "email";
+const mainViews: QueueKey[] = ["active", "action", "review", "completed", "all"];
+const otherViews: QueueKey[] = ["design", "waiting", "ready", "ordered", "overdue", "soon"];
 
 export type AdminDesignRequestListItem = {
   id: string;
@@ -44,6 +46,7 @@ export type AdminDesignRequestListItem = {
   followedUpAt: string | null;
   updatedAt: string;
   needsAction: boolean;
+  queueGroup?: DesignQueueGroup;
   review: Review | null;
   linkedOrder: { id: string; reference: string; status: string } | null;
 };
@@ -53,12 +56,6 @@ type Detail = NonNullable<Awaited<ReturnType<typeof getDesignQueueDetails>>>;
 type Proof = Detail["current"][number];
 type Sort = "priority" | "designer" | "date" | "qty" | "name" | "updated";
 const PAGE_SIZE = 7;
-
-const QUEUES = {
-  all: "All", action: "Needs action", design: "In design", waiting: "Waiting",
-  ready: "Approved", completed: "Closed", archived: "Archived",
-  overdue: "Past in-hand date", soon: "Due within 7 days", email: "Email review",
-} satisfies Record<QueueKey, string>;
 
 const STATUS_LABEL: Record<string, string> = {
   pending_payment: "Pending",
@@ -87,17 +84,6 @@ const REVIEW_NOTE = {
   check_email: "Three reminders sent. Open the request and check the inbox for replies before deciding whether to archive.",
 } satisfies Record<Review, string>;
 
-function queueFor(item: Item): Exclude<QueueKey, "all" | "soon" | "overdue" | "email"> {
-  if (item.archivedAt) return "archived";
-  if (item.needsAction) return "action";
-  if (item.review) return "waiting";
-  if (item.status === "in_design") return "design";
-  if (item.status === "proof_sent") return "waiting";
-  if (item.status === "approved") return "ready";
-  if (item.status === "ordered" || item.status === "cancelled") return "completed";
-  return item.followedUpAt ? "waiting" : "action";
-}
-
 const zone = "America/New_York";
 const dateOnly = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: zone });
 // In-hand dates come from a calendar field, saved at UTC midnight.
@@ -116,7 +102,7 @@ function inHand(value?: string | null, short = false) {
 }
 
 function deadlineState(item: Item, today: number): "normal" | "overdue" | "soon" {
-  if (!item.neededBy || item.archivedAt || queueFor(item) === "completed") return "normal";
+  if (!item.neededBy || item.archivedAt || item.queueGroup === "completed" || queueFor(item) === "ordered") return "normal";
   const days = (Date.parse(item.neededBy.slice(0, 10)) - today) / 86_400_000;
   return days < 0 ? "overdue" : days <= 7 ? "soon" : "normal";
 }
@@ -134,7 +120,8 @@ function waitingOn(item: Item) {
 function Stage({ item }: { item: Item }) {
   return (
     <span className="sq-stage" data-action={queueFor(item) === "action"}>
-      {item.review ? REVIEW_LABEL[item.review] : STATUS_LABEL[item.status] ?? item.status.replace(/_/g, " ")}
+      {item.review ? REVIEW_LABEL[item.review] : item.queueGroup === "completed" ? "Completed" :
+        STATUS_LABEL[item.status] ?? item.status.replace(/_/g, " ")}
     </span>
   );
 }
@@ -304,6 +291,12 @@ function RequestDetail({ item, restricted, assignments }: Pick<WorkspaceProps, "
               {!restricted && item.archivedNote && <p>{item.archivedNote}</p>}
             </div>
           )}
+          {!restricted && !item.archivedAt && item.queueGroup === "review" && (
+            <p className={css.quote}>Inactive review · Check recent email and texts before following up or archiving.</p>
+          )}
+          {!restricted && !item.archivedAt && item.queueGroup === "completed" && (
+            <p className={css.quote}>Paid and delivered. Automatic archiving requires 60 quiet days, no reported issues, and clear email and Discord checks.</p>
+          )}
           {item.review && <p className={css.quote}>{REVIEW_NOTE[item.review]}</p>}
           {tab === "Proofs" && (
             <div className={css.summary}>
@@ -399,7 +392,7 @@ function RequestDetail({ item, restricted, assignments }: Pick<WorkspaceProps, "
 
 export function AdminDesignRequestWorkspace({ items, now, profileLast28, restricted = false, assignments }: WorkspaceProps) {
   const [gallery, setGallery] = useState(false);
-  const [queue, setQueue] = useState<QueueKey>("all");
+  const [queue, setQueue] = useState<QueueKey>("active");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>(restricted ? "designer" : "priority");
   const [page, setPage] = useState(0);
@@ -416,24 +409,17 @@ export function AdminDesignRequestWorkspace({ items, now, profileLast28, restric
       const terms = [item.teamName, item.reference, item.sport, item.linkedOrder?.reference, assignee,
         item.review && REVIEW_LABEL[item.review],
         ...(!restricted ? [item.contactName, item.contactEmail] : [])].join(" ").toLowerCase();
-      return { item, terms, assignee, deadline, rank, stage: queueFor(item), qty: parseInt(item.estimatedPieces ?? "", 10) || 0 };
+      return { item, terms, assignee, deadline, rank, filters: queueFilters(item, deadline), qty: parseInt(item.estimatedPieces ?? "", 10) || 0 };
     });
   }, [items, now, board, restricted]);
 
   const { filtered, counts } = useMemo(() => {
     const query = search.trim().toLowerCase();
-    const counts: Record<QueueKey, number> = { all: 0, action: 0, design: 0, waiting: 0, ready: 0, completed: 0, archived: 0, overdue: 0, soon: 0, email: 0 };
+    const counts = Object.fromEntries(Object.keys(QUEUES).map(key => [key, 0])) as Record<QueueKey, number>;
     const filtered = rows.filter(row => {
       if (query && !row.terms.includes(query)) return false;
-      counts[row.stage]++;
-      // Approval and outstanding roster work can overlap.
-      const approved = row.item.review === "empty_roster" || row.item.review === "missing_order";
-      if (approved) counts.ready++;
-      if (row.item.review === "check_email") counts.email++;
-      if (!row.item.archivedAt) counts.all++;
-      if (row.deadline !== "normal") counts[row.deadline]++;
-      if (queue === "email") return row.item.review === "check_email";
-      return queue === "all" ? !row.item.archivedAt : queue === row.stage || queue === row.deadline || (queue === "ready" && approved);
+      row.filters.forEach(key => counts[key]++);
+      return row.filters.has(queue);
     });
     filtered.sort((a, b) => {
       if (sort === "date") return (a.item.neededBy || "z").localeCompare(b.item.neededBy || "z");
@@ -461,7 +447,7 @@ export function AdminDesignRequestWorkspace({ items, now, profileLast28, restric
   }
   function filterButton(key: QueueKey) {
     return (
-      <button type="button" key={key} onClick={() => { setQueue(queue === key ? "all" : key); reset(); }} aria-pressed={queue === key}>
+      <button type="button" key={key} onClick={() => { setQueue(queue === key ? "active" : key); reset(); }} aria-pressed={queue === key}>
         {QUEUES[key]} <span>{counts[key]}</span>
       </button>
     );
@@ -505,10 +491,13 @@ export function AdminDesignRequestWorkspace({ items, now, profileLast28, restric
       <div className={`sq-split ${picked ? css.focused : ""}`} data-picked={!!picked} data-results={filtered.length} data-visible={visible.length}>
         <section data-gallery={gallery && filtered.length > 1} ref={list} className={`sq-panel ${css.list}`} aria-label="Design request queues">
           <QueueControls label="Filter design requests" filtersClass={css.filters} toolsClass={css.tools}
-            active={sort !== "priority" || ["overdue", "soon", "archived", "email"].includes(queue)}
-            filters={ (["all", "action", "design", "waiting", "ready", "completed"] as const).map(filterButton) }>
-            {filterButton("overdue")}
-            {filterButton("soon")}
+            active={sort !== (restricted ? "designer" : "priority") || !mainViews.includes(queue)}
+            filters={mainViews.map(filterButton)}>
+            <select aria-label="Filter by stage or deadline" value={otherViews.includes(queue) ? queue : ""}
+              onChange={event => { setQueue((event.target.value || "active") as QueueKey); reset(); }}>
+              <option value="">Stage or date</option>
+              {otherViews.map(key => <option key={key} value={key}>{QUEUES[key]} ({counts[key]})</option>)}
+            </select>
             {!restricted && (counts.email > 0 || queue === "email") && filterButton("email")}
             {filterButton("archived")}
             {!restricted && profileLast28 === undefined && (
@@ -526,8 +515,8 @@ export function AdminDesignRequestWorkspace({ items, now, profileLast28, restric
               <option value="updated">Last updated</option>
             </select>
           </QueueControls>
-          {filtered.length === 1 && (queue !== "all" || search) && (
-            <button type="button" className="sq-clear" onClick={() => { reset(); setQueue("all"); setSearch(""); }}>Clear filters</button>
+          {filtered.length === 1 && (queue !== "active" || search) && (
+            <button type="button" className="sq-clear" onClick={() => { reset(); setQueue("active"); setSearch(""); }}>Clear filters</button>
           )}
           <div className={`${css.row} ${css.head}`} aria-hidden="true">
             <span>Team / latest update</span>
@@ -563,16 +552,17 @@ export function AdminDesignRequestWorkspace({ items, now, profileLast28, restric
             <div className="px-5 py-12 text-center text-sm">
               {profileLast28 !== undefined && !items.length ? (
                 <p>No design requests from your Google Business Profile yet.</p>
-              ) : queue === "all" && !search ? (
-                <>
-                  <p>No active requests.</p>
-                  {counts.archived > 0 && <button className="mt-2 text-brand" type="button"
-                    onClick={() => { reset(); setQueue("archived"); }}>View archived requests</button>}
-                </>
               ) : (
                 <>
-                  <p>{search ? "No matching requests." : `No requests in ${QUEUES[queue].toLowerCase()}.`}</p>
-                  <button className="mt-2 text-brand" type="button" onClick={() => { reset(); setQueue("all"); setSearch(""); }}>Show all active requests</button>
+                  <p>{search ? "No matching requests in this view." : queue === "active" ? "No active requests." : `No requests in ${QUEUES[queue].toLowerCase()}.`}</p>
+                  <div className="mt-2 flex flex-wrap justify-center gap-x-5 text-brand">
+                    {counts.all > 0 && queue !== "all" && <button type="button"
+                      onClick={() => { reset(); setQueue("all"); }}>{search ? "Show matches in All" : "View all requests"} ({counts.all})</button>}
+                    {counts.archived > 0 && queue !== "archived" && <button type="button"
+                      onClick={() => { reset(); setQueue("archived"); }}>View archived requests ({counts.archived})</button>}
+                    {(search || queue !== "active") && <button type="button"
+                      onClick={() => { reset(); setQueue("active"); setSearch(""); }}>Clear filters</button>}
+                  </div>
                 </>
               )}
             </div>

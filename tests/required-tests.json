@@ -43,5 +43,14 @@
   "Google Business Profile attribution requires exact, unambiguous campaign labels",
   "AI source uses only a recent matching visitor and protects private paths",
   "AI source keeps first visit and profile attribution and survives unavailable tracking",
-  "AI intake saves first-touch attribution and falls back to the lab visitor without trusting form data"
+  "AI intake saves first-touch attribution and falls back to the lab visitor without trusting form data",
+  "a design is only archived after both outside checks and a final local recheck",
+  "automatic archiving cannot close a live, stale-looking or unreadable Discord conversation",
+  "unresolved work stays active, including an old delivery dispute with no issue ticket",
+  "design cleanup checks the live request, order and conversations again before writing",
+  "orders default to Active until completion is verified, with All and stage filters intact",
+  "inactive leads remain accessible in Needs action, Approved and email review when applicable",
+  "daily follow-ups leave first proofs alone and still flag stalled inbound shipments",
+  "shipping and local pickup refresh Discord summaries without closing the project",
+  "design cleanup needs a verified owner session, live environment and Gmail connection"
 ]

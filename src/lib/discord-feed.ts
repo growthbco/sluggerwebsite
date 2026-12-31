@@ -6,6 +6,7 @@ export type DiscordFeedMessage = {
   bot: boolean;
   at: string;
   edited: boolean;
+  editedAt?: string;
   text: string;
   attachments: string[];
   url: string;
@@ -116,7 +117,7 @@ export async function readDiscordFeed(threadId: string, before?: string, caller?
       if (!bot && !text && !attachments.length && (m.type == null || m.type === 0 || m.type === 19)) hidden = true;
       return {
         id: m.id, author: author || "Discord member", bot, at: new Date(m.timestamp).toISOString(),
-        edited: !!m.edited_timestamp, text, attachments, url: threadUrl + "/" + m.id,
+        edited: !!m.edited_timestamp, ...(m.edited_timestamp ? { editedAt: m.edited_timestamp } : {}), text, attachments, url: threadUrl + "/" + m.id,
       };
     });
     // Snowflakes are wider than a JS number. Sort without precision loss.
