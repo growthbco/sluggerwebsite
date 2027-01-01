@@ -1,3 +1,4 @@
+import { artworkReviewMode } from "@/lib/artwork-review";
 import { NextResponse } from "next/server";
 import { approvedJerseyIssue, approvedJerseyKey } from "@/lib/design-jersey";
 import { customerServiceLocked } from "@/lib/customer-production-service";
@@ -42,6 +43,7 @@ export async function POST(req: Request) {
   let trustedDesignToken = false;
   if (body.designToken) {
     const design = await getByStatusToken(body.designToken);
+    if (design && artworkReviewMode(design)) return NextResponse.json({ error: "This link is for artwork review only. Contact us to confirm your order." }, { status: 409 });
     if (design && design.status !== "cancelled") {
       trustedDesignToken = true;
       designRequestId = design.id;
@@ -63,6 +65,7 @@ export async function POST(req: Request) {
   // design's Discord thread instead of spawning a disconnected one.
   if (!designRequestId && !body.designToken && body.contactEmail) {
     const design = await findActiveDesignByEmail(body.contactEmail);
+    if (design && artworkReviewMode(design)) return NextResponse.json({ error: "This link is for artwork review only. Contact us to confirm your order." }, { status: 409 });
     if (design) {
       if (design.status === "approved" || design.status === "ordered") approvedStyle = design.jerseyStyle;
       designRequestId = design.id;

@@ -1,3 +1,4 @@
+import { artworkReviewMode, validArtworkSelection } from "@/lib/artwork-review";
 import { randomUUID } from "node:crypto";
 import type { AutomatedProofCandidate } from "@/lib/follow-ups";
 import { approvedDesignOptions } from "@/lib/approved-design-options";
@@ -180,6 +181,7 @@ export async function findActiveDesignByEmail(email: string) {
 /** Client submits the intake form -> create a request, mint tokens. */
 export async function createDesignRequest(input: NewDesignRequest) {
   if (input.approvedConceptUrl) {
+    if (artworkReviewMode(input)) throw new Error("Artwork-only projects need a separate customer review.");
     const issue = garmentPriceIssue({ items: input.productTypes, jerseyStyle: input.jerseyStyle, sport: input.sport }, false);
     if (issue) throw new Error(issue);
   }
@@ -580,6 +582,11 @@ async function saveApproval(
       proofLabels: staff?.labels, designSkus: staff?.skus, updatedAt: now,
     })
     .where(and(eq(designRequests.id, request.id), unchangedReview(request, mode),
+      sql`${designRequests.jerseyStyle} is not distinct from ${request.jerseyStyle}`,
+      sql`${designRequests.source} is not distinct from ${request.source}`,
+      artworkReviewMode(request) ? sql`${designRequests.productTypes} is not distinct from ${JSON.stringify(request.productTypes)}::jsonb and not exists (
+        select 1 from team_orders where design_request_id = ${request.id} and archived_at is null
+      )` : undefined,
       branding ? currentBranding(request, branding) : undefined,
       unchangedRosterAssignments(request, urls, staff?.labels)))
     .returning({ id: designRequests.id }));
@@ -746,7 +753,10 @@ export async function approveDesign(
   const existing = snapshot ?? (await getDb().select().from(designRequests).where(eq(designRequests.id, id)).limit(1))[0];
   if (!existing || existing.id !== id || !requested.length) return null;
   const issue = garmentPriceIssue({ items: existing.productTypes, jerseyStyle: existing.jerseyStyle, sport: existing.sport }, false);
-  if (issue) throw new Error(issue);
+  const reviewMode = artworkReviewMode(existing);
+  if (issue && !reviewMode) throw new Error(issue);
+  if (reviewMode && (existing.archivedAt || !validArtworkSelection(reviewMode,
+    [...new Set([...approvedUrlsOf(existing), ...requested])], existing.proofLabels))) return null;
   const { current } = customerProofs(existing);
   if (requested.some(url => !current.includes(url))) return null;
   await reactivateUnresponsiveDesignRequest(id);

@@ -1,3 +1,4 @@
+import { artworkReviewMode, validArtworkSelection } from "@/lib/artwork-review";
 import { artworkForExtraction } from "@/lib/slugger-proof";
 import { BRANDING_CONSENT_VERSION, isBrandingLocked, isBrandingProject } from "@/lib/branding-choice";
 import { NextResponse } from "next/server";
@@ -18,20 +19,27 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   const request = await getByStatusToken(token);
   if (!request) return NextResponse.json({ error: "Link not found" }, { status: 404 });
+  const reviewMode = artworkReviewMode(request);
   const garmentIssue = garmentPriceIssue({ items: request.productTypes, jerseyStyle: request.jerseyStyle, sport: request.sport }, false);
-  if (garmentIssue) return NextResponse.json({ error: garmentIssue, code: "GARMENT_REVIEW_REQUIRED" }, { status: 409 });
+  if (garmentIssue && !reviewMode) return NextResponse.json({ error: garmentIssue, code: "GARMENT_REVIEW_REQUIRED" }, { status: 409 });
   const { current } = customerProofs(request);
   const body = await req.json().catch(() => null);
+  if ((body?.reviewMode ?? null) !== reviewMode) {
+    return NextResponse.json({ error: "Refresh the page to review the latest artwork options." }, { status: 409 });
+  }
   const requested: unknown = body?.approvedUrls ?? (body?.approvedUrl ? [body.approvedUrl] : []);
   if (!Array.isArray(requested) || !requested.length || requested.some((url) => typeof url !== "string" || !url)) {
     return NextResponse.json({ error: "Choose at least one proof to approve." }, { status: 400 });
   }
   const existing = request.approvedDesignUrls?.length ? request.approvedDesignUrls : request.approvedDesignUrl ? [request.approvedDesignUrl] : [];
   const approvedUrls = [...new Set<string>(requested)].filter((url) => !existing.includes(url));
-  if (approvedUrls.some((url) => !current.includes(url))) {
+  if ((reviewMode ? requested : approvedUrls).some((url) => !current.includes(url))) {
     return NextResponse.json({ error: "The proofs have changed. Refresh and review your choices again." }, { status: 409 });
   }
   const order = await getByDesignRequestId(request.id);
+  if (reviewMode && (order || request.archivedAt || !validArtworkSelection(reviewMode, [...existing, ...approvedUrls], request.proofLabels))) {
+    return NextResponse.json({ error: "Review your selection again or contact us to check these options." }, { status: 409 });
+  }
   if (["cancelled", "ordered"].includes(request.status) || (order && (customerRosterLockMessage(order) || !["draft", "collecting"].includes(order.status)))) {
     return NextResponse.json({ error: "This order is closed for artwork changes. Please contact us." }, { status: 409 });
   }
@@ -39,6 +47,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   // artwork only. It can neither add a fee nor undo an existing decision.
   const eligible = isBrandingProject(request.productTypes);
   const hasChoice = "whiteLabel" in body || "brandingConsentVersion" in body;
+  if (reviewMode === "mixed" && !hasChoice) {
+    return NextResponse.json({ error: "Refresh to confirm the jersey branding." }, { status: 409 });
+  }
   if (hasChoice && (!eligible || typeof body.whiteLabel !== "boolean" ||
       body.brandingConsentVersion !== BRANDING_CONSENT_VERSION)) {
     return NextResponse.json({ error: "Refresh and confirm the branding for your order before approving." }, { status: 400 });
@@ -54,12 +65,28 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   try {
     if (!approvedUrls.length) {
       if (request.status !== "approved") return NextResponse.json({ error: "Choose a new proof to approve." }, { status: 400 });
-      if (!order) await provisionTeamOrderForApprovedDesign(request);
+      if (!order && !reviewMode) await provisionTeamOrderForApprovedDesign(request);
       return NextResponse.json({ ok: true, alreadyApproved: true });
     }
     const saved = await approveDesign(request.id, approvedUrls, request, hasChoice ? { whiteLabel, order } : undefined);
     if (!saved) {
       return NextResponse.json({ error: "Your order changed. Refresh and check your selections." }, { status: 409 });
+    }
+
+    if (reviewMode) {
+      // No automatic order, label, charge, or print handoff for artwork-only reviews.
+      if (request.discordThreadId) {
+        await postDesignThreadUpdate({
+          threadId: request.discordThreadId,
+          title: "Artwork only · " + request.teamName + " (" + request.reference + ")",
+          description: "Customer approved " + saved.map(u => request.proofLabels?.[u] || "artwork").join(", ").slice(0, 1000)
+            + ". " + (eligible ? (whiteLabel ? "Remove Slugger branding. " : "Use standard Slugger branding. ") : "")
+            + "Hold production. Staff will confirm the order details separately.",
+          username: "Slugger Design Requests",
+        }).catch(() => console.warn("Artwork approval notice unavailable", request.reference));
+        scheduleDiscordThreadSummaryRefresh(request.discordThreadId);
+      }
+      return NextResponse.json({ ok: true, reviewMode });
     }
 
     // Individual trace-ready asset sheets (pattern / wordmark / emblem) from the

@@ -55,6 +55,7 @@ test("AI intake saves first-touch attribution and falls back to the lab visitor 
     "@/lib/garment-price-guard": pricing,
   };
   const designs = loadModule("src/lib/design-requests.ts", {
+    "@/lib/artwork-review": loadModule("src/lib/artwork-review.ts", {}),
     ...deps,
     "@/lib/approved-design-options": {},
     "@/lib/proof-follow-up-policy": {},

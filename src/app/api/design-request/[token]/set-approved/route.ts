@@ -1,3 +1,4 @@
+import { artworkReviewMode } from "@/lib/artwork-review";
 import { artworkForExtraction } from "@/lib/slugger-proof";
 import { NextResponse } from "next/server";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
@@ -30,6 +31,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   const url = body.url ?? "";
   const approved = body.approved !== false;
+  if (approved && artworkReviewMode(request)) {
+    return NextResponse.json({ error: "This artwork needs customer review. No order will be created." }, { status: 409 });
+  }
   const garmentIssue = garmentPriceIssue({ items: request.productTypes, jerseyStyle: request.jerseyStyle, sport: request.sport }, false);
   if (approved && garmentIssue) return NextResponse.json({ error: garmentIssue, code: "GARMENT_REVIEW_REQUIRED" }, { status: 409 });
   const knownProofs = new Set([

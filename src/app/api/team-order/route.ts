@@ -1,3 +1,4 @@
+import { artworkReviewMode } from "@/lib/artwork-review";
 import { approvedDesignColors, approvedDesignOptions } from "@/lib/approved-design-options";
 import { approvedJerseyIssue, approvedJerseyKey } from "@/lib/design-jersey";
 import { NextResponse } from "next/server";
@@ -81,6 +82,7 @@ export async function POST(req: Request) {
     design = await findActiveDesignByEmail(body.contactEmail);
   }
 
+  if (design && artworkReviewMode(design)) return NextResponse.json({ error: "This link is for artwork review only. Contact us to confirm your order." }, { status: 409 });
   if (!teamName || !contactName || !contactEmail) {
     return NextResponse.json({ error: "Team name, contact name, and email are required." }, { status: 400 });
   }

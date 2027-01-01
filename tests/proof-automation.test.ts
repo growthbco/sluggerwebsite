@@ -38,6 +38,7 @@ test("outside replies and stale proof snapshots stop both reminder claims and re
   });
   let archived = 0;
   const { markDesignUnresponsive } = loadModule<typeof import("../src/lib/design-requests")>("src/lib/design-requests.ts", {
+    "@/lib/artwork-review": loadModule("src/lib/artwork-review.ts", {}),
     ...shared, "@/lib/follow-ups": follow,
     "@/lib/approved-design-options": {}, "@/lib/branding-choice": {}, "@/lib/garment-price-guard": {},
     "@/lib/design-revision-limits": {}, "@/lib/design-revision-locks": {}, "@/lib/ai-concept-handoff": {},

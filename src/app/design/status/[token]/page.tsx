@@ -1,4 +1,5 @@
 import { isBrandingLocked } from "@/lib/branding-choice";
+import { artworkReviewMode } from "@/lib/artwork-review";
 import { makerProofForStatus } from "@/lib/slugger-proof";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -44,6 +45,7 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
   // The order this design turned into (auto-provisioned on approval). Drives the
   // roster / deposit / tracking stages of the hub.
   const linked = await getByDesignRequestId(request.id);
+  const reviewMode = !linked ? artworkReviewMode(request) : null;
   // Staff can reconcile missing proof files after submission. The customer's
   // existing invoice and shipment must remain accessible in the meantime.
   const closedOrder = linked && request.status !== "cancelled" && linked.status !== "cancelled" &&
@@ -108,8 +110,8 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
 
   return (
     <div className="mx-auto max-w-3xl px-4 sm:px-6 py-14 space-y-6">
-      {/* One link, whole order: the progress tracker orients the customer no
-          matter which stage they land on. */}
+      {/* Artwork-only approvals have no order, roster or payment stages. */}
+      {!reviewMode && <>
       <div className="border border-line bg-foreground/[0.02] px-4 py-4">
         <OrderStageTracker stages={stages} />
       </div>
@@ -149,11 +151,13 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
         </div>
       )}
 
+      </>}
       <RosterDraft key={token}>
-      {!isApproved && canApprove && <StageRoster itemKeys={linked?.items ?? itemsForDesignRequest(request)} sport={linked?.sport ?? request.sport} />}
+      {!reviewMode && !isApproved && canApprove && <StageRoster itemKeys={linked?.items ?? itemsForDesignRequest(request)} sport={linked?.sport ?? request.sport} />}
       <section id="design" className="scroll-mt-6">
         <DesignStatusPanel
-          key={JSON.stringify([request.status, approvedProofs, reviewProofs, linked?.whiteLabel ?? request.whiteLabel, isBrandingLocked(linked)])}
+          key={JSON.stringify([reviewMode, request.status, approvedProofs, reviewProofs, linked?.whiteLabel ?? request.whiteLabel, isBrandingLocked(linked)])}
+          reviewMode={reviewMode}
           canApprove={canApprove}
           token={token}
           teamName={request.teamName}
@@ -171,8 +175,8 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
           maxRevisions={getDesignRevisionLimit(request.maxRevisions)}
           whiteLabel={linked?.whiteLabel ?? request.whiteLabel}
           brandingLocked={isBrandingLocked(linked)}
-          estimatedPieces={request.estimatedPieces}
-          rush={rushOrder}
+          estimatedPieces={reviewMode ? null : request.estimatedPieces}
+          rush={!reviewMode && rushOrder}
         />
       </section>
 

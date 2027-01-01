@@ -18,6 +18,7 @@ type Props = {
   productTypes?: string[];
   status: string;
   proofImages: string[];
+  reviewMode?: "mixed" | "store" | null;
   canApprove?: boolean;
   supersededProofImages?: string[];
   proofLabels?: Record<string, string>;
@@ -50,6 +51,7 @@ export function DesignStatusPanel({
   productTypes = [],
   status,
   proofImages,
+  reviewMode = null,
   supersededProofImages = [],
   canApprove = true,
   proofLabels = {},
@@ -83,21 +85,29 @@ export function DesignStatusPanel({
   const [confirming, setConfirming] = useState(false);
   const [ack, setAck] = useState(false);
   const [removeBranding, setRemoveBranding] = useState(whiteLabel);
-  const [estimate, setEstimate] = useState(() => /^[1-9]\d{0,4}$/.test(estimatedPieces ?? "") ? estimatedPieces! : "12");
+  const [estimate, setEstimate] = useState(() => reviewMode ? "" : /^[1-9]\d{0,4}$/.test(estimatedPieces ?? "") ? estimatedPieces! : "12");
   const [showChanges, setShowChanges] = useState(false);
   const [generalNote, setGeneralNote] = useState("");
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [used, setUsed] = useState(revisionsUsed);
   const [expanded, setExpanded] = useState<string | null>(null);
 
+  const store = reviewMode === "store";
+  const followUp = store
+    ? "We’ll confirm hat availability and pricing with you separately."
+    : "We’ll confirm your roster, sizes and pricing with you separately.";
   const baseCopy = STATUS_COPY[currentStatus] ?? { label: currentStatus, blurb: "" };
-  const copy = !canApprove && ["approved", "ordered", "proof_sent", "changes_requested"].includes(currentStatus)
+  const copy = reviewMode && ["approved", "ordered", "proof_sent"].includes(currentStatus)
+    ? approvedShown.length && (store || currentStatus !== "proof_sent")
+      ? { label: "Artwork approved", blurb: followUp }
+      : { label: store ? "Parent store hats" : "Jersey artwork", blurb: "This review is for artwork only. " + followUp }
+    : !canApprove && ["approved", "ordered", "proof_sent", "changes_requested"].includes(currentStatus)
     ? { label: "Order details", blurb: "" }
     : rush && currentStatus === "ordered"
     ? { ...baseCopy, blurb: "Your roster is submitted. Full payment is the next step for Rush." }
     : baseCopy;
   const approved = approvedShown.length > 0 && (
-    currentStatus === "approved" || currentStatus === "ordered" ||
+    store || currentStatus === "approved" || currentStatus === "ordered" ||
     (!choices.length && ["proof_sent", "changes_requested"].includes(currentStatus))
   );
   const isApproved = approved && !adding;
@@ -109,17 +119,21 @@ export function DesignStatusPanel({
     .map(({image, label}) => [image, label]));
   const hasProof = proofImages.length > 0;
   const canChoose = canApprove && !isApproved;
+  const showRoster = !reviewMode && rosterAvailable;
+  const cuts = reviewMode === "mixed" ? proofImages.map(url => proofLabels[url] ?? "") : [];
+  const threeJerseySet = cuts.length === 3 && cuts.filter(name => /\bfull[ -]button\b/i.test(name)).length === 2
+    && cuts.filter(name => /\bv[ -]neck\b/i.test(name)).length === 1;
   const label = (url: string) => rosterLabels.get(url) || proofLabels[url] || (proofImages.includes(url)
     ? `Proof ${proofImages.indexOf(url) + 1}` : `Earlier proof ${supersededProofImages.indexOf(url) + 1}`);
-  const isJerseyProject = isBrandingProject(productTypes);
-  const estimateValid = !isJerseyProject || brandingLocked || Number(estimate) > 0;
+  const isJerseyProject = !store && isBrandingProject(productTypes);
+  const estimateValid = !isJerseyProject || brandingLocked || (reviewMode && !removeBranding) || Number(estimate) > 0;
   const revisionsLeft = Math.max(0, maxRevisions - used);
   const maxedOut = revisionsLeft === 0;
 
   function toggleSelect(u: string) {
     if (!canChoose || !choices.includes(u) || busy) return;
     if (!showChanges) setActiveProof(u);
-    setSelected((s) => (s.includes(u) ? s.filter((x) => x !== u) : [...s, u]));
+    setSelected((s) => store ? [u] : s.includes(u) ? s.filter((x) => x !== u) : [...s, u]);
   }
 
   function editProof(u: string) {
@@ -139,6 +153,7 @@ export function DesignStatusPanel({
 
   async function approve() {
     if (!ack || !estimateValid || busy || selected.length === 0) return;
+    if (store && (selected.length !== 1 || approvedShown.length)) return;
     setBusy("approving");
     setMessage("");
     try {
@@ -147,6 +162,7 @@ export function DesignStatusPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           approvedUrls: selected,
+          ...(reviewMode ? { reviewMode } : {}),
           ...(isJerseyProject ? { whiteLabel: removeBranding, expectedWhiteLabel: whiteLabel, brandingConsentVersion: BRANDING_CONSENT_VERSION } : {}),
         }),
       });
@@ -154,7 +170,7 @@ export function DesignStatusPanel({
       if (!res.ok) throw new Error(data.error || "Could not approve");
       setConfirming(false);
       setAdding(false);
-      if (rosterInline) {
+      if (reviewMode || rosterInline) {
         // Preserve the local roster preview across the server component refresh.
         router.refresh();
         return;
@@ -217,24 +233,30 @@ export function DesignStatusPanel({
       {hasProof && (
         <section>
           <h2 className="display text-xl text-foreground">Your proof{proofImages.length > 1 ? "s" : ""}</h2>
-          {approved && canApprove && choices.length > 0 && (
+          {!store && approved && canApprove && choices.length > 0 && (
             <button type="button" className="my-3 border border-brand px-4 py-3 text-brand"
               onClick={() => { setSelected([]); setAdding(!adding); }}>
               {adding ? "Cancel selection" : "Approve additional designs"}
             </button>
           )}
-          {canChoose && approvedShown.length > 0 && rosterAvailable && (
+          {canChoose && approvedShown.length > 0 && showRoster && (
             <Link href={teamOrderUrl} className="my-2 inline-block text-sm font-semibold text-brand underline">
               Continue with approved designs ↓
             </Link>
           )}
           {canChoose && (
             <p className="mt-2 text-sm text-foreground">
-              Select every design you want to order. You can choose more than one.
+              {store ? "Choose one hat design for the parent store. Select the other hat to switch your choice."
+                : reviewMode === "mixed" ? (
+                  <>
+                    {threeJerseySet && "This set includes two full-button jerseys and one V-neck. "}
+                    {choices.length > 1 ? "Select individual designs or use “Select all designs” to approve them together." : "Select the jersey you want to approve."}
+                  </>
+                ) : "Select every design you want to order. You can choose more than one."}
               {approvedShown.length > 0 && " Your previous approvals stay in place."}
             </p>
           )}
-          {canChoose && choices.length > 1 && <div className="flex flex-wrap items-center justify-between gap-2 mt-4 mb-3">
+          {!store && canChoose && choices.length > 1 && <div className="flex flex-wrap items-center justify-between gap-2 mt-4 mb-3">
             <span className="font-medium" aria-live="polite">{selected.length} of {choices.length} selected</span>
             <button type="button" disabled={!!busy} className="text-brand rounded-lg border border-line bg-steel px-4 py-2"
               onClick={()=>setSelected(selected.length===choices.length?[]:choices)}>
@@ -267,7 +289,7 @@ export function DesignStatusPanel({
                         type="button"
                         onClick={() => toggleSelect(u)}
                         aria-pressed={isSel}
-                        aria-label={`${isSel ? "Deselect" : "Select"} ${label(u)} for approval`}
+                        aria-label={`${isSel ? store ? "Selected" : "Deselect" : "Select"} ${label(u)} for approval`}
                         className="absolute inset-0 z-10 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand/70"
                       >
                         <span className="sr-only">{isSel ? "Selected" : "Not selected"}</span>
@@ -293,7 +315,7 @@ export function DesignStatusPanel({
                   </div>
                   {(canChoose || approvedShown.includes(u)) && (
                     <label className="flex items-center gap-2 cursor-pointer bg-steel text-foreground px-3 py-3 text-sm">
-                      <input type="checkbox" className="accent-brand h-5 w-5" checked={isSel}
+                      <input type={store ? "radio" : "checkbox"} name={store ? "parent-store-hat" : undefined} className="accent-brand h-5 w-5" checked={isSel}
                         disabled={!choices.includes(u) || !!busy} onChange={() => toggleSelect(u)} />
                       {approvedShown.includes(u) ? "Approved" : isSel ? "Selected" : "Select"} · {label(u)}
                     </label>
@@ -343,7 +365,7 @@ export function DesignStatusPanel({
         <p className="text-sm text-foreground bg-brand/10 border border-brand/40 px-4 py-3">
           <strong>Check your team artwork before approving.</strong> Request changes if anything looks off.
           {isJerseyProject && " Your branding choice determines which Slugger marks appear on the finished gear."}
-          {" "}Production starts after roster confirmation and {rush ? "full payment" : "the deposit"}.
+          {!reviewMode && <> Production starts after roster confirmation and {rush ? "full payment" : "the deposit"}.</>}
         </p>
       )}
 
@@ -369,7 +391,7 @@ export function DesignStatusPanel({
               </div>
             </>
           )}
-          {rosterAvailable && <>
+          {showRoster && <>
           <p className="mt-4 text-muted">
             {rosterInline
               ? "Next step: fill out your roster and sizes below. Your design and contact details are already attached."
@@ -387,9 +409,9 @@ export function DesignStatusPanel({
         <p>Artwork changes are closed for this order. Please contact us for help.</p>
       ) : hasProof ? (
         <section className="flex flex-wrap gap-3">
-          <p className="w-full text-sm text-muted">
+          {!reviewMode && <p className="w-full text-sm text-muted">
             Need it faster? After artwork approval, choose <strong className="text-foreground">2-week Rush + shipping included</strong> under Production speed on this same order page. The total adds $100 for 1–49 pieces or $150 for 50+ pieces, with no additional shipping charge. Carrier transit follows production; availability must be confirmed.
-          </p>
+          </p>}
           <p className="w-full text-foreground" aria-live="polite">{selected.length} selected{selected.length ? " · " + selected.map(label).join(", ") : ""}</p>
           <button
             onClick={() => { setAck(false); setMessage(""); setConfirming(true); }}
@@ -428,13 +450,14 @@ export function DesignStatusPanel({
                   Approving locks {selected.length > 1 ? "these designs" : "this design"} as your final artwork. Check team logos, spelling and colors carefully.
                 </p>
                 <p className="mt-2 text-sm text-foreground/90">
-                  <strong>This does not start production or charge you.</strong> Next you&apos;ll confirm your roster, review the full price, and receive {rush ? "the required Rush pay-in-full invoice" : "the deposit invoice"}.
+                  <strong>This does not start production or charge you.</strong>{" "}
+                  {reviewMode ? followUp : <>Next you&apos;ll confirm your roster, review the full price, and receive {rush ? "the required Rush pay-in-full invoice" : "the deposit invoice"}.</>}
                 </p>
                 {isJerseyProject && (brandingLocked ? (
                   <p className="mt-3 text-sm text-brand">Your branding choice is locked with the current price. Please contact us for changes.</p>
                 ) : (
                   <BrandingChoice whiteLabel={removeBranding} disabled={!!busy} estimate={estimate}
-                    onEstimate={value=>{setEstimate(value);setAck(false);}}
+                    onEstimate={reviewMode && !removeBranding ? undefined : value=>{setEstimate(value);setAck(false);}}
                     onChange={value=>{setRemoveBranding(value);setAck(false);}} />
                 ))}
                 <label className="mt-4 flex items-start gap-2.5 text-sm text-foreground cursor-pointer select-none">
@@ -445,7 +468,7 @@ export function DesignStatusPanel({
                     onChange={(e) => setAck(e.target.checked)}
                     className="mt-0.5 h-4 w-4 shrink-0 accent-brand"
                   />
-                  <span>I&apos;ve checked the artwork and approve it as the final design for this order.{isJerseyProject && " " + brandingConsent(removeBranding)}</span>
+                  <span>{reviewMode ? "I’ve checked and approve the selected artwork." : "I've checked the artwork and approve it as the final design for this order."}{isJerseyProject && " " + brandingConsent(removeBranding)}</span>
                 </label>
                 <p className="mt-2 text-xs text-muted">
                   By approving you agree to our{" "}
@@ -458,7 +481,7 @@ export function DesignStatusPanel({
                     disabled={!ack || !estimateValid || busy !== ""}
                     className="clip-slant bg-brand hover:bg-brand-dark text-on-brand display px-6 py-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {busy === "approving" ? "Approving…" : "Approve & continue"}
+                    {busy === "approving" ? "Approving…" : reviewMode ? "Approve artwork" : "Approve & continue"}
                   </button>
                   <button
                     onClick={() => setConfirming(false)}
