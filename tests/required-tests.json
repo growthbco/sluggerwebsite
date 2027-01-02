@@ -1,4 +1,6 @@
 [
+  "jersey and cap artwork accepts either or both jerseys with at most one optional cap, without starting an order",
+  "jersey and cap artwork rejects cap-only choices, both methods and missing or expired branding consent",
   "reversible basketball approval creates one Rush order and prices 10 to 14 sets correctly",
   "a paid checkout reports the charge and stage without buyer details or session ID",
   "unpaid, unsupported, test and incomplete sessions produce no conversion",

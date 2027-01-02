@@ -8,6 +8,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { ProofAnnotator, type Annotation } from "@/components/proof-annotator";
 import { approvedDesignOptions } from "@/lib/approved-design-options";
+import { jerseyCapKind, validArtworkSelection, type ArtworkReviewMode } from "@/lib/artwork-review";
 import { CustomerProof } from "@/components/slugger-proof";
 import type { ProofSpec } from "@/lib/slugger-proof";
 import { ProofLightbox } from "@/components/proof-lightbox";
@@ -18,7 +19,7 @@ type Props = {
   productTypes?: string[];
   status: string;
   proofImages: string[];
-  reviewMode?: "mixed" | "store" | null;
+  reviewMode?: ArtworkReviewMode | null;
   canApprove?: boolean;
   supersededProofImages?: string[];
   proofLabels?: Record<string, string>;
@@ -71,8 +72,17 @@ export function DesignStatusPanel({
   const router = useRouter();
   const [adding, setAdding] = useState(false);
   const approvedShown = approvedUrls.length ? approvedUrls : initialApprovedUrl ? [initialApprovedUrl] : [];
-  const choices = proofImages.filter((url) => !approvedShown.includes(url));
+  const jerseyCaps = reviewMode === "jersey-caps";
+  const isCap = (url: string) => jerseyCapKind(proofLabels[url]) === "cap";
+  const isJersey = (url: string) => jerseyCapKind(proofLabels[url]) === "jersey";
+  const capApproved = jerseyCaps && approvedShown.some(isCap);
+  const choices = proofImages.filter(url => !approvedShown.includes(url) &&
+    (!jerseyCaps || isJersey(url) || (!capApproved && isCap(url))));
   const [selected, setSelected] = useState<string[]>([]);
+  const validSelection = selected.length > 0 && (!jerseyCaps ||
+    validArtworkSelection(reviewMode, [...approvedShown, ...selected], proofLabels));
+  const bulkChoices = jerseyCaps ? choices.filter(isJersey) : choices;
+  const allChecked = bulkChoices.every(url => selected.includes(url));
   // The proof the change-request editor / lightbox act on (last one tapped).
   const [activeProof, setActiveProof] = useState<string>(
     choices[choices.length - 1] ?? "",
@@ -93,12 +103,19 @@ export function DesignStatusPanel({
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const store = reviewMode === "store";
+  const approved = approvedShown.length > 0 && (
+    store || currentStatus === "approved" || currentStatus === "ordered" ||
+    (!choices.length && ["proof_sent", "changes_requested"].includes(currentStatus))
+  );
+  const isApproved = approved && !adding;
   const followUp = store
     ? "We’ll confirm hat availability and pricing with you separately."
+    : jerseyCaps ? "We’ll confirm sizes, cap availability and pricing with you separately."
     : "We’ll confirm your roster, sizes and pricing with you separately.";
   const baseCopy = STATUS_COPY[currentStatus] ?? { label: currentStatus, blurb: "" };
   const copy = reviewMode && ["approved", "ordered", "proof_sent"].includes(currentStatus)
-    ? approvedShown.length && (store || currentStatus !== "proof_sent")
+    ? jerseyCaps ? { label: isApproved ? "Artwork approved" : "Jersey and cap artwork", blurb: "This review is for artwork only. " + followUp }
+    : approvedShown.length && (store || currentStatus !== "proof_sent")
       ? { label: "Artwork approved", blurb: followUp }
       : { label: store ? "Parent store hats" : "Jersey artwork", blurb: "This review is for artwork only. " + followUp }
     : !canApprove && ["approved", "ordered", "proof_sent", "changes_requested"].includes(currentStatus)
@@ -106,11 +123,6 @@ export function DesignStatusPanel({
     : rush && currentStatus === "ordered"
     ? { ...baseCopy, blurb: "Your roster is submitted. Full payment is the next step for Rush." }
     : baseCopy;
-  const approved = approvedShown.length > 0 && (
-    store || currentStatus === "approved" || currentStatus === "ordered" ||
-    (!choices.length && ["proof_sent", "changes_requested"].includes(currentStatus))
-  );
-  const isApproved = approved && !adding;
   // When the roster lives on this same page (the unified hub passes a "#roster"
   // anchor), the post-approval CTA scrolls down instead of sending them to a
   // separate team-order form.
@@ -133,7 +145,17 @@ export function DesignStatusPanel({
   function toggleSelect(u: string) {
     if (!canChoose || !choices.includes(u) || busy) return;
     if (!showChanges) setActiveProof(u);
-    setSelected((s) => store ? [u] : s.includes(u) ? s.filter((x) => x !== u) : [...s, u]);
+    setSelected(s => {
+      if (store) return [u];
+      if (s.includes(u)) return s.filter(x => x !== u);
+      if (jerseyCaps && isCap(u)) return [...s.filter(x => !isCap(x)), u];
+      return [...s, u];
+    });
+  }
+
+  function toggleGroup() {
+    const optional = jerseyCaps ? selected.filter(isCap) : [];
+    setSelected(allChecked ? optional : [...bulkChoices, ...optional]);
   }
 
   function editProof(u: string) {
@@ -152,7 +174,7 @@ export function DesignStatusPanel({
   }
 
   async function approve() {
-    if (!ack || !estimateValid || busy || selected.length === 0) return;
+    if (!ack || !estimateValid || busy || !validSelection) return;
     if (store && (selected.length !== 1 || approvedShown.length)) return;
     setBusy("approving");
     setMessage("");
@@ -247,6 +269,14 @@ export function DesignStatusPanel({
           {canChoose && (
             <p className="mt-2 text-sm text-foreground">
               {store ? "Choose one hat design for the parent store. Select the other hat to switch your choice."
+                : jerseyCaps ? (
+                  <>
+                    {bulkChoices.length > 1 ? "Select one or both full-button jerseys. "
+                      : bulkChoices.length === 1 ? "Select the other jersey if you’d like to add it. " : ""}
+                    {capApproved ? "You’ve already approved a cap style."
+                      : "Caps are optional. Choose one cap style for both colorways. Select the other style to switch, or tap your choice again to clear it."}
+                  </>
+                )
                 : reviewMode === "mixed" ? (
                   <>
                     {threeJerseySet && "This set includes two full-button jerseys and one V-neck. "}
@@ -256,11 +286,13 @@ export function DesignStatusPanel({
               {approvedShown.length > 0 && " Your previous approvals stay in place."}
             </p>
           )}
-          {!store && canChoose && choices.length > 1 && <div className="flex flex-wrap items-center justify-between gap-2 mt-4 mb-3">
-            <span className="font-medium" aria-live="polite">{selected.length} of {choices.length} selected</span>
-            <button type="button" disabled={!!busy} className="text-brand rounded-lg border border-line bg-steel px-4 py-2"
-              onClick={()=>setSelected(selected.length===choices.length?[]:choices)}>
-              {selected.length===choices.length?"Clear selection":"Select all designs"}
+          {!store && canChoose && bulkChoices.length > 1 && <div className="flex flex-wrap items-center justify-between gap-2 mt-4 mb-3">
+            <span className="font-medium" aria-live="polite">
+              {jerseyCaps ? `${selected.filter(isJersey).length} of ${bulkChoices.length} jerseys selected` : `${selected.length} of ${choices.length} selected`}
+            </span>
+            <button type="button" disabled={!!busy} className="text-brand rounded-lg border border-line bg-steel px-4 py-2" onClick={toggleGroup}>
+              {jerseyCaps ? allChecked ? "Clear jerseys" : "Select both jerseys"
+                : allChecked ? "Clear selection" : "Select all designs"}
             </button>
           </div>}
           {isJerseyProject && (
@@ -308,12 +340,14 @@ export function DesignStatusPanel({
                       onClick={(e) => { e.stopPropagation(); setExpanded(u); }}
                       className="absolute bottom-2 right-2 z-20 grid place-items-center h-11 w-11 bg-black/70 text-white rounded hover:bg-black/85"
                       title="Enlarge"
-                      aria-label="Enlarge proof"
+                      aria-label={jerseyCaps ? `Enlarge ${label(u)}` : "Enlarge proof"}
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" strokeLinecap="round" /></svg>
                     </button>
                   </div>
-                  {(canChoose || approvedShown.includes(u)) && (
+                  {jerseyCaps && !choices.includes(u) && !approvedShown.includes(u) ? (
+                    <p className="bg-steel text-muted px-3 py-3 text-sm">For reference only · {label(u)}</p>
+                  ) : (canChoose || approvedShown.includes(u)) && (
                     <label className="flex items-center gap-2 cursor-pointer bg-steel text-foreground px-3 py-3 text-sm">
                       <input type={store ? "radio" : "checkbox"} name={store ? "parent-store-hat" : undefined} className="accent-brand h-5 w-5" checked={isSel}
                         disabled={!choices.includes(u) || !!busy} onChange={() => toggleSelect(u)} />
@@ -406,16 +440,21 @@ export function DesignStatusPanel({
           </>}
         </section>
       ) : !canApprove ? (
-        <p>Artwork changes are closed for this order. Please contact us for help.</p>
+        <p>{jerseyCaps ? "This artwork review is closed." : "Artwork changes are closed for this order."} Please contact us for help.</p>
       ) : hasProof ? (
         <section className="flex flex-wrap gap-3">
           {!reviewMode && <p className="w-full text-sm text-muted">
             Need it faster? After artwork approval, choose <strong className="text-foreground">2-week Rush + shipping included</strong> under Production speed on this same order page. The total adds $100 for 1–49 pieces or $150 for 50+ pieces, with no additional shipping charge. Carrier transit follows production; availability must be confirmed.
           </p>}
-          <p className="w-full text-foreground" aria-live="polite">{selected.length} selected{selected.length ? " · " + selected.map(label).join(", ") : ""}</p>
+          <p className="w-full text-foreground" aria-live="polite">
+            {selected.length} selected{selected.length ? " · " + selected.map(label).join(", ") : ""}
+            {jerseyCaps && selected.length > 0 && !validSelection && (
+              <span className="block mt-1 text-brand">Select a jersey to approve this cap style with it.</span>
+            )}
+          </p>
           <button
             onClick={() => { setAck(false); setMessage(""); setConfirming(true); }}
-            disabled={selected.length === 0 || busy !== ""}
+            disabled={!validSelection || busy !== ""}
             className="clip-slant bg-brand hover:bg-brand-dark text-on-brand display text-lg px-8 py-4 transition-colors disabled:opacity-60"
           >
             {selected.length > 1 ? `✓ Approve ${selected.length} Selected` : "✓ Approve This Proof"}
@@ -478,7 +517,7 @@ export function DesignStatusPanel({
                 <div className="mt-5 flex flex-wrap gap-3">
                   <button
                     onClick={approve}
-                    disabled={!ack || !estimateValid || busy !== ""}
+                    disabled={!ack || !estimateValid || !validSelection || busy !== ""}
                     className="clip-slant bg-brand hover:bg-brand-dark text-on-brand display px-6 py-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {busy === "approving" ? "Approving…" : reviewMode ? "Approve artwork" : "Approve & continue"}

@@ -47,7 +47,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   // artwork only. It can neither add a fee nor undo an existing decision.
   const eligible = isBrandingProject(request.productTypes);
   const hasChoice = "whiteLabel" in body || "brandingConsentVersion" in body;
-  if (reviewMode === "mixed" && !hasChoice) {
+  if ((reviewMode === "mixed" || reviewMode === "jersey-caps") && !hasChoice) {
     return NextResponse.json({ error: "Refresh to confirm the jersey branding." }, { status: 409 });
   }
   if (hasChoice && (!eligible || typeof body.whiteLabel !== "boolean" ||
