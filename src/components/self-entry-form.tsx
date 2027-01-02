@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { reversibleSizeIssue } from "@/lib/roster-validation";
 import { approvedDesignsNeedPlayerChoice, formatOrderSize, isOneSizeField, missingCheerSizeLabels, sizeFieldsForItems } from "@/lib/order-items";
 import { namePlacementInstructions, namePlacementLabel, resolveNamePlacement, type NamePlacement } from "@/lib/name-placement";
 
-export function SelfEntryForm({ token, items, sport, designs = [], requiresNames = true, namePlacement }: { token: string; items: string[]; sport?: string | null; designs?: { label: string; image: string; sku?: string | null }[]; requiresNames?: boolean; namePlacement?: NamePlacement | null }) {
+export function SelfEntryForm({ token, items, sport, jerseyStyle, designs = [], requiresNames = true, namePlacement }: { token: string; items: string[]; sport?: string | null; jerseyStyle?: string | null; designs?: { label: string; image: string; sku?: string | null }[]; requiresNames?: boolean; namePlacement?: NamePlacement | null }) {
   const needsNames = resolveNamePlacement({ requiresNames, namePlacement }) !== "none";
   const [name, setName] = useState("");
   const [number, setNumber] = useState("");
@@ -29,7 +30,8 @@ export function SelfEntryForm({ token, items, sport, designs = [], requiresNames
   const hasSize = Object.values(sizes).some(Boolean);
   const missingCheerSizes = missingCheerSizeLabels(items, sizes);
   const needsDesign = approvedDesignsNeedPlayerChoice(designs, items);
-  const canSubmit = hasSize && missingCheerSizes.length === 0 && (!needsDesign || picked.length > 0);
+  const setIssue = reversibleSizeIssue({ sizes }, jerseyStyle);
+  const canSubmit = hasSize && !setIssue && missingCheerSizes.length === 0 && (!needsDesign || picked.length > 0);
 
   async function submit() {
     setStatus("sending");
@@ -127,6 +129,7 @@ export function SelfEntryForm({ token, items, sport, designs = [], requiresNames
           </div>
         ))}
       </div>
+      {setIssue && <p className="text-xs text-brand">{setIssue}</p>}
       {missingCheerSizes.length > 0 && hasSize && (
         <p className="text-xs text-brand">Choose both a cheer top size and skirt size.</p>
       )}

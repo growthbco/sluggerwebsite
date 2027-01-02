@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { dbEnabled, getDb } from "@/db";
 import { teamOrders } from "@/db/schema";
 import { requireApiRole } from "@/lib/admin-auth";
+import { isReversibleBasketball } from "@/lib/design-jersey";
 import { JERSEY_STYLES } from "@/lib/team-order-pricing";
 
 export const runtime = "nodejs";
@@ -25,6 +26,9 @@ export async function POST(req: Request) {
   const db = getDb();
   const [order] = await db.select().from(teamOrders).where(eq(teamOrders.id, body.teamOrderId)).limit(1);
   if (!order) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (isReversibleBasketball(order.jerseyStyle)) {
+    return NextResponse.json({ error: "This jersey and shorts are one reversible set. Review the design before changing the cut." }, { status: 409 });
+  }
   if (order.invoiceUrl) {
     return NextResponse.json({ error: "Invoice already sent - style/pricing is locked for this order." }, { status: 409 });
   }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { isReversibleBasketball, REVERSIBLE_BASKETBALL_STYLE } from "@/lib/design-jersey";
 import { layerNames, pieceRange, type LayerKey } from "@/lib/team-estimate";
 import { trackLead } from "@/lib/marketing-analytics";
 import { DropZone } from "@/components/drop-zone";
@@ -21,7 +22,8 @@ function jerseyStylesFor(sport: string) {
   if (/\bhockey\b/i.test(sport)) return ["Hockey Jersey"];
   if (/\bfootball\b/i.test(sport)) return ["Football (Regular Fit)", "Football (Over Pads)"];
   if (/\bbowling\b/i.test(sport)) return ["Crew neck", "Bowling Shirt (Camp Collar)", "V-neck", "Two-button", "Quarter-zip"];
-  return ["Full-button", "Two-button", "Quarter-zip", "Crew neck", "V-neck", "Bowling Shirt (Camp Collar)", "Sleeveless / Tank"];
+  const styles = ["Full-button", "Two-button", "Quarter-zip", "Crew neck", "V-neck", "Bowling Shirt (Camp Collar)", "Sleeveless / Tank"];
+  return /^basketball$/i.test(sport.trim()) ? [REVERSIBLE_BASKETBALL_STYLE, ...styles] : styles;
 }
 
 export function DesignIntakeForm({ initialSport = "", initialStyle = "", initialPieces, initialPlayers, initialExtras = [], initialLayer, halloweenConcept, christmasConcept, kickball = false }: {
@@ -40,11 +42,15 @@ export function DesignIntakeForm({ initialSport = "", initialStyle = "", initial
   const [contactName, setContactName] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [contactPhone, setContactPhone] = useState("");
-  const [productTypes, setProductTypes] = useState<string[]>(initialLayer ? ["Jacket"] :
+  const [selectedProducts, setProductTypes] = useState<string[]>(initialLayer ? ["Jacket"] :
     initialStyle || halloweenConcept || christmasConcept || kickball ? ["Jersey / Shirt", ...initialExtras] : []);
   const [layer, setLayer] = useState(initialLayer);
   const [players, setPlayers] = useState(initialPlayers);
   const [manualRange, setManualRange] = useState(initialPlayers ? "" : pieceRange(initialPieces ?? 0));
+  const styleOptions = jerseyStylesFor(sport);
+  const [jerseyStyle, setJerseyStyle] = useState(initialStyle || (styleOptions.length === 1 ? styleOptions[0] : ""));
+  const reversibleSet = selectedProducts.includes("Jersey / Shirt") && isReversibleBasketball(jerseyStyle);
+  const productTypes = reversibleSet && !selectedProducts.includes("Shorts") ? [...selectedProducts, "Shorts"] : selectedProducts;
   const total = players ? players * productTypes.length : 0;
   const estimatedPieces = players ? pieceRange(total) : manualRange;
   function setEstimatedPieces(range: string) {
@@ -52,8 +58,6 @@ export function DesignIntakeForm({ initialSport = "", initialStyle = "", initial
     setPlayers(undefined);
     setManualRange(range);
   }
-  const styleOptions = jerseyStylesFor(sport);
-  const [jerseyStyle, setJerseyStyle] = useState(initialStyle || (styleOptions.length === 1 ? styleOptions[0] : ""));
   function updateSport(value: string) {
     setSport(value);
     const options = jerseyStylesFor(value);
@@ -300,6 +304,7 @@ export function DesignIntakeForm({ initialSport = "", initialStyle = "", initial
               <button
                 key={p}
                 type="button"
+                disabled={reversibleSet && p === "Shorts"}
                 onClick={() => toggleProduct(p)}
                 aria-pressed={on}
                 className={`min-h-11 display text-sm px-3.5 py-2 border transition-colors ${
@@ -332,6 +337,7 @@ export function DesignIntakeForm({ initialSport = "", initialStyle = "", initial
                 </option>
               ))}
             </select>
+            {reversibleSet && <p className="mt-2 text-sm text-muted">Each $85 set includes one reversible jersey and one pair of shorts. Pick a regular V-neck for a single-layer jersey.</p>}
             {styleOptions.includes("Football (Over Pads)") && <p className="mt-2 text-sm text-muted">Choose regular fit ($35) for play without shoulder pads or over pads ($45) for extra room.</p>}
             {jerseyStyle === "Flag Football Jersey" && <p className="mt-2 text-sm text-muted">Sleeveless spandex top ($28). Select Shorts above for matching shorts ($28 more).</p>}
             {jerseyStyle === "Hockey Jersey" && <p className="mt-2 text-sm text-muted">Standard or lace-up collar ($55). Include your preference in the design notes.</p>}

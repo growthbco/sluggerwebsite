@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { recordInvoiceEmail } from "@/lib/order-history";
 import { getRecordedProduction, getRequestedProducts, reviewTeamPricing, teamInvoiceCredit, type ProfitReview } from "@/lib/team-order-profit";
+import { reversibleSizeIssue } from "@/lib/roster-validation";
 import { garmentPriceIssue } from "@/lib/garment-price-guard";
 import { getDb } from "@/db";
 import { crmActivity, teamOrders } from "@/db/schema";
@@ -151,6 +152,14 @@ async function processInvoice(opts: InvoiceOptions, mode: "preview" | "send", de
     getRoster(order.id), getCustomer(order.contactEmail),
     getRecordedProduction(order.id), getRequestedProducts(order.designRequestId),
   ]);
+
+  if (stage === "deposit") {
+    for (const row of roster) {
+      if (row.filledBy === "addon") continue;
+      const issue = reversibleSizeIssue(row, order.jerseyStyle);
+      if (issue) return { ok: false, status: 409, error: issue };
+    }
+  }
 
   // One-time embroidery fee: if a SIBLING order of the same design already
   // paid an invoice that included hats, the digitizing was already covered -

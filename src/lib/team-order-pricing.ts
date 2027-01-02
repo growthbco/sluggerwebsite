@@ -1,6 +1,7 @@
 // Auto-pricing for quote-first team orders: roster rows x the public price
 // list. Jersey price follows the order's jersey style; rush uses billable piece-count tiers.
 
+import { isReversibleBasketball } from "@/lib/design-jersey";
 import { PRACTICE_JERSEY_CENTS } from "@/lib/pricing";
 import { itemKeyForSizeField, itemLabel } from "@/lib/order-items";
 import { rushFeeCentsForPieces } from "@/lib/rush-pricing";
@@ -125,7 +126,7 @@ export function jerseyPriceCents(jerseyStyle?: string | null, localPricing?: boo
   // A reversible basketball uniform is advertised at $85 with shorts. Roster
   // rows size each piece separately, so the jersey carries $60 and the shorts
   // line supplies the remaining $25.
-  if ((material ?? "").toLowerCase() === "reversible") return 6000;
+  if (isReversibleBasketball(jerseyStyle) || (material ?? "").toLowerCase() === "reversible") return 6000;
   // Bowling shirts are cut in pricier microfiber: camp-collar bowling shirts
   // and microfiber full-button bowling shirts are both $42.
   const microfiber = (material ?? "").toLowerCase() === "microfiber";

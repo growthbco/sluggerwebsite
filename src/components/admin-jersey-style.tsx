@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { isReversibleBasketball } from "@/lib/design-jersey";
 import { JERSEY_STYLES } from "@/lib/team-order-pricing";
 
 /** Admin: change a team order's jersey style (drives the price). Locked once an
@@ -9,6 +10,10 @@ import { JERSEY_STYLES } from "@/lib/team-order-pricing";
 export function AdminJerseyStyle({ teamOrderId, current }: { teamOrderId: string; current: string | null }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+
+  if (isReversibleBasketball(current)) {
+    return <span className="text-xs text-muted">{current} + shorts</span>;
+  }
 
   async function change(style: string) {
     if (style === current) return;

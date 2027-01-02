@@ -156,6 +156,7 @@ test("Rush invoice charges the correct fee, requires full payment, and adds no s
   const prices: Array<{ unit_amount: number; product_data?: { name: string } }> = [];
   const links: Array<{ metadata: Record<string, string>; optional_items?: unknown; line_items: unknown[] }> = [];
   let quantity = 49;
+  let paired = false;
   const stripe = {
     products: { create: async () => ({ id: "prod_test" }) },
     prices: { create: async (input: typeof prices[number]) => { prices.push(input); return { id: "price_" + prices.length }; } },
@@ -177,7 +178,9 @@ test("Rush invoice charges the correct fee, requires full payment, and adds no s
   });
   const invoice = loadModule<typeof import("../src/lib/team-order-invoicing")>("src/lib/team-order-invoicing.ts", {
     "@/db": { getDb: () => f.db }, "@/db/schema": schema,
-    "@/lib/team-orders": { getRoster: async () => jerseyRoster(quantity), invoiceRosterEntries },
+    "@/lib/team-orders": { getRoster: async () => jerseyRoster(quantity).map(row => paired
+      ? { ...row, sizes: { ...row.sizes, shorts: "Medium" } } : row), invoiceRosterEntries },
+    "@/lib/roster-validation": validation,
     "@/lib/team-invoice-destination": destination,
     "@/lib/team-order-discord-shipping": discordShipping,
     "@/lib/garment-price-guard": garment,
@@ -232,6 +235,26 @@ test("Rush invoice charges the correct fee, requires full payment, and adds no s
     assert.equal(messages.length, 2);
     assert.deepEqual(records, ["full", "full"]);
     assert.deepEqual(f.refreshed, [f.id, f.id]);
+
+    quantity = 10;
+    await f.db.update(schema.teamOrders).set({
+      sport: "Basketball", jerseyStyle: jersey.REVERSIBLE_BASKETBALL_STYLE, jerseyMaterial: "reversible",
+      items: ["jersey", "shorts"], customJerseyCents: null, invoiceUrl: null, fullInvoiceUrl: null,
+      quotedTotalCents: null, depositCents: null, status: "submitted",
+    }).where(eq(schema.teamOrders.id, f.id));
+    const sendSetInvoice = () => invoice.sendTeamOrderInvoice({ teamOrderId: f.id, stage: "deposit", ship: "auto" });
+    const incomplete = await sendSetInvoice();
+    assert.equal(incomplete.ok, false);
+    assert.equal(links.length, 2, "A missing shorts size must not generate a payment link");
+    paired = true;
+    const setInvoice = await sendSetInvoice();
+    assert.ok(setInvoice.ok, JSON.stringify(setInvoice));
+    assert.equal(setInvoice.stage, "full");
+    assert.equal(setInvoice.totalCents, 95000);
+    assert.equal(prices.at(-1)!.unit_amount, 95000);
+    assert.equal(messages.at(-1)!.dueCents, 95000);
+    assert.equal(messages.at(-1)!.shipCents, 0);
+    assert.equal(links.length, 3);
     assert.equal(shipping.shouldChargeAdditionalTeamOrderShipping({ rushShipping: false, localPickup: false }), true);
     assert.equal(shipping.shouldChargeAdditionalTeamOrderShipping({ rushShipping: true, ship: "auto" }), false);
   } finally { await f.pg.close(); }

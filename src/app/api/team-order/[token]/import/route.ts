@@ -38,7 +38,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   for (const [index, row] of rows.entries()) {
     const invalid = (message: string) => NextResponse.json({ error: `Row ${index + 1} — ${message}` }, { status: 400 });
     if (!row?.sizes) return invalid("Choose a size.");
-    const issue = rosterRowIssue({ sizes:row.sizes, design:row.design }, items, order.sport, designs);
+    const issue = rosterRowIssue({ sizes:row.sizes, design:row.design }, items, order.sport, designs, order.jerseyStyle);
     if (issue) return invalid(issue);
     const sizes = Object.fromEntries(Object.entries(row.sizes).filter(([, value]) => value));
     const playerName = String(row.name ?? "").trim();

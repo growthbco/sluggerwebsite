@@ -16,7 +16,9 @@ function compile(file, mocks) {
 }
 const branding = compile('src/lib/branding-choice.ts', { './team-order-pricing': { WHITE_LABEL_MIN_CENTS: 5000, WHITE_LABEL_PER_PIECE_CENTS: 250 } });
 const policy = compile('src/lib/ai-concept-handoff.ts', { '@/lib/branding-choice': branding });
-const garmentGuard = compile('src/lib/garment-price-guard.ts', {});
+const garmentGuard = compile('src/lib/garment-price-guard.ts', {
+  './design-jersey': compile('src/lib/design-jersey.ts', {}),
+});
 assert.throws(() => policy.conceptDecision({ decision: 'approve', consentVersion: 'old' }), /confirm approval/);
 assert.throws(() => policy.conceptDecision({ decision: 'approve', consentVersion: policy.AI_CONCEPT_CONSENT_VERSION, changeNotes: 'Change colors' }), /instead of approving/);
 assert.match(policy.AI_CONCEPT_PREP, /NOT authorization to print/);
@@ -88,6 +90,7 @@ async function submit(aiConcept, image = 'https://assets.example/concept.png', j
     '@/db': { getDb: () => db },
     '@/db/schema': { designRequests: {}, teamOrders: { id: 'id' } },
     '@/lib/proof-follow-up-policy': {},
+    '@/lib/artwork-review': compile('src/lib/artwork-review.ts', {}),
     '@/lib/design-revision-limits': {},
     '@/lib/design-revision-locks': {},
     '@/lib/ai-concept-handoff': policy,

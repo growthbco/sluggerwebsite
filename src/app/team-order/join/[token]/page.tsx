@@ -82,7 +82,7 @@ export default async function JoinPage({ params }: { params: Promise<{ token: st
       )}
 
       <div className="mt-6">
-        <SelfEntryForm token={token} items={orderItems} sport={order.sport} designs={design?.designs ?? []} requiresNames={order.requiresNames} namePlacement={namePlacement} />
+        <SelfEntryForm jerseyStyle={order.jerseyStyle} token={token} items={orderItems} sport={order.sport} designs={design?.designs ?? []} requiresNames={order.requiresNames} namePlacement={namePlacement} />
       </div>
 
       <details className="mt-6 border border-line bg-steel group">

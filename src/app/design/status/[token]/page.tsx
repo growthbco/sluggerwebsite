@@ -55,6 +55,12 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
     && (!linked || (!customerRosterLockMessage(linked) && ["draft", "collecting"].includes(linked.status)));
   const extraOptions = isApproved && canApprove && reviewProofs.some(url => !approvedProofs.includes(url));
   const rushOrder = Boolean(order?.rushShipping ?? request.rush);
+  // Intake submits YYYY-MM-DD, stored at UTC midnight. Preserve the coach's
+  // calendar day while keeping timed requests in Eastern time.
+  const inHand = request.neededBy?.toLocaleDateString("en-US", {
+    timeZone: request.neededBy.toISOString().endsWith("T00:00:00.000Z") ? "UTC" : "America/New_York",
+    month: "long", day: "numeric", year: "numeric",
+  });
 
   // Lifecycle flags off the team order.
   const submitted = Boolean(closedOrder);
@@ -135,7 +141,7 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
             <>
               <strong>🚨 Two-week rush confirmed</strong>
               {request.neededBy
-                ? ` - your requested in-hand date is ${request.neededBy.toLocaleDateString("en-US", { timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric" })}.`
+                ? ` - your requested in-hand date is ${inHand}.`
                 : "."}{" "}
               The Rush fee is $100 for 1–49 pieces or $150 for 50+ pieces, including shipping. Two-week production starts after final approval, roster, and full payment; carrier transit follows production.
             </>
@@ -143,7 +149,7 @@ export default async function DesignStatusPage({ params }: { params: Promise<{ t
             <>
               <strong>🚨 Rush requested</strong>
               {request.neededBy
-                ? ` - needed by ${request.neededBy.toLocaleDateString("en-US", { timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric" })}.`
+                ? ` - needed by ${inHand}.`
                 : "."}{" "}
               We&apos;re reviewing the full timeline and will let you know shortly. Two-week Rush is $100 for 1–49 pieces or $150 for 50+ pieces, including shipping; shorter deadlines require a custom priority quote.
             </>

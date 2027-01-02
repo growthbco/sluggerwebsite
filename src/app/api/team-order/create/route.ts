@@ -1,6 +1,6 @@
 import { artworkReviewMode } from "@/lib/artwork-review";
 import { NextResponse } from "next/server";
-import { approvedJerseyIssue, approvedJerseyKey } from "@/lib/design-jersey";
+import { approvedJerseyIssue, approvedJerseyKey, isReversibleBasketball } from "@/lib/design-jersey";
 import { customerServiceLocked } from "@/lib/customer-production-service";
 import { dbEnabled, getDb } from "@/db";
 import { teamOrders } from "@/db/schema";
@@ -51,6 +51,7 @@ export async function POST(req: Request) {
       rushFromDesign = Boolean(design.rush);
       whiteLabelFromDesign = Boolean(design.whiteLabel);
       sport = design.sport ?? sport;
+      if (isReversibleBasketball(design.jerseyStyle)) approvedStyle = design.jerseyStyle;
       if (design.status === "approved" || design.status === "ordered") {
         approvedStyle = design.jerseyStyle;
         teamName = design.teamName;
@@ -67,7 +68,7 @@ export async function POST(req: Request) {
     const design = await findActiveDesignByEmail(body.contactEmail);
     if (design && artworkReviewMode(design)) return NextResponse.json({ error: "This link is for artwork review only. Contact us to confirm your order." }, { status: 409 });
     if (design) {
-      if (design.status === "approved" || design.status === "ordered") approvedStyle = design.jerseyStyle;
+      if (design.status === "approved" || design.status === "ordered" || isReversibleBasketball(design.jerseyStyle)) approvedStyle = design.jerseyStyle;
       designRequestId = design.id;
       discordThreadId = design.discordThreadId ?? undefined;
       rushFromDesign = Boolean(design.rush);

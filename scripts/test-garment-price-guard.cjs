@@ -1,11 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const vm = require('node:vm');
-const ts = require('typescript');
-const source = fs.readFileSync('src/lib/garment-price-guard.ts', 'utf8');
-const moduleObject = { exports: {} };
-vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: moduleObject.exports });
-const { garmentPriceIssue: issue } = moduleObject.exports;
+require('tsx/cjs');
+const { garmentPriceIssue: issue } = require('../src/lib/garment-price-guard.ts');
 assert.ok(issue({jerseyStyle: null, jerseyMaterial: 'microfiber'})); // Fourplay
 assert.ok(issue({jerseyStyle: '', jerseyMaterial: 'mesh'}));
 assert.ok(issue({jerseyStyle: 'unknown', jerseyMaterial: 'mesh'}));

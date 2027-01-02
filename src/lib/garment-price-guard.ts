@@ -1,3 +1,5 @@
+import { isReversibleBasketball } from "./design-jersey";
+
 /** Read-only validation. Never infer a billable cut from artwork or sport. */
 export function garmentPriceIssue(order: {
   items?: string[] | null;
@@ -10,6 +12,15 @@ export function garmentPriceIssue(order: {
   const hockey = /\bhockey\b/i.test(sport);
   const flag = /\bflag[ _-]*football\b/i.test(sport);
   const genericJersey = order.items?.some((item) => /^jersey(?:\s*\/\s*shirt)?$/i.test(item.trim()));
+  if (isReversibleBasketball(order.jerseyStyle)) {
+    const shorts = order.items?.some(item => item.trim().toLowerCase() === "shorts");
+    if (!/^basketball$/i.test(sport) || !genericJersey || !shorts ||
+        (requireMaterial && (!order.items?.includes("jersey") || !order.items.includes("shorts") ||
+          order.jerseyMaterial !== "reversible"))) {
+      return "Garment review required: confirm the reversible basketball jersey and matching shorts.";
+    }
+    return null;
+  }
   // Designs use a readable cut name. Orders must use the dedicated item so
   // that a specialty jersey cannot be billed as the base crew neck.
   if (style === "hockey jersey" || style === "flag football jersey") {

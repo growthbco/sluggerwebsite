@@ -137,7 +137,7 @@ export async function POST(req: Request) {
     // Hats, beanies, socks and belts are separate bulk-size lines in this form.
     const sized = Object.keys(row.sizes ?? {}).filter(k => row.sizes?.[k]);
     const bulk = sized.length > 0 && sized.every(usesTeamTotals);
-    const issue = rosterRowIssue(row, bulk ? sized.filter(k => items.includes(k)) : items, design?.sport ?? body.sport, bulk ? [] : designOptions);
+    const issue = rosterRowIssue(row, bulk ? sized.filter(k => items.includes(k)) : items, design?.sport ?? body.sport, bulk ? [] : designOptions, body.jerseyStyle);
     if (issue) return NextResponse.json({ error: `Row ${index + 1} — ${issue}` }, { status: 400 });
   }
 

@@ -1,3 +1,4 @@
+import { isReversibleBasketball } from "./design-jersey";
 import { approvedDesignsNeedPlayerChoice, missingCheerSizeLabels, pantsCut, sizeFieldsForItems, sizesFor } from "./order-items";
 
 type Row = {
@@ -25,6 +26,16 @@ export function pantsRosterIssue(row: Row, items: string[]): string | null {
   return null;
 }
 
+/** A complete uniform has two independently sized pieces. Extra gear and
+ * already paid add-ons do not count as a new set. */
+export function reversibleSizeIssue(row: Row, style?: string | null): string | null {
+  if (!isReversibleBasketball(style)) return null;
+  const jersey = Boolean(row.sizes?.jersey);
+  const shorts = Boolean(row.sizes?.shorts);
+  const legacy = row.size && !Object.values(row.sizes ?? {}).some(Boolean);
+  return jersey !== shorts || legacy ? "Choose both jersey and shorts sizes for each reversible set." : null;
+}
+
 /** Customer writes must use the same size list and proof labels as the picker.
  * A legacy lone size is valid for older single-garment rosters. */
 export function rosterRowIssue(
@@ -32,11 +43,14 @@ export function rosterRowIssue(
   items: string[],
   sport: string | null | undefined,
   designs: readonly { label: string }[],
+  jerseyStyle?: string | null,
 ): string | null {
   if (row.quantity != null && (!Number.isSafeInteger(row.quantity) || row.quantity < 1)) return "Use whole quantities of at least one.";
   if (row.sizes != null && (typeof row.sizes !== "object" || Array.isArray(row.sizes))) return "Choose a size.";
   const sizes = Object.entries(row.sizes ?? {}).filter(([, size]) => size !== "" && size != null);
   if (!sizes.length && !(typeof row.size === "string" && row.size.trim())) return "Choose a size.";
+  const setIssue = reversibleSizeIssue(row, jerseyStyle);
+  if (setIssue) return setIssue;
   const pantsIssue = pantsRosterIssue(row, items);
   if (pantsIssue) return pantsIssue;
   const fields = sizeFieldsForItems(items, sport);

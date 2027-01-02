@@ -23,7 +23,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ token:
   if (body.sizes !== undefined || body.design !== undefined) {
     const designs = (await getLinkedDesignPreview(order.designRequestId))?.designs ?? [];
     if (body.sizes !== undefined) {
-      const issue = rosterRowIssue({ sizes: body.sizes, design: body.design }, order.items ?? ["jersey"], order.sport, designs);
+      const issue = rosterRowIssue({ sizes: body.sizes, design: body.design }, order.items ?? ["jersey"], order.sport, designs, order.jerseyStyle);
       if (issue) return NextResponse.json({ error: issue }, { status: 400 });
     }
     if (body.design !== undefined && !designs.some(d => d.label === body.design)) {

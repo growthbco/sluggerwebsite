@@ -34,7 +34,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     return NextResponse.json({ error: "Designs changed. Refresh and choose an approved design." }, { status: 409 });
   }
   const choice = approvedDesignsNeedPlayerChoice(options, items);
-  const issue = rosterRowIssue({ sizes: body?.sizes, design: selections[0] }, items, order.sport, options);
+  const issue = rosterRowIssue({ sizes: body?.sizes, design: selections[0] }, items, order.sport, options, order.jerseyStyle);
   if (issue) return NextResponse.json({ error: issue }, { status: 400 });
 
   // One atomic write, so a closed roster never gets just part of a player's kit.

@@ -4,6 +4,7 @@ import { DesignQuantities } from "./design-quantities";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { DeliveryTimingAcknowledgment } from "@/components/delivery-timing-acknowledgment";
+import { isReversibleBasketball } from "@/lib/design-jersey";
 import {
   countRosterPieces,
   approvedDesignsNeedPlayerChoice,
@@ -97,6 +98,10 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
   // Only the configurable all-sport jersey has a cut/fabric setting. Hockey,
   // flag-football, and practice jerseys remain distinct selected products.
   const hasConfigurableJersey = items.includes("jersey");
+  const reversibleSet = isReversibleBasketball(jerseyStyle);
+  const partialSetRow = reversibleSet
+    ? roster.findIndex(({ sizes }) => Boolean(sizes?.jersey) !== Boolean(sizes?.shorts))
+    : -1;
   const fixedJerseyMaterial = hasConfigurableJersey ? fixedJerseyMaterialFor(jerseyStyle, sport) : undefined;
   const materialOptions = jerseyMaterialsFor(jerseyStyle, sport);
   const [materialChoice, setMaterialChoice] = useState(
@@ -183,6 +188,10 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
 
   async function importRows(rows: ImportedRow[]) {
     if (placementSaveInFlight.current || placementBusy) throw new Error("Wait for name placement to finish saving, then add the roster.");
+    if (reversibleSet) {
+      const index = rows.findIndex(({ sizes }) => Boolean(sizes.jersey) !== Boolean(sizes.shorts));
+      if (index >= 0) throw new Error(`Row ${index + 1} needs both a reversible jersey size and a shorts size.`);
+    }
     const res = await fetch(`/api/team-order/${token}/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -280,7 +289,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
               .join(" · ")}
           </p>
           <p className="mt-2 text-sm text-muted">
-            Add everyone below, then submit. {nextStepCopy}
+            {reversibleSet ? "Choose a jersey size and a shorts size for each player. One jersey covers both colors." : "Add everyone below, then submit."} {nextStepCopy}
           </p>
         </header>
       )}
@@ -450,7 +459,8 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
               onChange={() => router.refresh()}
             />
 
-            {quote && quote.totalCents > 0 && (
+            {partialSetRow >= 0 && <p role="alert" className="mt-3 text-sm text-brand">Edit row {partialSetRow + 1} to include both a jersey size and a shorts size before review.</p>}
+            {partialSetRow < 0 && quote && quote.totalCents > 0 && (
               <RunningTotal quote={quote} />
             )}
 
@@ -485,7 +495,7 @@ export function TeamOrderManage({ token, teamName, jerseyStyle, jerseyMaterial, 
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 onClick={() => { setSubmitAck(false); setDeliveryAck(false); setConfirmingSubmit(true); }}
-                disabled={status === "sending" || placementBusy || roster.length === 0 || belowHardMin || designState !== "approved"}
+                disabled={status === "sending" || placementBusy || roster.length === 0 || belowHardMin || partialSetRow >= 0 || designState !== "approved"}
                 className="clip-slant bg-brand hover:bg-brand-dark text-on-brand display text-lg px-8 py-4 transition-colors disabled:opacity-60"
               >
                 {placementBusy

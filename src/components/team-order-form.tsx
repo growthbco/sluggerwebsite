@@ -20,7 +20,7 @@ import { RosterImport, type ImportedRow } from "@/components/roster-import";
 import { loadRememberedContact, saveRememberedContact } from "@/lib/remembered-contact";
 import { DeliveryTimingAcknowledgment } from "@/components/delivery-timing-acknowledgment";
 import { computeTeamOrderQuote, itemPriceCents, JERSEY_STYLES } from "@/lib/team-order-pricing";
-import { approvedJerseyKey } from "@/lib/design-jersey";
+import { approvedJerseyKey, isReversibleBasketball, REVERSIBLE_BASKETBALL_STYLE } from "@/lib/design-jersey";
 import { buildCustomerOrderSpec } from "@/lib/order-spec";
 import { OrderSpecificationCard } from "@/components/order-specification-card";
 import { CustomerDeliveryChoice } from "@/components/customer-delivery-choice";
@@ -84,9 +84,11 @@ function normalizePoloItems(items: string[]): string[] {
   return Array.from(new Set(items.map((item) => (item === "polo_pin_dot" ? "polo" : item))));
 }
 
-function itemsWithApprovedJersey(items: string[], approvedKey: string | null) {
+function itemsWithApprovedJersey(items: string[], approvedKey: string | null, reversibleSet: boolean) {
   if (!approvedKey) return items;
-  return [approvedKey, ...items.filter((item) => item !== "jersey" && !OTHER_JERSEY_ITEM_KEYS.has(item))];
+  const extras = items.filter((item) => item !== "jersey" && !OTHER_JERSEY_ITEM_KEYS.has(item));
+  if (reversibleSet) return [approvedKey, "shorts", ...extras.filter((item) => item !== "shorts")];
+  return [approvedKey, ...extras];
 }
 
 function stringRecord(value: unknown): Record<string, string> {
@@ -180,6 +182,7 @@ type Prefill = {
 
 /** Best-effort match of the design's jersey cut onto this form's style list. */
 function styleFromDesign(designStyle?: string | null): string | undefined {
+  if (isReversibleBasketball(designStyle)) return REVERSIBLE_BASKETBALL_STYLE;
   const s = (designStyle ?? "").trim().toLowerCase();
   if (!s) return undefined;
   if (s.includes("bowl") || s.includes("camp collar")) return "Bowling Shirt (Camp Collar)";
@@ -216,7 +219,8 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
   // The standard crew neck is Slugger's versatile $28 starting point. An
   // approved design style still wins whenever one has already been chosen.
   const approvedKey = prefill?.designToken ? approvedJerseyKey(prefill.designJerseyStyle) : null;
-  const initialItems = itemsWithApprovedJersey(normalizePoloItems(prefill?.items?.length ? prefill.items : ["jersey"]), approvedKey);
+  const reversibleSet = approvedKey === "jersey" && isReversibleBasketball(prefill?.designJerseyStyle);
+  const initialItems = itemsWithApprovedJersey(normalizePoloItems(prefill?.items?.length ? prefill.items : ["jersey"]), approvedKey, reversibleSet);
   const initialJerseyStyle = styleFromDesign(prefill?.designJerseyStyle)
     ?? (initialItems.includes("jersey") ? recommendedJerseyStyleForSport(prefill?.sport) : "");
   const initialPoloMaterial: PoloMaterial = prefill?.items?.includes("polo_pin_dot") ? "pin-dot" : "dri-fit";
@@ -252,37 +256,49 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
   // Retain a direct-entry roster for the life of this browser tab, so a reload
   // cannot silently leave the coach reviewing only rows they re-entered.
   useEffect(() => {
-    let draft: DirectOrderDraft | null = null;
-    try {
-      draft = readDraft(window.sessionStorage.getItem(draftStorageKey));
-    } catch {
-      // Browsers that block storage still retain the in-page form normally.
-    }
-    if (draft) {
-      // An approved design owns the team/contact identity; never replace it
-      // with a browser-stored value.
-      if (!prefill) {
-        setTeamName(draft.teamName ?? "");
-        setContactName(draft.contactName ?? "");
-        setContactEmail(draft.contactEmail ?? "");
-        setContactPhone(draft.contactPhone ?? "");
+    const frame = requestAnimationFrame(() => {
+      let draft: DirectOrderDraft | null = null;
+      try {
+        draft = readDraft(window.sessionStorage.getItem(draftStorageKey));
+      } catch {
+        // Browsers that block storage still retain the in-page form normally.
       }
-      if (draft.jerseyStyle && !approvedKey) setJerseyStyle(draft.jerseyStyle);
-      if (draft.material) setMaterial(draft.material);
-      setMaterialTouched(Boolean(draft.materialTouched));
-      if (draft.items?.length) setItems(itemsWithApprovedJersey(normalizePoloItems(draft.items), approvedKey));
-      if (draft.rows?.length) setRows(draft.rows);
-      setHatQty(draft.hatQty ?? {});
-      if (isPoloMaterial(draft.poloMaterial)) setPoloMaterial(draft.poloMaterial);
-      else if (draft.items?.includes("polo_pin_dot")) setPoloMaterial("pin-dot");
-      setSmsOptIn(Boolean(draft.smsOptIn));
-      setLocalPickup(Boolean(draft.localPickup));
-      if (typeof draft.rushShipping === "boolean") setRushShipping(draft.rushShipping);
-      setFlowStep(draft.flowStep ?? "team");
-      setDraftRestored(true);
-    }
-    setDraftReady(true);
-  }, [draftStorageKey, prefill, approvedKey]);
+      if (draft) {
+        // An approved design owns the team/contact identity; never replace it
+        // with a browser-stored value.
+        if (!prefill) {
+          setTeamName(draft.teamName ?? "");
+          setContactName(draft.contactName ?? "");
+          setContactEmail(draft.contactEmail ?? "");
+          setContactPhone(draft.contactPhone ?? "");
+        }
+        if (draft.jerseyStyle && !approvedKey) setJerseyStyle(draft.jerseyStyle);
+        if (draft.material && !reversibleSet) setMaterial(draft.material);
+        setMaterialTouched(Boolean(draft.materialTouched));
+        if (draft.items?.length) setItems(itemsWithApprovedJersey(normalizePoloItems(draft.items), approvedKey, reversibleSet));
+        if (draft.rows?.length) setRows(draft.rows);
+        setHatQty(draft.hatQty ?? {});
+        if (isPoloMaterial(draft.poloMaterial)) setPoloMaterial(draft.poloMaterial);
+        else if (draft.items?.includes("polo_pin_dot")) setPoloMaterial("pin-dot");
+        setSmsOptIn(Boolean(draft.smsOptIn));
+        setLocalPickup(Boolean(draft.localPickup));
+        if (typeof draft.rushShipping === "boolean") setRushShipping(draft.rushShipping);
+        const partial = reversibleSet && draft.rows?.some(row => Boolean(row.sizes.jersey) !== Boolean(row.sizes.shorts));
+        setFlowStep(partial && draft.flowStep === "review" ? "roster" : draft.flowStep ?? "team");
+        setDraftRestored(true);
+      }
+      if (!prefill) {
+        const saved = loadRememberedContact();
+        if (saved) {
+          setContactName(v => v || saved.name);
+          setContactEmail(v => v || saved.email);
+          setContactPhone(v => v || saved.phone);
+        }
+      }
+      setDraftReady(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [draftStorageKey, prefill, approvedKey, reversibleSet]);
 
   useEffect(() => {
     if (!draftReady || status === "done") return;
@@ -311,19 +327,6 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
     }
   }, [contactEmail, contactName, contactPhone, draftReady, draftStorageKey, flowStep, hatQty, items, jerseyStyle, localPickup, rushShipping, material, materialTouched, poloMaterial, rows, smsOptIn, status, teamName]);
 
-  // Returning visitor prefill (browser-local). Skipped when the identity is
-  // already locked from an approved design.
-  useEffect(() => {
-    if (prefill) return;
-    const saved = loadRememberedContact();
-    if (saved) {
-      setContactName((v) => v || saved.name);
-      setContactEmail((v) => v || saved.email);
-      setContactPhone((v) => v || saved.phone);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const inputCls =
     "w-full bg-steel border border-line px-3 py-2.5 text-foreground placeholder:text-muted/60 focus:border-brand focus:outline-none";
 
@@ -338,6 +341,7 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
   }
 
   function toggleItem(key: string) {
+    if (reversibleSet && (key === "jersey" || key === "shorts")) return;
     if (key === "jersey" && !items.includes("jersey") && !jerseyStyle) {
       chooseJerseyStyle(recommendedJerseyStyleForSport(prefill?.sport));
     }
@@ -377,6 +381,10 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
   const materialOptions = jerseyMaterialsFor(jerseyStyle, prefill?.sport);
   const effectiveMaterial = fixedJerseyMaterial ??
     (materialOptions.some((option) => option.key === material) ? material : fabricFor(jerseyStyle, prefill?.sport));
+  const approvedUniformCents = approvedKey
+    ? itemPriceCents(approvedKey, jerseyStyle, false, effectiveMaterial, items) +
+      (reversibleSet ? itemPriceCents("shorts", jerseyStyle, false, effectiveMaterial, items) : 0)
+    : 0;
   const orderSetupComplete = items.length > 0 && (!hasJersey || Boolean(jerseyStyle && effectiveMaterial)) && (!items.includes("polo") || Boolean(poloMaterial));
   const allowBelt = /^baseball$/i.test(prefill?.sport?.trim() ?? "") || initialItems.includes("belt") || items.includes("belt");
   const showBothCuts = /^(baseball|softball)$/i.test(prefill?.sport?.trim() ?? "") || items.some(pantsCut);
@@ -407,6 +415,7 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
   const pantsGuide = items.includes("knickers") ? "/size-guide#pants" : items.includes("long_pants") ? "/size-guide#long-pants" : null;
   const stalePantsRow = rows.findIndex(row => perPlayerSizeFields.some(field =>
     pantsCut(field.key) && row.sizes[field.key] && !field.sizes.includes(row.sizes[field.key])));
+  const partialSetRow = reversibleSet ? rows.findIndex(({ sizes }) => Boolean(sizes.jersey) !== Boolean(sizes.shorts)) : -1;
   const sizeGuideHref = /basketball/i.test(prefill?.sport ?? "")
     ? "/size-guide#basketball"
     : /volleyball/i.test(prefill?.sport ?? "")
@@ -451,7 +460,7 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
 
   async function submit() {
     if (sending.current || !rosterAck || !deliveryAck) return;
-    if (stalePantsRow >= 0) { setFlowStep("roster"); return; }
+    if (stalePantsRow >= 0 || partialSetRow >= 0) { setFlowStep("roster"); return; }
     // Multi-design team: every player row with anything on it must say which
     // design it gets, so nothing falls back to a guess in production.
     if (needsDesign && needsPlayerRoster) {
@@ -649,9 +658,9 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
             <section className="border border-brand bg-brand/[0.08] p-4 sm:p-5">
               <p className="display text-xs uppercase tracking-[0.16em] text-brand">Your approved uniform</p>
               <h2 className="display mt-1 text-2xl text-foreground">
-                {prefill?.designJerseyStyle} — ${itemPriceCents(approvedKey, jerseyStyle, false, effectiveMaterial) / 100}
+                {prefill?.designJerseyStyle}{reversibleSet ? " + shorts" : ""} — ${approvedUniformCents / 100}
               </h2>
-              <p className="mt-2 text-sm text-muted">The jersey matches your approved design. Add any extra team gear below.</p>
+              <p className="mt-2 text-sm text-muted">{reversibleSet ? "Each set includes one reversible jersey and one pair of shorts. Choose a size for each on the roster." : "The jersey matches your approved design. Add any extra team gear below."}</p>
             </section>
           ) : (
           <>
@@ -760,7 +769,7 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
             <p id="team-gear-title" className="display text-sm text-foreground">Add team gear <span className="text-muted">(optional)</span></p>
             <p className="mt-1 text-sm text-muted">{allowBelt ? "Enter team quantities for hats, socks and one-size belts in the roster step." : "Pick every extra this team needs. Hats and socks will use simple team-size totals instead of player names."}</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              {commonAddOns.map((item) => {
+              {commonAddOns.filter((item) => !reversibleSet || item.key !== "shorts").map((item) => {
                 const on = items.includes(item.key);
                 return (
                   <button
@@ -1058,6 +1067,7 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
 
           {status === "error" && <p className="text-sm text-brand">{message}</p>}
 
+          {partialSetRow >= 0 && <p role="alert" className="text-sm text-brand">Row {partialSetRow + 1} needs both a reversible jersey size and a shorts size.</p>}
           {stalePantsRow >= 0 && <p role="alert" className="text-sm text-brand">Row {stalePantsRow + 1} has a pants size that is no longer available. Choose a new size or clear that item before review.</p>}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button type="button" onClick={() => setFlowStep("details")} className="clip-slant border border-line text-foreground display px-5 py-3 hover:bg-foreground/5">
@@ -1066,7 +1076,7 @@ export function TeamOrderForm({ prefill }: { prefill?: Prefill }) {
             <button
               type="button"
               onClick={() => { setRosterAck(false); setDeliveryAck(false); setStatus("idle"); setMessage(""); setFlowStep("review"); }}
-              disabled={status === "sending" || !hasApprovedDesign || !orderSetupComplete || !hasEnteredSizes || stalePantsRow >= 0}
+              disabled={status === "sending" || !hasApprovedDesign || !orderSetupComplete || !hasEnteredSizes || stalePantsRow >= 0 || partialSetRow >= 0}
               className="clip-slant bg-brand hover:bg-brand-dark text-on-brand display text-lg px-8 py-4 transition-colors disabled:opacity-60"
             >
               {!hasApprovedDesign ? "Approved design required" : !hasEnteredSizes ? needsPlayerRoster ? "Add a player size to continue" : "Add team sizes to continue" : "Continue to review"}

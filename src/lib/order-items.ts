@@ -1,3 +1,5 @@
+import { isReversibleBasketball } from "./design-jersey";
+
 // Item types a team order can include, each with its own size scale.
 // Jerseys are the primary product; pants/shorts/hoodies/socks are add-ons.
 
@@ -368,6 +370,11 @@ export const JERSEY_MATERIALS: JerseyMaterial[] = [
       "Our standard fabric for Full Button and Two Button baseball jerseys. It feels lightweight and smooth while giving sublimated colors a crisp, vivid finish.",
   },
   {
+    key: "reversible",
+    label: "Reversible basketball jersey",
+    description: "One sleeveless jersey with two playable sides. The set includes one pair of matching shorts.",
+  },
+  {
     key: "microfiber",
     label: "Premium Lightweight Microfiber",
     description:
@@ -382,6 +389,7 @@ const STANDARD_JERSEY_MATERIAL_KEYS = new Set(["mesh", "dry-fit"]);
  *  are smooth polyester, not birdseye mesh; crew / v-neck stay mesh (the
  *  breathable default). Returns a JERSEY_MATERIALS key. */
 export function fabricForStyle(style?: string | null): string {
+  if (isReversibleBasketball(style)) return "reversible";
   const s = (style ?? "").toLowerCase();
   if (s.includes("full") || s.includes("two") || s.includes("zip")) return "polyester";
   return "mesh";
@@ -413,6 +421,7 @@ export function fixedJerseyMaterialFor(
   style?: string | null,
   ...sportHints: (string | null | undefined)[]
 ): string | undefined {
+  if (isReversibleBasketball(style)) return "reversible";
   const cut = (style ?? "").trim().toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
   if (["crew", "crew neck", "crewneck", "standard crew neck", "v neck", "vneck"].includes(cut)) return undefined;
   if (/^(?:two button|2 button|quarter zip)(?: jersey)?$/.test(cut)) return SPEEDO_BASEBALL_MATERIAL_KEY;

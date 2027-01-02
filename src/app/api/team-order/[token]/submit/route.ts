@@ -92,7 +92,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   const design = order.designRequestId ? await getById(order.designRequestId) : null;
   const designProofs = design ? approvedDesignOptions(approvedMockupImages(design), design.proofLabels) : [];
   for (const [index, row] of roster.entries()) {
-    const issue = rosterRowIssue(row, order.items ?? ["jersey"], order.sport, designProofs);
+    const issue = rosterRowIssue(row, order.items ?? ["jersey"], order.sport, designProofs, order.jerseyStyle);
     if (issue) return NextResponse.json({ error: `Row ${index + 1} — ${issue}` }, { status: 409 });
   }
   const hasApprovedDesign = Boolean(
